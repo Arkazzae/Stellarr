@@ -18,6 +18,14 @@ pub(crate) enum Origin {
     Thread,
 }
 
+/// Where a part of a row starts: the pixel, and how many device pixels under
+/// it the browser has the part, across and down, for [Surface::nudged].
+#[derive(Clone, Copy)]
+pub(crate) struct Top {
+    pub y: i32,
+    pub nudge: (f64, f64),
+}
+
 /// Borrowed for one question or one frame.
 #[derive(Clone, Copy)]
 pub(crate) struct Front<'a> {
@@ -142,6 +150,64 @@ impl<'a> Front<'a> {
     pub(crate) fn past(&self, i: usize, rest: i32) -> i32 {
         self.on_screen(self.timeline.row_y_past(i, rest))
     }
+    /// How many device pixels, `scale` of them to a pixel, the browser has
+    /// that place from there, for [Surface::nudged] to draw what stands at
+    /// it, or whole pixels away. The pointer goes by the pixels all the same:
+    /// an edge is about one of them away at most.
+    ///
+    /// A block of messages is a box of its own on the page, which starts on a
+    /// whole device pixel, and all in it is laid out from there; so are a day
+    /// heading and the unread line. At 100 and 200 %, where a pixel is a
+    /// whole number of the display's, the rows stay on ours.
+    pub(crate) fn nudge(&self, scale: f32, i: usize, rest: i32) -> (f64, f64) {
+        let head = (0..=i.min(self.messages.len())).rev();
+        let mut head = head.filter(|&j| self.messages.get(j).is_none_or(|row| !row.grouped));
+        let head = head.next().unwrap_or(0);
+        let over = self.messages.get(head).map_or(0, |row| {
+            64 * row.day_inset(self.style) as i32 + row.divider_rest()
+        });
+        self.nudge_in((head, over), scale, i, rest)
+    }
+    /// The same in the box that starts `box.1` 1/64 px past the top of row
+    /// `box.0`.
+    pub(crate) fn nudge_in(
+        &self,
+        (head, over): (usize, i32),
+        scale: f32,
+        i: usize,
+        rest: i32,
+    ) -> (f64, f64) {
+        if scale.fract() == 0. {
+            return (0., 0.);
+        }
+        let (rows, scale) = (self.timeline, f64::from(scale));
+        let snap = |v: f64| (v + 0.5).floor();
+        let top = snap(f64::from(self.view.y) * scale);
+        let tall = f64::from(self.view.y + self.view.height as i32) * scale - top;
+        let all = rows.laid_height() * scale;
+        // What fits stands at the view's foot by its own height; the end of
+        // what scrolls is as many whole pixels down as fit.
+        let scrolled = if rows.offset() < rows.max_offset() {
+            snap(rows.offset() as f64 * scale)
+        } else if rows.offset() == 0 {
+            all - tall
+        } else {
+            snap(all) - snap(tall)
+        };
+        let start = rows.place(head, over);
+        let place = snap(start * scale - scrolled) + (rows.place(i, rest) - start) * scale;
+        (0., top + place - f64::from(self.past(i, rest)) * scale)
+    }
+    /// The nudge of [Front::row_y].
+    pub(crate) fn row_nudge(&self, scale: f32, i: usize) -> (f64, f64) {
+        let row = self.messages.get(i);
+        self.nudge(scale, i, row.map_or(0, |row| row.over_rest(self.style)))
+    }
+    /// The nudge of [Front::row_end], and of all that is counted up from it.
+    /// The end is laid out with the row, whose block may go on after it.
+    pub(crate) fn end_nudge(&self, scale: f32, i: usize) -> (f64, f64) {
+        self.nudge(scale, i, self.timeline.tall(i).in_parts() as i32)
+    }
     /// What the parts of its block count from, see [Row::origin].
     pub(crate) fn row_y(&self, i: usize) -> i32 {
         let row = self.messages.get(i);
@@ -154,6 +220,9 @@ impl<'a> Front<'a> {
     /// line are over.
     pub(crate) fn reply_y(&self, i: usize) -> i32 {
         self.past(i, self.messages[i].divider_rest())
+    }
+    pub(crate) fn reply_nudge(&self, scale: f32, i: usize) -> (f64, f64) {
+        self.nudge(scale, i, self.messages[i].divider_rest())
     }
     fn on_screen(&self, y: i64) -> i32 {
         self.view.y + y as i32 + self.timeline.slack() as i32

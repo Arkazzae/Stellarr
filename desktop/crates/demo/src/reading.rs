@@ -10,7 +10,7 @@ use stellarr_client::chat_ops::ResultView;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
 use stellarr_ui::text::{Face, LineBox};
-use transcript::Origin;
+use transcript::{Origin, Top};
 
 /// Within this distance of the end the reader counts as reading the latest:
 /// new messages are followed and the way back down is not offered.
@@ -96,38 +96,41 @@ pub(super) fn outside() -> &'static str {
 }
 
 /// `.unread-sep`: a short accent rule, the label in capitals and a rule to
-/// the edge, under the day heading when the block also starts a day. `at` is
-/// the pixel of what is so many 1/64 px past the top of these lines.
+/// the edge, under the day heading when the block also starts a day. `at` as
+/// for [view::day_divider].
 #[inline]
 pub(super) fn unread_line(
     s: &mut Surface,
     msg: &Row,
     v: Rect,
-    at: impl Fn(i32) -> i32,
+    at: impl Fn(i32, i32) -> Top,
     pad: i32,
     rule: Color,
 ) {
     if let Some(meta) = msg.remote.as_deref().filter(|m| m.unread) {
-        let day = i32::from(meta.day_start);
-        let at = |rest| at(DAY_REST * day + rest) + DAY_LINE as i32 * day;
-        paint_unread_line(s, v, (at(0), at(UNREAD_RULE)), pad, rule)
+        let over = (64 * DAY_LINE as i32 + DAY_REST) * i32::from(meta.day_start);
+        let tops = (at(over, over), at(over, over + UNREAD_RULE));
+        paint_unread_line(s, v, tops, pad, rule)
     }
 }
-/// The words count from the first `y` and the rules from the second.
-fn paint_unread_line(s: &mut Surface, v: Rect, y: (i32, i32), pad: i32, rule: Color) {
+/// The words count from the first top and the rules from the second.
+fn paint_unread_line(s: &mut Surface, v: Rect, tops: (Top, Top), pad: i32, rule: Color) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
     let text = web!("message.unread").to_uppercase();
     let face = Face::new(11, 600).tracking(60);
     let start = left + 22;
     let end = start + face.width(&text) as i32 + 10;
-    s.fill(Rect::new(left, y.1 + 18, 12, 1), rule);
-    let line = LineBox::below(11, 1760, y.0 + 10, 0);
-    view::label_face(s, start, line, right, &text, face, LILAC);
-    s.fill(
-        Rect::new(end, y.1 + 18, (right - end).max(0) as u32, 1),
-        rule,
-    );
+    let (words, rules) = tops;
+    let line = LineBox::below(11, 1760, words.y + 10, 0);
+    s.nudged(words.nudge, |s| {
+        view::label_face(s, start, line, right, &text, face, LILAC)
+    });
+    let y = rules.y + 18;
+    s.nudged(rules.nudge, |s| {
+        s.fill(Rect::new(left, y, 12, 1), rule);
+        s.fill(Rect::new(end, y, (right - end).max(0) as u32, 1), rule);
+    });
 }
 
 /// `.tr-jump`: the named pill's 13/600.

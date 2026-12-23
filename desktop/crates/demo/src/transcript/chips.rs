@@ -113,7 +113,10 @@ impl ChatScene {
             let (hot, ring) = self.lit_part(front, Control::ReactionChip(i, n as u8));
             (r, hot, ring)
         });
-        self.paint_chips_of(s, &front.messages[i], front.key(self.active, i), chips)
+        let key = front.key(self.active, i);
+        s.nudged(front.end_nudge(s.scale(), i), |s| {
+            self.paint_chips_of(s, &front.messages[i], key, chips)
+        })
     }
     /// `row`'s chips at their places, each with whether the pointer and
     /// the keyboard are on it, in either transcript.
@@ -164,7 +167,8 @@ impl ChatScene {
                 }
                 let color = if mine { INK } else { BODY };
                 let pen = (i64::from(x + 5) << 6) + glyph(emoji);
-                view::reaction_face().draw_run(s, pen, y + 4, &count.to_string(), color);
+                let line = LineBox::centred(12, y, CHIP).on_pixels();
+                view::reaction_face().draw_run(s, pen, line, &count.to_string(), color);
             });
         }
     }

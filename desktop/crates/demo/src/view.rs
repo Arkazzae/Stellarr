@@ -3,8 +3,8 @@ use crate::controls::{Button, Look, Place, State};
 use Control::*;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
-use stellarr_ui::text::{Face, LineBox, centred, centred_in};
-use transcript::{Front, Marks, Spot};
+use stellarr_ui::text::{Face, LineBox, centred};
+use transcript::{Front, Marks, Spot, Top};
 
 /// `viewIn`: how the room of either side comes in.
 const VIEW_IN: Keyframes<Pose> = Keyframes::new(
@@ -43,13 +43,14 @@ fn hue_stop(id: &str) -> u32 {
 pub(super) fn hue(id: &str) -> u32 {
     (277 + 30 * hue_stop(id)) % 360
 }
-/// The day a message starts, over it. `at` is the pixel of what is so many
-/// 1/64 px past the top of these lines.
+/// The day a message starts, over it. `at` is where what is so many 1/64 px
+/// past the top of these lines stands, the second number, in the box of the
+/// page that starts at the first.
 pub(super) fn day_divider(
     s: &mut Surface,
     msg: &Row,
     v: Rect,
-    at: impl Fn(i32) -> i32,
+    at: impl Fn(i32, i32) -> Top,
     pad: i32,
     rule: Color,
 ) {
@@ -58,7 +59,7 @@ pub(super) fn day_divider(
             stellarr_client::chat_ops::agenda::clock::day_heading(iso, language::current())
         })
     {
-        day_line(s, &day, v, (at(0), at(DAY_RULE)), pad, rule)
+        day_line(s, &day, v, (at(0, 0), at(0, DAY_RULE)), pad, rule)
     }
 }
 /// `OFFLINE_AVATAR` of identity.ts: the disc behind an offline person.
@@ -66,19 +67,31 @@ pub(super) const OFFLINE_FACE: Color = rgb(75, 76, 85);
 /// How far past the 27th pixel of `.day-sep` its rules are, in 1/64 px.
 const DAY_RULE: i32 = 6;
 /// `.day-sep`: the day between two rules of `rule`. Its words count from the
-/// first `y` and its rules from the second.
-pub(super) fn day_line(s: &mut Surface, day: &str, v: Rect, y: (i32, i32), pad: i32, rule: Color) {
+/// first of `tops` and its rules from the second.
+pub(super) fn day_line(
+    s: &mut Surface,
+    day: &str,
+    v: Rect,
+    tops: (Top, Top),
+    pad: i32,
+    rule: Color,
+) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
     let center = v.x + v.width as i32 / 2;
     let len = width(day, 12) as i32;
     let x1 = center - len / 2;
     let x2 = x1 + len;
-    let side = |x: i32, end: i32| Rect::new(x, y.1 + 27, (end - x).max(0) as u32, 1);
-    s.fill(side(left, x1 - 12), rule);
-    s.fill(side(x2 + 12, right), rule);
-    let line = LineBox::below(12, 1920, y.0 + 18, 0);
-    label(s, x1.max(left), line, right, day, 12, DIM);
+    let (words, rules) = tops;
+    let side = |x: i32, end: i32| Rect::new(x, rules.y + 27, (end - x).max(0) as u32, 1);
+    s.nudged(rules.nudge, |s| {
+        s.fill(side(left, x1 - 12), rule);
+        s.fill(side(x2 + 12, right), rule);
+    });
+    let line = LineBox::below(12, 1920, words.y + 18, 0);
+    s.nudged(words.nudge, |s| {
+        label(s, x1.max(left), line, right, day, 12, DIM)
+    });
 }
 pub(super) fn avatar(
     scene: &ChatScene,
@@ -127,7 +140,7 @@ pub(super) fn presence_dot(
     presence_mark(s, (at.x, at.y), (at.width, keyline), presence, line, tones);
 }
 /// Where that dot lies, its keyline included.
-pub(super) fn dot_box(x: i32, y: i32, size: u32) -> Rect {
+fn dot_box(x: i32, y: i32, size: u32) -> Rect {
     // `--av-dot` for the avatar scale's steps. The settings' own face is the
     // 32 px one drawn at 36, and keeps its dot.
     let dot = match size {
@@ -294,7 +307,8 @@ impl ChatScene {
             let mark = initials(self.author_of(row));
             let face = Face::new(13, 600);
             let left = x + (40 - face.width(&mark) as i32) / 2;
-            face.draw(s, left, y + centred_in(13, 1300, 40), &mark, ON_BRAND);
+            let line = face.line_in(1300, y, 40).on_pixels();
+            face.draw(s, left, line, &mark, ON_BRAND);
         }
     }
     pub fn draw_messages(&self, s: &mut Surface) {
@@ -371,10 +385,10 @@ impl ChatScene {
                 }
                 let top = front.row_y(i) + front.messages[i].day_inset(front.style) as i32;
                 let under = Rect::new(v.x, top, v.width, (end - top).max(0) as u32);
-                if let Some((_, wash)) = wash.as_ref().filter(|(rows, _)| rows.contains(&i)) {
-                    s.fill(under, *wash)
-                } else if channel && self.shell.found == Some(i) {
-                    s.fill(under, SOFT)
+                let wash = wash.as_ref().filter(|(rows, _)| rows.contains(&i));
+                let found = channel && self.shell.found == Some(i);
+                if let Some(wash) = wash.map(|(_, wash)| *wash).or(found.then_some(SOFT)) {
+                    s.nudged(front.row_nudge(s.scale(), i), |s| s.fill(under, wash));
                 }
                 self.paint_row(s, &front, i, &marks, washed.contains(&Some(i)));
             }
@@ -399,16 +413,36 @@ impl ChatScene {
         marks: &Marks,
         lit: bool,
     ) {
-        let (v, x, y) = (front.strip(), front.text(), front.row_y(i));
+        let (v, scale) = (front.strip(), s.scale());
         let (msg, style) = (&front.messages[i], front.style);
         let tones = &self.appearance.tones;
-        let (lead, band) = (msg.block_lead(style) as i32, i32::from(msg.band));
-        let at = |rest| front.past(i, transcript::OLDER_REST * band + rest) + lead;
+        let older = transcript::OLDER_REST * i32::from(msg.band);
+        let over = 64 * msg.block_lead(style) as i32 + older;
+        let at = |start, rest| Top {
+            y: front.past(i, over + rest),
+            nudge: front.nudge_in((i, over + start), scale, i, over + rest),
+        };
         day_divider(s, msg, v, at, front.inset(), tones.line_subtle);
         reading::unread_line(s, msg, v, at, front.unread_inset(), tones.accent_quiet);
+        let nudge = front.row_nudge(scale, i);
         if msg.notice().is_some() {
-            return self.paint_talk_notice(s, i);
+            return s.nudged(nudge, |s| self.paint_talk_notice(s, i));
         }
+        self.paint_reply_line(s, front, i);
+        s.nudged(nudge, |s| self.paint_message(s, front, i, marks, lit));
+        self.draw_extra(s, front, i);
+        if !front.private() {
+            self.paint_reaction_chips(s, front, i);
+        }
+        if self.has_dots(msg) {
+            s.nudged(nudge, |s| self.paint_dots(s, front, i));
+        }
+    }
+    /// What of row `i` is counted from its top: all but the lines over the
+    /// block and what lies under the words.
+    fn paint_message(&self, s: &mut Surface, front: &Front, i: usize, marks: &Marks, lit: bool) {
+        let (x, y) = (front.text(), front.row_y(i));
+        let (msg, style) = (&front.messages[i], front.style);
         let key = front.key(self.active, i);
         self.paint_entry_wash(s, front.entry_rect(i), key, lit);
         if !msg.grouped {
@@ -418,7 +452,7 @@ impl ChatScene {
             let top = y + msg.head(style) as i32 + 2;
             stellarr_ui::icons::draw(s, "pin", x, top + 5, 12, LILAC);
             // On the baseline of the line's own 15 px, 2.2 px down.
-            let line = top + centred(11, 22);
+            let line = LineBox::centred(11, top, 22).on_pixels();
             draw(s, x + 16, line, web!("message.pinned"), 11, LILAC);
         }
         if msg.edit.is_some() && front.thread() {
@@ -427,30 +461,18 @@ impl ChatScene {
             self.paint_inline_edit(s, front, i);
         } else {
             let (_, top) = front.words(i);
-            let look = marks.look(tones, key, i, msg);
+            let look = marks.look(&self.appearance.tones, key, i, msg);
             msg.paint_body(s, x, top, front.column, msg.body_type(style), look);
         }
-        self.draw_extra(s, front, i);
-        if !front.private() {
-            self.paint_reaction_chips(s, front, i);
-        }
-        if self.has_dots(msg) {
-            self.paint_dots(s, front, i);
-        }
     }
-    /// A block's own lines over its first message: the reply line, the
-    /// face, the command a bot answered, the name, its tag and the time.
+    /// A block's own lines over its first message: the face, the command a
+    /// bot answered, the name, its tag and the time.
     fn paint_block_head(&self, s: &mut Surface, front: &Front, i: usize) {
-        let spot = if front.thread() {
-            self.thread_spot(front, i)
-        } else {
-            self.shown_spot()
-        };
+        let spot = self.spot_over(front, i);
         let (msg, style, y) = (&front.messages[i], front.style, front.row_y(i));
         let (left, x) = (front.left(), front.text());
         let end = front.end - front.pad;
         let top = y + msg.head_top(style) as i32;
-        self.paint_reply_line(s, front, i, spot == Some(Spot::Reply(i)));
         self.author_face(s, left, y + msg.face_top(style) as i32, msg);
         if let Some(used) = msg.used_command() {
             let at = top + msg.reply_line(style) as i32;
@@ -485,7 +507,9 @@ impl ChatScene {
             identity(user_id).1
         };
         let author = shell::ellipsize_face(author, name, span);
-        name.draw(s, x, top + 2, &author, ink);
+        // `.msg-head` sets its items on one baseline, the name's.
+        let line = name.line(top, 24).on_pixels();
+        name.draw(s, x, line, &author, ink);
         if spot == Some(Spot::Name(i)) {
             // Chrome's underline: a tenth of the 15 px, one under the
             // baseline.
@@ -499,8 +523,6 @@ impl ChatScene {
             let at = ((after + 32) >> 6) as i32 + 8;
             after = i64::from(draw_tag(s, at, top + 3, tag)) << 6;
         }
-        // `.msg-head` sets its items on one baseline: the time on the name's.
-        let line = top + 2 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12);
         time_face().draw_run(s, after + (8 << 6), line, stamp, DIM);
     }
     /// A tool of the search under the header: the shared icon button.

@@ -6,7 +6,7 @@ use super::*;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::event::{line_at, moved, px};
 use crate::reading::DAY_LINE;
-use crate::transcript::access;
+use crate::transcript::{Top, access};
 use accesskit::{Live, Node, Role};
 use stellarr_client::chat_ops::agenda::clock;
 use stellarr_ui::icons::draw as icon;
@@ -205,10 +205,15 @@ impl ChatScene {
             return;
         };
         let front = self.channel_front();
+        let (end, pad) = (front.messages.len(), 64 * front.style.block as i32);
+        let nudge = front.nudge_in((end, pad), s.scale(), end, 0);
         if let Some(day) = &given.day {
-            let rule = self.appearance.tones.line_subtle;
-            view::day_line(s, day, front.strip(), (y, y), front.pad, rule);
+            let (rule, top) = (self.appearance.tones.line_subtle, Top { y, nudge });
+            view::day_line(s, day, front.strip(), (top, top), front.pad, rule);
         }
+        s.nudged(nudge, |s| self.paint_given_lines(s, &given, x, y))
+    }
+    fn paint_given_lines(&self, s: &mut Surface, given: &Lines<'_>, x: i32, y: i32) {
         for (line, laid) in &given.lines {
             let card = moved(laid.card, x, y);
             if line.phase == Phase::Pending {

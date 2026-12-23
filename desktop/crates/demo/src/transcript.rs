@@ -28,7 +28,7 @@ pub(crate) use chips::{Pop, popped};
 use chips::{chip_name, chip_stops};
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
-pub(crate) use front::{Front, Marks, Origin};
+pub(crate) use front::{Front, Marks, Origin, Top};
 pub(crate) use head::{HeadStop, Spot};
 pub(crate) use jumbo::pictographic;
 #[cfg(test)]

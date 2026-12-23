@@ -171,16 +171,34 @@ impl ChatScene {
                 HeadStop::Face => r.width / 2,
                 HeadStop::Name => 4,
             };
+            let nudge = match stop {
+                HeadStop::Reply => front.reply_nudge(s.scale(), i),
+                _ => front.row_nudge(s.scale(), i),
+            };
             let kit = self.kit(crate::controls::Place::Room, ROOM);
-            kit.ring(s, r, radius);
+            s.nudged(nudge, |s| kit.ring(s, r, radius));
+        }
+    }
+    /// What of the lines over row `i` of `front` is under the pointer.
+    pub(crate) fn spot_over(&self, front: &Front, i: usize) -> Option<Spot> {
+        if front.thread() {
+            self.thread_spot(front, i)
+        } else {
+            self.shown_spot()
         }
     }
     /// `.reply-line` over row `i`: the elbow down to the author's face,
     /// then the answered message, lit under the pointer.
-    pub(crate) fn paint_reply_line(&self, s: &mut Surface, front: &Front, i: usize, hot: bool) {
+    pub(crate) fn paint_reply_line(&self, s: &mut Surface, front: &Front, i: usize) {
         let Some(reply) = self.reply_ref(front, i) else {
             return;
         };
+        let hot = self.spot_over(front, i) == Some(Spot::Reply(i));
+        s.nudged(front.reply_nudge(s.scale(), i), |s| {
+            self.paint_reply(s, front, i, reply, hot)
+        })
+    }
+    fn paint_reply(&self, s: &mut Surface, front: &Front, i: usize, reply: ReplyRef, hot: bool) {
         let (area, name, words) = (reply.area, reply.name, reply.words);
         let tones = &self.appearance.tones;
         let key = front.key(self.active, i);

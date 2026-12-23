@@ -57,6 +57,8 @@ fn fractions_add_up_and_every_edge_is_on_a_pixel() {
     assert_eq!(edges, [0, 58, 116, 173, 231, 289]);
     assert_eq!([0, 1, 2].map(|i| t.height(i)), [58, 58, 57]);
     assert_eq!((t.tall(2), row.rounded(), t.full_height()), (row, 58, 289));
+    let t = t.padded((24, 8));
+    assert_eq!((t.place(1, -48), t.laid_height()), (81., 320.75));
 }
 
 #[test]

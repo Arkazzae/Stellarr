@@ -249,7 +249,7 @@ impl ChatScene {
         if self.geometry.compact_actions {
             return;
         }
-        let shown = self.toolbar_rows();
+        let (shown, front) = (self.toolbar_rows(), self.channel_front());
         for i in self.room().timeline.visible() {
             let row = &self.room().messages[i];
             let key = row.key(Source::Channel, self.active, i);
@@ -261,7 +261,10 @@ impl ChatScene {
                     let c = b.on_row(i);
                     (self.focus.hovered == Some(c), self.focus.focused == Some(c))
                 };
-                self.paint_message_bar(s, (bar, buttons.as_slice()), row, key, level, &look);
+                let bar = (bar, buttons.as_slice());
+                s.nudged(front.row_nudge(s.scale(), i), |s| {
+                    self.paint_message_bar(s, bar, row, key, level, &look)
+                });
             }
         }
     }

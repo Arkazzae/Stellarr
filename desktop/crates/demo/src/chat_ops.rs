@@ -1274,12 +1274,15 @@ impl ChatScene {
             return;
         }
         let channel_index = (!front.thread()).then_some(i);
-        let (files, area) = (row.files(), front.material(i));
+        let (files, area, scale) = (row.files(), front.material(i), s.scale());
+        let top = front.material_top(i);
         // The outline of a focused card or picture lies round it.
         let around = Rect::new(area.x - 4, area.y, area.width + 8, area.height + 4);
         s.with_clip(around, |s| {
-            self.draw_previews(s, row, channel_index, area);
-            for (n, r) in front.files(i) {
+            s.nudged(front.nudge(scale, i, top), |s| {
+                self.draw_previews(s, row, channel_index, area)
+            });
+            let file = |s: &mut Surface, n: usize, r: Rect| {
                 let (f, key) = (&files[n], channel_index.map(|i| (i, n)));
                 match row.stands(f) {
                     parts::Stands::Picture => {
@@ -1292,9 +1295,16 @@ impl ChatScene {
                     parts::Stands::Player if self.draw_clip_card(s, f, key, r) => {}
                     _ => self.file_card(s, f, key, r, front.style),
                 }
+            };
+            for part in front.parts(i) {
+                s.nudged(front.nudge(scale, i, top + part.top), |s| {
+                    part.tiles(front.style).for_each(|(n, r)| file(s, n, r))
+                });
             }
-            self.draw_poll(s, row, channel_index, front.poll(i));
-            self.draw_event(s, row, channel_index, front.event(i));
+            s.nudged(front.end_nudge(scale, i), |s| {
+                self.draw_poll(s, row, channel_index, front.poll(i));
+                self.draw_event(s, row, channel_index, front.event(i));
+            })
         })
     }
 }

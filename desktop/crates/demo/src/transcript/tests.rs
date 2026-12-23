@@ -1769,3 +1769,64 @@ fn preview_transcript_entries() {
         }
     }
 }
+
+/// On the page a block of messages starts on a whole device pixel, and what
+/// is in it is laid out from there: 24.8 px of the answered line, then the
+/// author's face 2 px down and the words 28 px down in a line of 24.
+#[test]
+fn messages_stand_on_the_browsers_device_pixels() {
+    let mut c = scene(1280, 800);
+    let rows = ["emil", "mira", "ola"].map(|who| {
+        let mut m = wire(who, who, "HHH");
+        m.reply_to = (who != "ola").then(|| stellarr_client::Quote {
+            id: "x".into(),
+            author_name: "Iza".into(),
+            preview: "Tak".into(),
+        });
+        m
+    });
+    sync(&mut c, &rows);
+    let front = c.channel_front();
+    let foot = f64::from(front.view.y + front.view.height as i32);
+    for scale in [1.25f32, 1.5, 1.75] {
+        let mut s = Surface::scaled(1280, 800, scale);
+        c.draw(&mut s);
+        // The first and the last row of pixels anything is drawn on in `r`.
+        let ink = |r: Rect| {
+            let d = s.device(r);
+            let rows = s
+                .pixels()
+                .as_chunks::<4>()
+                .0
+                .chunks(s.device_width() as usize);
+            let (from, to) = (d.x as usize, d.x as usize + d.width as usize);
+            let rows = rows.enumerate().skip(d.y as usize).take(d.height as usize);
+            let drawn = rows.filter(|(_, row)| row[from..to].iter().any(|p| *p != row[from]));
+            let drawn: Vec<_> = drawn.map(|(y, _)| y as f64).collect();
+            (drawn[0], drawn[drawn.len() - 1])
+        };
+        let px = f64::from(scale);
+        let round = |v: f64| (v + 0.5).floor();
+        // How far over the view's foot each block starts, with the 8 px
+        // under the last, and how far down in it its author's line is.
+        for (i, over, down) in [(0, 273.594, 33.797), (1, 176.797, 33.797), (2, 80., 9.)] {
+            let block = round((foot - over) * px);
+            let [face, _] = front.author(i).unwrap();
+            let around = Rect::new(face.x - 1, face.y - 2, 42, 44);
+            assert_eq!(
+                ink(around).0,
+                round(block + (down + 2.) * px),
+                "{i} at {scale}"
+            );
+            let (x, y) = front.words(i);
+            let (ascent, descent) = (round(15. * px), round(3.9 * px));
+            let lead = ((24. * px - ascent - descent) / 2.).floor();
+            let base = round(block + (down + 28.) * px) + lead + ascent;
+            assert_eq!(
+                ink(Rect::new(x - 1, y, 40, 24)).1,
+                base - 1.,
+                "{i} at {scale}"
+            );
+        }
+    }
+}

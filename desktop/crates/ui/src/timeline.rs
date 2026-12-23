@@ -223,6 +223,18 @@ impl Timeline {
         y.clamp(i64::MIN.into(), i64::MAX.into()) as i64
     }
 
+    /// The same place as it is laid out, in pixels from the top of all that
+    /// scrolls.
+    pub fn place(&self, index: usize, rest: i32) -> f64 {
+        let top = self.laid_top(index).saturating_add_signed(rest.into());
+        f64::from(self.lead) + top as f64 / 64.
+    }
+
+    /// How tall all that scrolls is laid out, in pixels.
+    pub fn laid_height(&self) -> f64 {
+        self.place(self.len(), 0) + f64::from(self.tail)
+    }
+
     /// How tall the row is drawn, from edge to edge: a pixel more or less
     /// than [Timeline::tall] where the fractions over it add up to one.
     /// Panics if the row is out of bounds.
