@@ -259,6 +259,7 @@ impl Login {
             ),
             &description,
         );
+        self.call_line(p);
         let label = tr!("Adres serwera", "Server address", "Serveradresse");
         self.field(p, Field::Origin, label, "https://…", None);
         self.problem(p);

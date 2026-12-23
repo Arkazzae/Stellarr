@@ -1702,6 +1702,25 @@ fn the_camera_is_opened_once_for_the_call_and_an_activity() {
     assert!(calls.revoked());
 }
 
+// Whoever looks away from the call can end all of it at once, the camera
+// that only its activity has as well.
+#[test]
+fn nothing_of_you_is_seen_once_it_is_ended() {
+    let (mut ui, rx) = controls();
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    let showcase = Showcase::new(|| {});
+    // Your own activity shows you to nobody.
+    ui.activity_cameras(camera_wanted(&showcase, false, true));
+    assert!(!ui.seen());
+    ui.activity_cameras(camera_wanted(&showcase, true, true));
+    assert!(ui.seen() && !ui.camera());
+    ui.capture(Some(Source::Screen));
+    ui.show_nothing();
+    assert!(!ui.seen() && !ui.sharing() && ui.current.is_some());
+    assert!(matches!(camera_holds(&rx), [None, None]));
+}
+
 // A camera an activity has goes with the call and with the activity, and
 // one that only you see is never encoded.
 #[test]

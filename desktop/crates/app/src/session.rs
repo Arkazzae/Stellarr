@@ -733,12 +733,13 @@ impl Session {
     /// How much motion the windows go without: all of it by the account's
     /// own setting, or, where the system asks for less, what the web's
     /// rules say. An entry screen may be a new one, so it hears of the
-    /// pointer and of the updates here too.
+    /// pointer, of the updates and of the call behind it here too.
     pub fn reduced_motion(&mut self, system: bool) -> Reduce {
         if let Some(login) = &mut self.login {
             login.pointer_coarse(self.coarse);
             login.set_calm(system);
             login.update_status(self.updates.status());
+            login.call_behind_is(self.chat.as_ref().and_then(ChatScene::invite_call));
         }
         if let Some(chat) = &mut self.chat {
             chat.update_status(self.updates.status());
@@ -980,6 +981,11 @@ impl Session {
                         stellarr_client::language::activate(login.app_language());
                     }
                     self.login = login.in_place_of_app()
+                }
+                Some(LoginAction::Call(ask)) => {
+                    if let Some(chat) = &mut self.chat {
+                        chat.invite_call_asked(ask)
+                    }
                 }
                 Some(LoginAction::Back(origin)) => {
                     self.client = None;

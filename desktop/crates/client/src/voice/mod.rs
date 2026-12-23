@@ -453,6 +453,18 @@ impl Controller {
     pub fn camera(&self) -> bool {
         self.capture.is_some() && !self.camera_opens
     }
+    /// The others see you: your camera is on, or an activity of the call has
+    /// it.
+    pub fn seen(&self) -> bool {
+        let given = |order: &cameras::Order| order.want.sending && order.want.lease.is_some();
+        self.camera() || self.cameras.iter().any(given)
+    }
+    /// Ends all that they see of you: the camera, an activity's too, and the
+    /// screen.
+    pub fn show_nothing(&mut self) {
+        self.camera_off();
+        self.capture(None)
+    }
     /// Your camera was asked for and has given no picture yet.
     pub fn camera_pending(&self) -> bool {
         self.capture.is_some() && self.camera_opens

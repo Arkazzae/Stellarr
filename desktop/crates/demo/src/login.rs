@@ -17,6 +17,8 @@ use stellarr_ui::{
     icons,
     text::Face,
 };
+mod call;
+pub use call::{CallAsk, CallBehind};
 mod cells;
 pub(crate) mod check;
 pub(crate) use check::local_invite;
@@ -56,6 +58,8 @@ pub enum LoginAction {
     Cancel,
     /// Back to the app at this address, which an invite led away from.
     Back(String),
+    /// Something of the call that goes on behind an invite's page.
+    Call(CallAsk),
     /// Text the person asked to copy: an invite link, a key or recovery codes.
     Copy(Secret),
     /// The words cut or copied out of a field.
@@ -152,6 +156,10 @@ pub(super) enum Id {
     Apps,
     /// The cross of the dialog the steps stand in over the settings.
     Close,
+    /// Mutes the call behind an invite's page, or lets it be heard, and ends
+    /// what it shows of the person.
+    Mute,
+    StopVideo,
 }
 impl Id {
     /// What works while a request runs, because it leaves the page.
@@ -1335,6 +1343,7 @@ impl Login {
                 None
             }
             Id::Cancel => self.escape(),
+            Id::Mute | Id::StopVideo => self.call_asks(id),
             Id::Close => Some(LoginAction::Cancel),
             Id::Change => {
                 let origin = self.origin.clone();

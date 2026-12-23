@@ -413,7 +413,7 @@ impl<'a> Pen<'a> {
     pub fn said(&mut self, text: &str) {
         self.paragraph(text, Face::new(14, 400), (BODY, 2100), Kind::Copy);
     }
-    /// What the page waits for.
+    /// What the page waits for, or what goes on behind it.
     pub fn checking(&mut self, text: &str) {
         self.paragraph(text, Face::new(14, 400), (BODY, body(14)), Kind::Status);
     }
@@ -625,6 +625,29 @@ impl<'a> Pen<'a> {
             let b = Button::new(Look::Plain, label);
             self.button_at(id, Rect::new(x, r.y, half, r.height), &b, self.busy);
         }
+    }
+
+    /// Small buttons beside each other where they fit, as high as a finger
+    /// needs. Each has a label and the one it changes to, and room for the
+    /// longer, so that none moves from under the pointer.
+    pub fn small_buttons(&mut self, items: &[(Id, [&str; 2])], finger: bool) {
+        let high = if finger { CONTROL } else { 36 };
+        let mut x = 0;
+        for &(id, labels) in items {
+            let both = labels.map(|label| Button::new(Look::Plain, label).small());
+            let [now, then] = both
+                .each_ref()
+                .map(|b| crate::controls::Place::Auth.width(b));
+            let wide = now.max(then).min(self.w);
+            if x > 0 && x + wide > self.w {
+                self.space(high + 8);
+                x = 0;
+            }
+            let at = Rect::new(self.x + x as i32, px(self.y), wide, high as u32);
+            self.button_at(id, at, &both[0], self.busy);
+            x += wide + 8;
+        }
+        self.space(high);
     }
 
     pub fn divider(&mut self, label: &str) {

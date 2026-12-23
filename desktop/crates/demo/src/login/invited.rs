@@ -37,6 +37,8 @@ pub(super) struct Invited {
     /// The address of the app that was open, to go back to.
     pub from: Option<String>,
     behind: Behind,
+    /// The call that goes on there.
+    pub call: Option<CallBehind>,
     /// The language the app was in, as the page can be read in another.
     language: language::Locale,
 }
@@ -53,6 +55,7 @@ impl Login {
             invite: Some(invite),
             from: Some(from),
             behind: Behind::Open,
+            call: None,
             language: language::current(),
         };
         login
