@@ -179,6 +179,7 @@ Known differences:
 - Muting closes the microphone, where the web keeps it open and silent. A call muted while it connects does not open it.
 - When the call moves to the system's microphone, its notice says so, where the web changes it without a word. While no microphone opens during a call, the app tries again by itself, and the notice of it comes back after any other. The web tries when a device is plugged in or out, and another notice takes the place of this one for good.
 - A microphone chosen during a call that does not open leaves the one in use as the choice, where the web leaves the failed one chosen. On Linux without a sound server, two names of one card cannot be open together: the microphone in use then closes for the other, and the call hears nothing of you for that moment.
+- A device that has not opened after 5 seconds counts as one that does not open, where the web waits for as long as the browser does.
 - A camera that is already on is never opened a second time. Choosing it by its name, or the system's when that is the one in use, changes nothing in the picture, and another preset closes and opens the same camera, so the picture stops for a moment.
 - After a moderator moves the call into a channel this device has not heard of yet, the dock stays without a name, so that you can hang up. The web hides it until the channel is known.
 - The share of a screen starts from a question with the source and the sound, where the browser shows its own.

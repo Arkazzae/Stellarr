@@ -215,6 +215,10 @@ impl Asked {
     pub fn failed(self, way: &str, why: &str) {
         self.trouble(&format!("does not open through {way}: {why}"))
     }
+    /// The system was asked for it and has not answered yet.
+    pub fn slow(self, after: Duration) {
+        self.trouble(&format!("has not opened for {} s", after.as_secs()))
+    }
     /// It was open, and its stream ended by itself.
     pub fn broke(self, why: &str) {
         self.trouble(&format!("broke off: {why}"))

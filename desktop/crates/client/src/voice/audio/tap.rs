@@ -10,8 +10,8 @@
 //! a join moves from one to the other without being routed again.
 use super::{
     super::media::route::{Clash, Route},
-    Flag, MOST_FRAMES, N,
-    opener::{Answer, Ask, DEVICES, Request},
+    MOST_FRAMES, N,
+    opener::{Answer, Ask, DEVICES, Opened, Request},
     port,
     side::Side,
     sink::Sink,
@@ -22,7 +22,9 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+        mpsc::{TryRecvError, channel},
     },
+    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -260,7 +262,9 @@ impl Out for Sink {
     }
 }
 type Device = Box<dyn Out>;
-type Open = fn(Option<&str>, Flag) -> Option<Device>;
+type Open = fn(Request) -> Coming;
+/// A speaker on its way: asked for it until it is there, or does not open.
+type Coming = Box<dyn FnMut() -> Poll<Option<Device>>>;
 
 struct List {
     open: Vec<Weak<Inner>>,
@@ -293,27 +297,24 @@ pub(in crate::voice) struct Taps {
 
 static SHARED: Taps = Taps::new(device, port::one_at_a_time);
 
-/// Opens the speaker on the device thread, which holds every stream, and
-/// waits for it: this thread has nothing else to do meanwhile.
-fn device(name: Option<&str>, failed: Flag) -> Option<Device> {
-    let (answer, answers) = std::sync::mpsc::channel();
-    let request = Request {
-        device: name.map(str::to_owned),
-        ticket: 0,
-        failed,
-        denied: Flag::default(),
-        wanted: Arc::new(true.into()),
-    };
+/// Asks for a speaker as a call does. A choice made while it opens, and the
+/// one that still plays, are not held up by it.
+fn device(request: Request) -> Coming {
+    let (answer, answers) = channel();
     let ask = Ask {
         input: false,
         everywhere: false,
         request,
     };
     DEVICES.open(ask, &answer);
-    match answers.recv().ok()? {
-        Answer::Opened { opened, .. } => Some(Box::new(opened?.speaker()?)),
-        Answer::Listed(_) | Answer::Unlisted => None,
-    }
+    Box::new(move || match answers.try_recv() {
+        Ok(Answer::Opened { opened, .. }) => {
+            let sink = opened.and_then(Opened::speaker);
+            Poll::Ready(sink.map(|sink| Box::new(sink) as Device))
+        }
+        Ok(Answer::Listed(_) | Answer::Unlisted) | Err(TryRecvError::Empty) => Poll::Pending,
+        Err(TryRecvError::Disconnected) => Poll::Ready(None),
+    })
 }
 
 impl Taps {
@@ -415,6 +416,8 @@ impl Drop for Awake {
 pub(in crate::voice) struct Speaker {
     taps: &'static Taps,
     side: Side<Device>,
+    /// The device being opened, and the ticket of its open.
+    coming: Option<(u64, Coming)>,
     /// The choice it last followed.
     chosen: Option<String>,
     /// Since when no tap has been open.
@@ -429,6 +432,7 @@ impl Speaker {
         Self {
             taps,
             side: Side::new(Route::speaker(chosen.clone()).exclusive(taps.clash)),
+            coming: None,
             chosen,
             idle: None,
             aside: None,
@@ -461,21 +465,29 @@ impl Speaker {
             return true;
         }
         self.aside = None;
-        let mut asked = Vec::new();
+        let mut asked = None;
         let chosen = lock(&self.taps.chosen).clone();
         if chosen != self.chosen {
-            self.side.choose(chosen.clone(), &mut |r| asked.push(r));
+            self.side.choose(chosen.clone(), &mut |r| asked = Some(r));
             self.chosen = chosen;
         }
         // Nothing to tell anyone outside a call: a missing choice gives way
-        // to the system's speaker and stays saved. Each open is answered
-        // before the next look.
+        // to the system's speaker and stays saved.
         self.side
-            .keep(false, now, &mut |r| asked.push(r), &mut vec![]);
-        while let Some(r) = asked.pop() {
-            let stream = (self.taps.device)(r.device.as_deref(), r.failed);
-            self.side
-                .opened(r.ticket, stream, now, &mut |r| asked.push(r), &mut vec![]);
+            .keep(false, now, &mut |r| asked = Some(r), &mut vec![]);
+        loop {
+            if let Some(request) = asked.take() {
+                self.coming = Some((request.ticket, (self.taps.device)(request)));
+            }
+            let coming = self.coming.as_mut();
+            let Some((ticket, Poll::Ready(stream))) =
+                coming.map(|(ticket, answer)| (*ticket, answer()))
+            else {
+                break;
+            };
+            self.coming = None;
+            let mut ask = |r| asked = Some(r);
+            self.side.opened(ticket, stream, now, &mut ask, &mut vec![]);
         }
         // With no device nothing takes the taps: they wait, and a clip
         // waiting too long fails as a dead speaker should.
@@ -498,12 +510,20 @@ impl Speaker {
 #[cfg(test)]
 impl Taps {
     /// Taps of a test's own, whose speaker opens any device but `gone`,
-    /// and panics on `broken`.
+    /// waits for `slow` for good, and panics on `broken`.
     pub(in crate::voice) fn testing() -> &'static Self {
-        fn device(name: Option<&str>, _: Flag) -> Option<Device> {
-            OPENED.with(|opened| opened.borrow_mut().push(name.map(str::to_owned)));
-            assert_ne!(name, Some("broken"), "a driver that panics");
-            (name != Some("gone")).then(|| Box::new(Fake(PLAYED.with(Clone::clone))) as Device)
+        fn device(request: Request) -> Coming {
+            let name = request.device;
+            OPENED.with(|opened| opened.borrow_mut().push(name.clone()));
+            let name = name.unwrap_or_default();
+            assert_ne!(name, "broken", "a driver that panics");
+            Box::new(move || {
+                let fake = || Box::new(Fake(PLAYED.with(Clone::clone))) as Device;
+                match name.as_str() {
+                    "slow" => Poll::Pending,
+                    name => Poll::Ready((name != "gone").then(fake)),
+                }
+            })
         }
         Box::leak(Box::new(Self::new(device, |_, _| false)))
     }

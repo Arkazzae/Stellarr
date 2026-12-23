@@ -153,6 +153,10 @@ impl Route {
     pub fn chosen(&self) -> Option<&str> {
         self.chosen.as_deref()
     }
+    /// Whether it is the microphone, which a call cannot begin without.
+    pub fn required(&self) -> bool {
+        self.required
+    }
     /// Whether what is being opened is the microphone a call begins with.
     pub fn joining(&self) -> bool {
         matches!(self.state, State::Opening { joining: true, .. })

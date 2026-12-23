@@ -154,7 +154,7 @@ pub(super) mod stand_in {
     pub(super) fn open(ask: &Ask, answer: &Sender<Answer<Opened>>) {
         let lacks = LACKS.get();
         if lacks == Some(Failure::Denied) {
-            ask.request.denied.store(true, Ordering::Release);
+            ask.request.signs.denied.store(true, Ordering::Release);
         }
         let opened = (ask.input && lacks.is_none()).then(|| {
             let (into, ring) = ring::ring(48_000);

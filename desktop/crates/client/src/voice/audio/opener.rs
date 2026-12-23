@@ -1,11 +1,13 @@
-//! The thread a call's microphone and speaker are opened, held and listed
+//! The threads a call's microphone and speaker are opened, held and listed
 //! on. Opening a device, or asking the system which are plugged in, can take
 //! it a good while, and the call's loop, which plays and sends every few
-//! milliseconds, must not wait for it. The
-//! streams stay on this thread, which made them, as CPAL asks; the call
-//! feeds and reads them through the rings it is handed, and a stream closes
-//! here once the call lets go of what it was handed. One thread serves every
-//! call in turn, so one call's devices close before the next call's open.
+//! milliseconds, must not wait for it. Nor does one device wait for another:
+//! each has a thread of its own, which opens it, keeps the stream it made, as
+//! CPAL asks, and closes it once the call lets go of the ring it was handed
+//! to feed or read. Two things do wait. An open lets what was let go of before
+//! it close first, as some devices are only one stream's at a time, and a
+//! device that is still being opened is not opened once more meanwhile, so
+//! one that hangs has one thread. The lists come from a thread beside them.
 use super::{
     Flag,
     plugged::{Listing, tidy, watched},
@@ -18,9 +20,9 @@ use crate::voice::permission::{Keeper, Leave, allowed};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicU64, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, SendError, Sender, channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     time::{Duration, Instant},
 };
@@ -29,19 +31,52 @@ use std::{
 /// devices plugged in or out.
 const EVERY: Duration = Duration::from_secs(2);
 
+/// How long an open waits for what was let go of before it to close. A
+/// driver that takes longer is not waited for again.
+const CLOSING: Duration = Duration::from_secs(1);
+/// How often an open that waits looks whether it is still wanted.
+const LOOK: Duration = Duration::from_millis(50);
+/// How long a device may take to open. It is given up on then.
+pub(in crate::voice) const SLOW: Duration = Duration::from_secs(5);
+
 /// An open a call asks for.
 pub(in crate::voice) struct Request {
     /// A device by name, or the system's for none.
     pub device: Option<String>,
     pub ticket: u64,
+    pub signs: Signs,
+}
+impl Request {
+    pub fn new(device: Option<String>, ticket: u64) -> Self {
+        Self {
+            device,
+            ticket,
+            signs: Signs::default(),
+        }
+    }
+}
+
+/// What the one who asks for a device and its thread let each other know.
+#[derive(Clone, Default)]
+pub(in crate::voice) struct Signs {
     /// Raised by the stream's error callback once it is open.
     pub failed: Flag,
     /// Raised when the system keeps the device from the app, before the
     /// answer that it did not open.
     pub denied: Flag,
-    /// Lowered when the call stops waiting for it: an open given up on
-    /// before its turn is not made at all.
-    pub wanted: Flag,
+    /// Raised by whoever stops waiting for it: an open given up on before
+    /// its turn is not made at all.
+    pub given_up: Flag,
+    /// When the system was asked for the device. The person's leave and
+    /// another device's close are waited for before that.
+    pub begun: Arc<OnceLock<Instant>>,
+}
+impl Signs {
+    /// Whether the system has been at it for too long by `now`.
+    pub fn slow(&self, now: Instant) -> bool {
+        let begun = self.begun.get();
+        begun.is_some_and(|at| now.saturating_duration_since(*at) >= SLOW)
+    }
 }
 
 pub(in crate::voice) struct Ask {
@@ -87,7 +122,7 @@ impl Opened {
     }
 }
 
-/// Closes its stream, on the thread that holds it, when dropped.
+/// Has its stream closed, on the thread that keeps it, when dropped.
 pub(in crate::voice) struct Held {
     id: u64,
     close: Option<Box<dyn FnOnce(u64) + Send>>,
@@ -119,33 +154,48 @@ pub(in crate::voice) trait Backend {
     fn list(&mut self) -> Option<Listing>;
 }
 
-enum Job<O> {
-    Open {
-        ask: Ask,
-        held: Held,
-        answer: Sender<Answer<O>>,
-    },
-    Close(u64),
-    /// Lists the devices on this, every little while, until it is gone.
-    Watch(Sender<Answer<O>>),
+/// How far a device is on its thread.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// It waits for its turn.
+    Asked,
+    Opening,
+    Open,
+    /// The call let go of it.
+    Closing,
+}
+/// A device on a thread of its own.
+struct Used {
+    id: u64,
+    input: bool,
+    device: Option<String>,
+    stage: Stage,
+    signs: Signs,
 }
 
-/// The thread, started on first use and again if it is ever gone.
+/// Opens devices, each on a thread of its own, and lists them on another.
 pub(in crate::voice) struct Opener<O, M> {
-    jobs: Mutex<Option<Sender<Job<O>>>>,
-    /// Makes the backend, on the thread itself.
+    used: Mutex<Vec<Used>>,
+    /// Told of every change in `used` that another thread may wait for.
+    changed: Condvar,
+    ids: AtomicU64,
+    /// Makes the backend, on the thread that uses it.
     make: M,
+    /// The calls that watch the devices, on their way to the thread that
+    /// lists them, once it is started.
+    watching: Mutex<Option<Sender<Watcher<O>>>>,
     /// How often devices are listed for a call that watches them.
     every: Duration,
-    ids: AtomicU64,
 }
+/// Where the lists go.
+type Watcher<O> = Sender<Answer<O>>;
 
-/// The thread every call's devices open on.
+/// What every call's devices open through.
 pub(in crate::voice) static DEVICES: Opener<Opened, fn() -> Hardware> =
     Opener::new(system as fn() -> Hardware, EVERY);
 
-/// Asks the calls' thread for a device. On macOS the person first says
-/// whether the app may hear a microphone.
+/// Asks for a device. On macOS the person first says whether the app may hear
+/// a microphone.
 pub(in crate::voice) fn open(ask: Ask, answer: &Sender<Answer<Opened>>) {
     #[cfg(target_os = "macos")]
     with_leave(
@@ -158,8 +208,7 @@ pub(in crate::voice) fn open(ask: Ask, answer: &Sender<Answer<Opened>>) {
     DEVICES.open(ask, answer)
 }
 /// Opens a microphone once the person lets the app hear it, or answers that
-/// it was denied. Their answer is waited for beside the devices' thread, so
-/// the speaker opens while the question is up.
+/// it was denied. Their answer is waited for beside everything else.
 #[cfg(any(target_os = "macos", test))]
 fn with_leave<O: Send + 'static>(
     keeper: impl Keeper + Send + 'static,
@@ -182,10 +231,11 @@ fn with_leave<O: Send + 'static>(
     let asking = std::thread::Builder::new()
         .name("microphone-leave".into())
         .spawn(move || {
-            if allowed(&keeper, || ask.request.wanted.load(Ordering::Relaxed)) {
+            let signs = &ask.request.signs;
+            if allowed(&keeper, || !signs.given_up.load(Ordering::Relaxed)) {
                 open(ask, &later)
             } else {
-                ask.request.denied.store(true, Ordering::Release);
+                signs.denied.store(true, Ordering::Release);
                 refused(&later)
             }
         });
@@ -194,13 +244,78 @@ fn with_leave<O: Send + 'static>(
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl<O, M> Opener<O, M> {
     pub const fn new(make: M, every: Duration) -> Self {
         Self {
-            jobs: Mutex::new(None),
-            make,
-            every,
+            used: Mutex::new(Vec::new()),
+            changed: Condvar::new(),
             ids: AtomicU64::new(0),
+            make,
+            watching: Mutex::new(None),
+            every,
+        }
+    }
+    /// The call let go of a device: its thread closes it.
+    fn let_go(&self, id: u64) {
+        let mut used = lock(&self.used);
+        if let Some(one) = used.iter_mut().find(|u| u.id == id) {
+            one.stage = Stage::Closing;
+        }
+        self.changed.notify_all();
+    }
+    fn gone(&self, id: u64) {
+        lock(&self.used).retain(|u| u.id != id);
+        self.changed.notify_all();
+    }
+    /// Waits for `id`'s turn: for what is closing, and for an earlier open of
+    /// the same device to end. False if it is given up on.
+    fn turn(&self, id: u64) -> bool {
+        let until = Instant::now() + CLOSING;
+        let given_up = |u: &Used| u.signs.given_up.load(Ordering::Relaxed);
+        let mut used = lock(&self.used);
+        loop {
+            if Instant::now() >= until {
+                used.retain(|u| u.stage != Stage::Closing);
+            }
+            let Some(at) = used.iter().position(|u| u.id == id) else {
+                return false;
+            };
+            let one = &used[at];
+            if given_up(one) {
+                return false;
+            }
+            // One that opened after all and is given up on closes next.
+            let same = |u: &Used| {
+                (u.input, &u.device) == (one.input, &one.device)
+                    && (u.stage != Stage::Open || given_up(u))
+            };
+            let closing = used.iter().any(|u| u.stage == Stage::Closing);
+            if !closing && !used[..at].iter().any(same) {
+                used[at].stage = Stage::Opening;
+                return true;
+            }
+            let waited = self.changed.wait_timeout(used, LOOK);
+            used = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+    /// The device is open, unless the call has let go of it already.
+    fn opened(&self, id: u64) {
+        let mut used = lock(&self.used);
+        let one = used.iter_mut().find(|u| u.id == id);
+        if let Some(one) = one.filter(|u| u.stage == Stage::Opening) {
+            one.stage = Stage::Open;
+        }
+    }
+    /// Waits until the call lets go of a device.
+    fn held(&self, id: u64) {
+        let mut used = lock(&self.used);
+        while used.iter().any(|u| u.id == id && u.stage != Stage::Closing) {
+            let woken = self.changed.wait(used);
+            used = woken.unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
@@ -208,103 +323,108 @@ impl<O, M> Opener<O, M> {
 impl<O, M, B> Opener<O, M>
 where
     O: Send + 'static,
-    M: Fn() -> B + Clone + Send + 'static,
+    M: Fn() -> B + Send + Sync + 'static,
     B: Backend<Opened = O>,
 {
-    /// Asks for a device. The answer comes on `answer`: from the thread, or
+    /// Asks for a device. The answer comes on `answer`: from its thread, or
     /// at once, as a device that does not open, when no thread can be had.
-    pub fn open(&self, mut ask: Ask, answer: &Sender<Answer<O>>) {
-        // A thread that is gone is started again, once.
-        for _ in 0..2 {
-            let Some(jobs) = self.jobs() else { break };
-            let close = jobs.clone();
-            let held = Held {
-                id: self.ids.fetch_add(1, Ordering::Relaxed),
-                close: Some(Box::new(move |id| {
-                    let _ = close.send(Job::Close(id));
-                })),
-            };
-            let job = Job::Open {
-                ask,
-                held,
-                answer: answer.clone(),
-            };
-            match jobs.send(job) {
-                Ok(()) => return,
-                Err(SendError(Job::Open { ask: back, .. })) => {
-                    ask = back;
-                    *self.lock() = None;
+    pub fn open(&'static self, ask: Ask, answer: &Sender<Answer<O>>) {
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        let (input, ticket) = (ask.input, ask.request.ticket);
+        lock(&self.used).push(Used {
+            id,
+            input,
+            device: ask.request.device.clone(),
+            stage: Stage::Asked,
+            signs: ask.request.signs.clone(),
+        });
+        let to = answer.clone();
+        let started = std::thread::Builder::new()
+            .name("stellarr-audio".into())
+            .spawn(move || {
+                if self.turn(id) {
+                    self.keep(id, &ask, &to)
                 }
-                Err(SendError(_)) => return,
-            }
+                self.gone(id)
+            });
+        if started.is_err() {
+            self.gone(id);
+            let _ = answer.send(Answer::Opened {
+                input,
+                ticket,
+                opened: None,
+            });
+        }
+    }
+    /// Opens a device, answers, and keeps its stream until the call lets go
+    /// of it. A call that is gone has done so by not taking the answer.
+    fn keep(&'static self, id: u64, ask: &Ask, answer: &Sender<Answer<O>>) {
+        let held = Held {
+            id,
+            close: Some(Box::new(move |id| self.let_go(id))),
+        };
+        let _ = ask.request.signs.begun.set(Instant::now());
+        let mut backend = (self.make)();
+        // A driver that panics is a device that does not open.
+        let made = catch_unwind(AssertUnwindSafe(|| backend.open(ask, held)));
+        let (stream, opened) = made.ok().flatten().unzip();
+        if stream.is_some() {
+            self.opened(id);
+        } else {
+            self.gone(id);
         }
         let _ = answer.send(Answer::Opened {
             input: ask.input,
             ticket: ask.request.ticket,
-            opened: None,
+            opened,
         });
+        self.held(id);
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(stream)));
     }
     /// Lists the devices on `answer` every little while, for as long as it
     /// is answered. The first list is sent at once.
-    pub fn watch(&self, answer: &Sender<Answer<O>>) {
-        if let Some(jobs) = self.jobs() {
-            let _ = jobs.send(Job::Watch(answer.clone()));
-        }
-    }
-    fn lock(&self) -> MutexGuard<'_, Option<Sender<Job<O>>>> {
-        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-    fn jobs(&self) -> Option<Sender<Job<O>>> {
-        let mut jobs = self.lock();
-        if jobs.is_none() {
+    pub fn watch(&'static self, answer: &Sender<Answer<O>>) {
+        let mut watching = lock(&self.watching);
+        if watching.is_none() {
             let (send, receive) = channel();
-            let (make, every) = (self.make.clone(), self.every);
-            std::thread::Builder::new()
-                .name("stellarr-audio".into())
-                .spawn(move || serve(make(), receive, every))
-                .ok()?;
-            *jobs = Some(send);
+            let started = std::thread::Builder::new()
+                .name("sound-devices".into())
+                .spawn(move || self.list(&receive));
+            *watching = started.is_ok().then_some(send);
         }
-        jobs.clone()
+        if let Some(watchers) = &*watching {
+            let _ = watchers.send(answer.clone());
+        }
     }
-}
-
-/// A stream open on the thread, and what it is open on.
-struct Holding<S> {
-    id: u64,
-    input: bool,
-    device: Option<String>,
-    _stream: S,
-}
-
-/// Opens and closes in the order asked, and lists the devices for the
-/// calls that watch them while nothing waits, until nothing can ask any more.
-fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>, every: Duration) {
-    let mut held: Vec<Holding<B::Stream>> = Vec::new();
-    let mut watchers: Vec<Sender<Answer<B::Opened>>> = Vec::new();
-    let mut due = Instant::now();
-    loop {
-        let job = if watchers.is_empty() {
-            match jobs.recv() {
-                Ok(job) => job,
-                Err(_) => break,
-            }
-        } else {
-            match jobs.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                Ok(job) => job,
+    /// Lists the devices for the calls that watch them.
+    fn list(&self, coming: &Receiver<Watcher<O>>) {
+        let mut backend = (self.make)();
+        let mut watchers: Vec<Watcher<O>> = Vec::new();
+        let mut due = Instant::now();
+        loop {
+            let come = if watchers.is_empty() {
+                coming.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                coming.recv_timeout(due.saturating_duration_since(Instant::now()))
+            };
+            match come {
+                Ok(watcher) => {
+                    watchers.push(watcher);
+                    due = Instant::now();
+                }
                 Err(RecvTimeoutError::Timeout) => {
-                    due = Instant::now() + every;
-                    let Ok(Some(mut listing)) = catch_unwind(AssertUnwindSafe(|| backend.list()))
-                    else {
+                    let listed = catch_unwind(AssertUnwindSafe(|| backend.list()));
+                    due = Instant::now() + self.every;
+                    let Ok(Some(mut listing)) = listed else {
                         watchers.retain(|w| w.send(Answer::Unlisted).is_ok());
                         continue;
                     };
                     // A device held open is plugged in, though a busy one may
                     // not be listed. A sound server lists the busy ones too.
                     if !listing.known.server {
-                        for Holding { input, device, .. } in &held {
-                            if let Some(name) = device {
-                                listing.names[usize::from(!*input)].push(name.clone());
+                        for one in lock(&self.used).iter() {
+                            if let (Stage::Open, Some(name)) = (one.stage, &one.device) {
+                                listing.names[usize::from(!one.input)].push(name.clone());
                             }
                         }
                     }
@@ -312,48 +432,8 @@ fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>, every: Dura
                     // Sent every time, so a call that is gone is noticed and
                     // the listing stops with the last one.
                     watchers.retain(|w| w.send(Answer::Listed(listing.clone())).is_ok());
-                    continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
-            }
-        };
-        match job {
-            Job::Open {
-                ask,
-                held: hold,
-                answer,
-            } => {
-                if !ask.request.wanted.load(Ordering::Relaxed) {
-                    continue;
-                }
-                let id = hold.id;
-                // A driver that panics is a device that does not open.
-                let opened = catch_unwind(AssertUnwindSafe(|| backend.open(&ask, hold)))
-                    .ok()
-                    .flatten()
-                    .map(|(stream, opened)| {
-                        held.push(Holding {
-                            id,
-                            input: ask.input,
-                            device: ask.request.device.clone(),
-                            _stream: stream,
-                        });
-                        opened
-                    });
-                // A call gone meanwhile drops what it was sent, which closes
-                // the stream on the next turn.
-                let _ = answer.send(Answer::Opened {
-                    input: ask.input,
-                    ticket: ask.request.ticket,
-                    opened,
-                });
-            }
-            Job::Close(id) => {
-                let _ = catch_unwind(AssertUnwindSafe(|| held.retain(|h| h.id != id)));
-            }
-            Job::Watch(answer) => {
-                watchers.push(answer);
-                due = Instant::now();
             }
         }
     }
@@ -371,10 +451,11 @@ impl Backend for Hardware {
     type Opened = Opened;
     fn open(&mut self, ask: &Ask, held: Held) -> Option<(Stream, Opened)> {
         let request = &ask.request;
-        let port = Port::find(request.device.as_deref(), ask.input, &request.denied).ok()?;
-        let failed = request.failed.clone();
+        let Signs { failed, denied, .. } = &request.signs;
+        let port = Port::find(request.device.as_deref(), ask.input, denied).ok()?;
+        let failed = failed.clone();
         if ask.input {
-            let (stream, source) = Source::open(port, failed, &request.denied, held).ok()?;
+            let (stream, source) = Source::open(port, failed, denied, held).ok()?;
             Some((stream, Opened::Microphone(source)))
         } else {
             let (stream, sink) = Sink::open(port, failed, held, ask.everywhere).ok()?;
@@ -390,12 +471,9 @@ impl Backend for Hardware {
 mod tests {
     use super::*;
     use std::{
-        sync::{
-            Arc,
-            atomic::{AtomicBool, AtomicUsize},
-        },
-        thread::ThreadId,
-        time::{Duration, Instant},
+        collections::HashMap,
+        sync::atomic::AtomicUsize,
+        thread::{ThreadId, current},
     };
 
     /// What the stand-in devices did, as the test sees it.
@@ -403,11 +481,31 @@ mod tests {
     struct World {
         opened: Arc<Mutex<Vec<(String, ThreadId)>>>,
         closed: Arc<Mutex<Vec<(String, ThreadId)>>>,
-        /// Holds a "slow" device's open until the test lets it go.
-        gate: Arc<Mutex<Option<Receiver<()>>>>,
+        /// Devices whose next open, or whose next close under the name with
+        /// "'s end" to it, lasts until the test says so.
+        gates: Arc<Mutex<HashMap<String, Receiver<()>>>>,
         /// What the system lists, or none when it cannot say.
         listing: Arc<Mutex<Option<Listing>>>,
         lists: Arc<AtomicUsize>,
+    }
+
+    impl World {
+        /// Makes a device hang until this is told or dropped.
+        fn hang(&self, name: &str) -> Sender<()> {
+            let (release, gate) = channel();
+            self.gates.lock().unwrap().insert(name.into(), gate);
+            release
+        }
+        fn pass(&self, name: &str) {
+            let gate = self.gates.lock().unwrap().remove(name);
+            if let Some(gate) = gate {
+                let _ = gate.recv();
+            }
+        }
+        fn opened(&self) -> Vec<String> {
+            let opened = self.opened.lock().unwrap();
+            opened.iter().map(|(name, _)| name.clone()).collect()
+        }
     }
 
     struct Fake(World);
@@ -419,12 +517,9 @@ mod tests {
 
     impl Drop for Stream {
         fn drop(&mut self) {
-            let at = std::thread::current().id();
-            self.world
-                .closed
-                .lock()
-                .unwrap()
-                .push((self.name.clone(), at));
+            self.world.pass(&format!("{}'s end", self.name));
+            let ended = (self.name.clone(), current().id());
+            self.world.closed.lock().unwrap().push(ended);
         }
     }
 
@@ -433,16 +528,10 @@ mod tests {
         type Opened = (String, Held);
         fn open(&mut self, ask: &Ask, held: Held) -> Option<(Stream, (String, Held))> {
             let name = ask.request.device.clone()?;
-            match name.as_str() {
-                "faulty" => panic!("a driver fault"),
-                "slow" => {
-                    let gate = self.0.gate.lock().unwrap().take().unwrap();
-                    gate.recv().unwrap();
-                }
-                _ => {}
-            }
-            let at = std::thread::current().id();
-            self.0.opened.lock().unwrap().push((name.clone(), at));
+            assert_ne!(name, "faulty", "a driver fault");
+            self.0.pass(&name);
+            let begun = (name.clone(), current().id());
+            self.0.opened.lock().unwrap().push(begun);
             let stream = Stream {
                 name: name.clone(),
                 world: self.0.clone(),
@@ -456,21 +545,19 @@ mod tests {
         }
     }
 
-    fn opener(world: World) -> Opener<(String, Held), impl Fn() -> Fake + Clone + Send> {
-        Opener::new(move || Fake(world.clone()), Duration::from_millis(5))
+    fn opener(
+        world: &World,
+    ) -> &'static Opener<(String, Held), impl Fn() -> Fake + Send + Sync + use<>> {
+        let world = world.clone();
+        let make = move || Fake(world.clone());
+        Box::leak(Box::new(Opener::new(make, Duration::from_millis(5))))
     }
 
     fn ask(device: Option<&str>, ticket: u64) -> Ask {
         Ask {
             input: true,
             everywhere: false,
-            request: Request {
-                device: device.map(str::to_string),
-                ticket,
-                failed: Flag::default(),
-                denied: Flag::default(),
-                wanted: Arc::new(AtomicBool::new(true)),
-            },
+            request: Request::new(device.map(str::to_string), ticket),
         }
     }
 
@@ -490,80 +577,138 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_open_holds_up_nobody_and_streams_close_where_they_opened() {
+    fn a_device_that_hangs_holds_up_no_other_and_closes_where_it_opened() {
         let world = World::default();
-        let (release, gate) = channel();
-        *world.gate.lock().unwrap() = Some(gate);
-        let devices = opener(world.clone());
+        *world.listing.lock().unwrap() = Some(Listing::default());
+        let release = world.hang("slow");
+        let devices = opener(&world);
         let (answer, answers) = channel();
-        // Asking returns while the device takes its time.
-        devices.open(ask(Some("slow"), 1), &answer);
+        let slow = ask(Some("slow"), 1);
+        let signs = slow.request.signs.clone();
+        devices.open(slow, &answer);
+        until(|| signs.begun.get().is_some());
+        // Another opens and closes meanwhile, and the devices are listed.
         devices.open(ask(Some("USB"), 2), &answer);
-        assert!(answers.recv_timeout(Duration::from_millis(50)).is_err());
-        release.send(()).unwrap();
-        let (ticket, slow) = opened(answers.recv().unwrap());
-        assert_eq!(
-            (ticket, slow.as_ref().map(|s| s.0.as_str())),
-            (1, Some("slow"))
-        );
-        let (ticket, usb) = opened(answers.recv().unwrap());
+        let next = || answers.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (ticket, usb) = opened(next());
         assert_eq!((ticket, usb.is_some()), (2, true));
+        drop(usb);
+        until(|| world.closed.lock().unwrap().len() == 1);
+        let (listed, lists) = channel();
+        devices.watch(&listed);
+        assert!(matches!(lists.recv(), Ok(Answer::Listed(_))));
+        assert_eq!(world.opened(), ["USB"]);
+        // How long it has been at it can be told.
+        let begun = *signs.begun.get().unwrap();
+        assert!(!signs.slow(begun + SLOW / 2) && signs.slow(begun + SLOW));
+        release.send(()).unwrap();
+        let (ticket, slow) = opened(next());
+        let name = slow.as_ref().map(|s| s.0.as_str());
+        assert_eq!((ticket, name), (1, Some("slow")));
         // Letting go of what was handed closes the stream on its own thread.
         drop(slow);
-        until(|| world.closed.lock().unwrap().len() == 1);
-        let opened_on = world.opened.lock().unwrap()[0].1;
-        let closed = world.closed.lock().unwrap()[0].clone();
-        assert_eq!(closed, ("slow".to_string(), opened_on));
-        assert_ne!(opened_on, std::thread::current().id());
-        drop(usb);
         until(|| world.closed.lock().unwrap().len() == 2);
+        let opened_on = world.opened.lock().unwrap()[1].clone();
+        assert_eq!(world.closed.lock().unwrap()[1], opened_on);
+        assert_ne!(opened_on.1, current().id());
     }
 
     #[test]
     fn an_open_given_up_on_is_skipped_and_a_faulty_one_fails_alone() {
         let world = World::default();
-        let devices = opener(world.clone());
+        let devices = opener(&world);
         let (answer, answers) = channel();
         let given_up = ask(Some("Headset"), 1);
-        given_up.request.wanted.store(false, Ordering::Relaxed);
+        given_up
+            .request
+            .signs
+            .given_up
+            .store(true, Ordering::Relaxed);
         devices.open(given_up, &answer);
         devices.open(ask(Some("faulty"), 2), &answer);
         devices.open(ask(None, 3), &answer);
         devices.open(ask(Some("USB"), 4), &answer);
-        let answered: Vec<_> = (0..3)
+        let mut answered: Vec<_> = (0..3)
             .map(|_| {
                 let (ticket, opened) = opened(answers.recv().unwrap());
                 (ticket, opened.map(|o| o.0))
             })
             .collect();
+        answered.sort();
         assert_eq!(answered, [(2, None), (3, None), (4, Some("USB".into()))]);
-        let names: Vec<_> = world
-            .opened
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|o| o.0.clone())
-            .collect();
-        assert_eq!(names, ["USB"]);
+        assert_eq!(world.opened(), ["USB"]);
+        until(|| lock(&devices.used).is_empty());
     }
 
     #[test]
-    fn a_thread_that_is_gone_is_started_again() {
+    fn a_device_that_hangs_is_not_opened_once_more_meanwhile() {
         let world = World::default();
-        let devices = opener(world.clone());
-        let (gone, _) = channel();
-        *devices.lock() = Some(gone);
+        let release = world.hang("USB");
+        let devices = opener(&world);
         let (answer, answers) = channel();
-        devices.open(ask(Some("USB"), 1), &answer);
+        let first = ask(Some("USB"), 1);
+        let signs = first.request.signs.clone();
+        devices.open(first, &answer);
+        until(|| signs.begun.get().is_some());
+        signs.given_up.store(true, Ordering::Relaxed);
+        // Asked for again it waits, for as long as somebody waits for it.
+        let again = [2, 3].map(|ticket| {
+            let ask = ask(Some("USB"), ticket);
+            let signs = ask.request.signs.clone();
+            devices.open(ask, &answer);
+            signs
+        });
+        again[0].given_up.store(true, Ordering::Relaxed);
+        until(|| lock(&devices.used).len() == 2);
+        assert!(world.opened().is_empty());
+        assert!(again.iter().all(|signs| signs.begun.get().is_none()));
+        release.send(()).unwrap();
+        // What came too late closes before the device opens again.
+        let (ticket, late) = opened(answers.recv().unwrap());
+        assert_eq!((ticket, late.is_some()), (1, true));
+        std::thread::sleep(LOOK * 2);
+        assert_eq!(world.opened().len(), 1);
+        drop(late);
         let (ticket, usb) = opened(answers.recv().unwrap());
-        assert_eq!((ticket, usb.map(|u| u.0)), (1, Some("USB".into())));
+        assert_eq!((ticket, usb.is_some()), (3, true));
+        assert_eq!(world.closed.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_open_waits_for_a_close_before_it_but_not_for_one_that_hangs() {
+        let world = World::default();
+        let devices = opener(&world);
+        let (answer, answers) = channel();
+        let open = |ticket| {
+            devices.open(ask(Some("USB"), ticket), &answer);
+            opened(answers.recv().unwrap()).1.unwrap()
+        };
+        let first = open(1);
+        let release = world.hang("USB's end");
+        drop(first);
+        devices.open(ask(Some("Headset"), 2), &answer);
+        std::thread::sleep(LOOK * 2);
+        assert_eq!(world.opened(), ["USB"]);
+        release.send(()).unwrap();
+        let _headset = opened(answers.recv().unwrap()).1.unwrap();
+        assert_eq!(world.closed.lock().unwrap().len(), 1);
+        // One that never ends is waited for once.
+        let second = open(3);
+        let _hangs = world.hang("USB's end");
+        drop(second);
+        let asked = Instant::now();
+        let _third = open(4);
+        assert!(asked.elapsed() >= CLOSING);
+        let asked = Instant::now();
+        let _fourth = open(5);
+        assert!(asked.elapsed() < CLOSING);
     }
 
     #[test]
     fn a_microphone_waits_for_the_persons_leave_and_a_speaker_does_not() {
         use crate::voice::permission::stand_in::person;
         let world = World::default();
-        let devices: &'static _ = Box::leak(Box::new(opener(world.clone())));
+        let devices = opener(&world);
         let (answer, answers) = channel();
         let open = |leave, ask: Ask| {
             let person = person(leave);
@@ -587,7 +732,7 @@ mod tests {
         assert_eq!((ticket, usb.map(|u| u.0)), (1, Some("USB".into())));
         // A refusal opens nothing and is told apart from a device that fails.
         let microphone = ask(Some("Headset"), 3);
-        let denied = microphone.request.denied.clone();
+        let denied = microphone.request.signs.denied.clone();
         open(Leave::Refused, microphone);
         let (ticket, none) = next();
         assert!(ticket == 3 && none.is_none() && denied.load(Ordering::Acquire));
@@ -621,7 +766,7 @@ mod tests {
             ..Listing::default()
         };
         *world.listing.lock().unwrap() = Some(system.clone());
-        let devices = opener(world.clone());
+        let devices = opener(&world);
         let (answer, answers) = channel();
         let mut kept = vec![];
         devices.watch(&answer);
@@ -667,7 +812,7 @@ mod tests {
         };
         server.known.server = true;
         *world.listing.lock().unwrap() = Some(server.clone());
-        let devices = opener(world.clone());
+        let devices = opener(&world);
         let (answer, answers) = channel();
         let mut kept = vec![];
         devices.open(ask(Some("USB"), 1), &answer);
@@ -738,13 +883,7 @@ mod system {
             let ask = Ask {
                 input: true,
                 everywhere: false,
-                request: Request {
-                    device: device.clone(),
-                    ticket: 1,
-                    failed: Flag::default(),
-                    denied: Flag::default(),
-                    wanted: std::sync::Arc::new(true.into()),
-                },
+                request: Request::new(device.clone(), 1),
             };
             open(ask, &tell);
             let answer = told.recv_timeout(Duration::from_secs(10)).unwrap();

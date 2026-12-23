@@ -38,6 +38,10 @@ impl Shared {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)
     }
+    /// Whether another device than this one is chosen now.
+    fn moved(&self, device: &Option<String>) -> bool {
+        self.wanted.lock().unwrap().device != *device
+    }
     fn tell(&self, state: Check<Reading>) {
         *self.state.lock().unwrap() = state;
     }
@@ -75,41 +79,34 @@ impl Microphone {
         self.0.state.lock().unwrap().clone()
     }
 }
-/// Opens a microphone on the devices' own thread, giving up once stopped.
+/// Opens a microphone as a call does. It gives up on one that takes too long,
+/// and once stopped or another is chosen.
 fn open(device: Option<String>, shared: &Shared) -> Result<(Source, Flag), Trouble> {
     let (answer, answers) = channel();
-    let (failed, denied) = (Flag::default(), Flag::default());
-    let wanted = Arc::new(AtomicBool::new(true));
-    opener::open(
-        Ask {
-            input: true,
-            everywhere: false,
-            request: Request {
-                device,
-                ticket: 0,
-                failed: failed.clone(),
-                wanted: wanted.clone(),
-                denied: denied.clone(),
-            },
-        },
-        &answer,
-    );
+    let ask = Ask {
+        input: true,
+        everywhere: false,
+        request: Request::new(device.clone(), 0),
+    };
+    let signs = ask.request.signs.clone();
+    opener::open(ask, &answer);
+    let waits = || !shared.stopped() && !shared.moved(&device) && !signs.slow(Instant::now());
     loop {
         match answers.recv_timeout(Duration::from_millis(20)) {
             Ok(Answer::Opened { opened, .. }) => {
                 return opened
                     .and_then(Opened::microphone)
-                    .map(|source| (source, failed))
-                    .ok_or(if denied.load(Ordering::Acquire) {
+                    .map(|source| (source, signs.failed.clone()))
+                    .ok_or(if signs.denied.load(Ordering::Acquire) {
                         Trouble::Denied
                     } else {
                         Trouble::Failed
                     });
             }
             Ok(Answer::Listed(_) | Answer::Unlisted) => {}
-            Err(RecvTimeoutError::Timeout) if !shared.stopped() => {}
+            Err(RecvTimeoutError::Timeout) if waits() => {}
             Err(_) => {
-                wanted.store(false, Ordering::Release);
+                signs.given_up.store(true, Ordering::Release);
                 return Err(Trouble::Failed);
             }
         }
@@ -175,7 +172,7 @@ fn listen<S: Hears>(
 ) {
     while !shared.stopped() {
         let Wanted { tuning, device } = shared.wanted.lock().unwrap().clone();
-        let changed = || shared.wanted.lock().unwrap().device != device;
+        let changed = || shared.moved(&device);
         shared.tell(Check::Opening);
         let trouble = match open(device.clone()) {
             Err(trouble) => trouble,

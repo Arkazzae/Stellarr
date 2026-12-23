@@ -12,12 +12,10 @@ use super::{
         media::route::{Failure, Notice, Route, Step},
     },
     Flag,
-    opener::Request,
+    opener::{self, Request, Signs},
 };
-use std::{
-    sync::{Arc, atomic::Ordering},
-    time::Instant,
-};
+use crate::voice::told;
+use std::{sync::atomic::Ordering, time::Instant};
 
 /// Asks for an open; the answer comes to `Side::opened`.
 pub(in crate::voice) type Ask<'a> = &'a mut dyn FnMut(Request);
@@ -25,9 +23,9 @@ pub(in crate::voice) type Ask<'a> = &'a mut dyn FnMut(Request);
 /// An open asked for and not answered yet.
 struct Asked {
     ticket: u64,
-    failed: Flag,
-    denied: Flag,
-    wanted: Flag,
+    /// By name, rather than the system's own.
+    chosen: bool,
+    signs: Signs,
 }
 
 pub(in crate::voice) struct Side<S> {
@@ -42,6 +40,11 @@ pub(in crate::voice) struct Side<S> {
     system: Option<Option<String>>,
 }
 
+impl<S> Drop for Side<S> {
+    fn drop(&mut self) {
+        self.give_up()
+    }
+}
 impl<S> Side<S> {
     pub fn new(route: Route) -> Self {
         Self {
@@ -66,7 +69,8 @@ impl<S> Side<S> {
         let _ = self.settle(step, ask, &mut vec![]);
     }
     /// Keeps the device open while the call wants it: asks for it, asks
-    /// again for a failed one, or retries once a pause is over. An open
+    /// again for a failed one, or retries once a pause is over. One that
+    /// takes too long to open counts as one that does not. An open
     /// carries a flag the stream's error callback raises later. What the
     /// person is told goes to `changes`; a failure that ends the join comes
     /// back.
@@ -80,6 +84,12 @@ impl<S> Side<S> {
         let step = if self.stream.is_some() && self.failed.load(Ordering::Relaxed) {
             self.stream = None;
             self.route.lost(self.ticket, now)
+        } else if let Some(asked) = self.asked.take_if(|a| a.signs.slow(now)) {
+            let input = self.route.required();
+            let chosen = asked.chosen;
+            told::Asked { input, chosen }.slow(opener::SLOW);
+            asked.signs.given_up.store(true, Ordering::Relaxed);
+            return self.answered(asked, None, now, ask, changes);
         } else if self.stream.is_some() || self.asked.is_some() {
             return None;
         } else {
@@ -103,11 +113,22 @@ impl<S> Side<S> {
         changes: &mut Vec<Fallback>,
     ) -> Option<Failure> {
         let asked = self.asked.take_if(|a| a.ticket == ticket)?;
-        let denied = stream.is_none() && asked.denied.load(Ordering::Acquire);
+        self.answered(asked, stream, now, ask, changes)
+    }
+    fn answered(
+        &mut self,
+        asked: Asked,
+        stream: Option<S>,
+        now: Instant,
+        ask: Ask<'_>,
+        changes: &mut Vec<Fallback>,
+    ) -> Option<Failure> {
+        let Asked { ticket, signs, .. } = asked;
+        let denied = stream.is_none() && signs.denied.load(Ordering::Acquire);
         let result = match stream {
             Some(stream) => {
                 self.stream = Some(stream);
-                (self.ticket, self.failed) = (ticket, asked.failed);
+                (self.ticket, self.failed) = (ticket, signs.failed);
                 Ok(())
             }
             // A call under way asks again after a refusal too: access given
@@ -155,7 +176,7 @@ impl<S> Side<S> {
     }
     fn give_up(&mut self) {
         if let Some(asked) = self.asked.take() {
-            asked.wanted.store(false, Ordering::Relaxed);
+            asked.signs.given_up.store(true, Ordering::Relaxed);
         }
     }
     fn settle(&mut self, step: Step, ask: Ask<'_>, changes: &mut Vec<Fallback>) -> Option<Failure> {
@@ -175,20 +196,14 @@ impl<S> Side<S> {
                 self.stream = None;
             }
             self.give_up();
-            let asked = Asked {
+            let chosen = open.device.is_some();
+            let request = Request::new(open.device, open.ticket);
+            self.asked = Some(Asked {
                 ticket: open.ticket,
-                failed: Flag::default(),
-                denied: Flag::default(),
-                wanted: Arc::new(true.into()),
-            };
-            ask(Request {
-                device: open.device,
-                ticket: open.ticket,
-                failed: asked.failed.clone(),
-                denied: asked.denied.clone(),
-                wanted: asked.wanted.clone(),
+                chosen,
+                signs: request.signs.clone(),
             });
-            self.asked = Some(asked);
+            ask(request);
         }
         None
     }
@@ -244,14 +259,14 @@ mod tests {
             let mut ended = None;
             while let Some(r) = self.asked.pop_front() {
                 // An open given up on before its turn is not made.
-                if !r.wanted.load(Ordering::Relaxed) {
+                if r.signs.given_up.load(Ordering::Relaxed) {
                     continue;
                 }
                 let stream = self
                     .plugged
                     .contains(&r.device)
-                    .then(|| self.opened.push((r.device.clone(), r.failed.clone())));
-                r.denied.store(self.refuses, Ordering::Release);
+                    .then(|| self.opened.push((r.device.clone(), r.signs.failed.clone())));
+                r.signs.denied.store(self.refuses, Ordering::Release);
                 let asked = &mut self.asked;
                 let mut ask = |r| asked.push_back(r);
                 let failure = side.opened(r.ticket, stream, now, &mut ask, changes);
@@ -399,7 +414,7 @@ mod tests {
         mic.keep(true, t, &mut |r| asked.push_back(r), &mut changes);
         let first = asked.pop_front().unwrap();
         mic.close();
-        assert!(!first.wanted.load(Ordering::Relaxed));
+        assert!(first.signs.given_up.load(Ordering::Relaxed));
         // One made all the same, as the thread had begun it, is dropped
         // when it comes, and the join is not ended by it either.
         let late = Rc::new(());
@@ -449,7 +464,8 @@ mod tests {
         mic.choose(Some("USB".into()), &mut |r| asked.push_back(r));
         mic.close();
         assert!(mic.stream.is_none() && !mic.waiting());
-        assert!(!asked.pop_front().unwrap().wanted.load(Ordering::Relaxed));
+        let given_up = asked.pop_front().unwrap().signs.given_up;
+        assert!(given_up.load(Ordering::Relaxed));
         assert!(changes.is_empty());
     }
 
@@ -478,6 +494,45 @@ mod tests {
             (host.last(), &changes[1..]),
             (Some(None), &[Fallback::Switched][..])
         );
+    }
+
+    #[test]
+    fn a_device_that_does_not_answer_is_given_up_on() {
+        let t = Instant::now();
+        let late = t + opener::SLOW;
+        let mut changes = vec![];
+        let mut asked = VecDeque::new();
+        let mut mic = Side::<()>::new(Route::microphone(Some("Headset".into())));
+        let mut keep = |mic: &mut Side<()>, now, changes: &mut _| {
+            let ended = mic.keep(false, now, &mut |r| asked.push_back(r), changes);
+            assert_eq!(ended, None);
+            asked.pop_front()
+        };
+        let first = keep(&mut mic, t, &mut changes).unwrap();
+        // Its turn, or the person's leave, is waited for.
+        assert!(keep(&mut mic, late, &mut changes).is_none() && mic.waiting());
+        first.signs.begun.set(t).unwrap();
+        assert!(keep(&mut mic, late - Duration::from_millis(1), &mut changes).is_none());
+        // Past that the system's takes its place, and the late answer is let
+        // go of.
+        let system = keep(&mut mic, late, &mut changes).unwrap();
+        assert_eq!(
+            (&system.device, &changes[..]),
+            (&None, &[Fallback::Switched][..])
+        );
+        assert!(first.signs.given_up.load(Ordering::Relaxed));
+        let mut ask = |r| asked.push_back(r);
+        mic.opened(first.ticket, Some(()), late, &mut ask, &mut changes);
+        assert!(mic.stream.is_none());
+        mic.opened(system.ticket, Some(()), late, &mut ask, &mut changes);
+        assert!(mic.stream.is_some() && asked.is_empty());
+        // In place of one that works it changes nothing.
+        mic.choose(Some("USB".into()), &mut |r| asked.push_back(r));
+        asked[0].signs.begun.set(late).unwrap();
+        let later = late + opener::SLOW;
+        mic.keep(false, later, &mut |r| asked.push_back(r), &mut changes);
+        assert!(mic.stream.is_some() && !mic.waiting() && asked.len() == 1);
+        assert!(matches!(changes[1..], [Fallback::Kept { .. }]));
     }
 
     impl Host {

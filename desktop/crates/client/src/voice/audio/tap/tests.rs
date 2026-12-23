@@ -474,6 +474,16 @@ fn the_speaker_follows_the_chosen_output_and_closes_after_the_last_tap() {
     assert!(speaker.side.stream.is_some());
     let tried = OPENED.with(|opened| opened.borrow().clone());
     assert_eq!(tried, [Some("USB".into()), Some("gone".into()), None]);
+    // One that takes its time holds up neither what plays nor another choice.
+    let played = speaker.playback();
+    for slow in [Some("slow"), Some("slower"), Some("slow"), None] {
+        taps.choose(slow);
+        played.lock().unwrap().clear();
+        tap.queue().lock().unwrap().extend([[0.5; 2]; N]);
+        assert!(speaker.step(now));
+        assert!(played.lock().unwrap().contains(&[0.5; 2]), "{slow:?}");
+        assert_eq!(speaker.coming.is_some(), slow == Some("slow"));
+    }
     drop(tap);
     assert!(speaker.step(now));
     assert!(speaker.step(now + LINGER / 2));
