@@ -464,6 +464,15 @@ fn pinned_message_deleted_while_open_leaves_at_once_and_reloads() {
         ResultView::Rows(vec![pin("a", "2026-01-02T00:00:00Z")], None),
     );
     assert_eq!(ids(&c), ["a"]);
+    // Its button is larger for a finger and stays beside the words.
+    for (coarse, size) in [(true, 44), (false, 32)] {
+        c.pointer_coarse(coarse);
+        let row = c.panel_target_rect(Target::Row(0)).unwrap();
+        let b = c.panel_target_rect(Target::Unpin(0)).unwrap();
+        assert_eq!((b.width, b.height), (size, size));
+        assert_eq!(b.x + b.width as i32, row.x + row.width as i32 - 4);
+        assert!(row.y <= b.y && b.y + b.height as i32 <= row.y + row.height as i32);
+    }
     // Unpinning runs the message action; a failure shows the web message.
     assert!(c.panel_targets().contains(&Target::Unpin(0)));
     click(&mut c, Target::Unpin(0));

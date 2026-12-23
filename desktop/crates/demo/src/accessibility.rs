@@ -979,7 +979,7 @@ impl ChatScene {
                 Server(i) => &self.shell.servers[i],
                 Channel(i) => self.channel(i),
                 Voice(i) => {
-                    r.height = 32;
+                    r.height = self.rail_sizes().row;
                     let v = self.voice.as_ref().unwrap();
                     if v.direct().is_some() && v.current == Some(i) {
                         continue;

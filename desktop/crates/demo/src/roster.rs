@@ -73,20 +73,24 @@ impl ChatScene {
     }
     pub(super) fn roster_toggle(&self) -> Rect {
         let r = self.geometry.roster;
+        let side = self.screen().button(32);
         if r.width == 60 {
-            return Rect::new(r.x + 15, 12, 32, 32);
+            // Half a pixel off the middle, which goes to the right.
+            return Rect::new(r.x + (62 - side as i32) / 2, 12, side, side);
         }
         // 8 px from the edge, 12 in the header of a narrow window.
-        let (end, y) = if self.geometry.w < 768 {
-            (12, 12)
+        let (end, head) = if self.geometry.w < 768 {
+            (12, 56)
         } else {
-            (8, 10)
+            (8, 52)
         };
-        Rect::new(self.roster_left() + r.width as i32 - end - 32, y, 32, 32)
+        let x = self.roster_left() + r.width as i32 - end - side as i32;
+        Rect::new(x, (head - side as i32) / 2, side, side)
     }
     pub(super) fn roster_top(&self) -> i32 {
         if self.geometry.roster.width == 60 {
-            48
+            // The faces start 10 px under the button.
+            16 + self.screen().button(32) as i32
         } else if self.geometry.w < 768 {
             56
         } else {
@@ -114,7 +118,7 @@ impl ChatScene {
         let n = self.shell.members.len() as i32;
         let h = self.geometry.h as i32;
         if self.geometry.roster.width == 60 {
-            return (54 + 44 * n - h).max(0);
+            return (self.roster_top() + 6 + 44 * n - h).max(0);
         }
         let on = self.shell.members.iter().filter(|m| self.reachable(m));
         let on = on.count() as i32;
@@ -173,7 +177,7 @@ impl ChatScene {
         let mini = r.width == 60;
         let h = self.geometry.h as i32;
         let top = self.roster_top();
-        let start = if mini { 54 } else { top + 12 } - self.shell.roster_y;
+        let start = top + if mini { 6 } else { 12 } - self.shell.roster_y;
         let mut y = start as f32;
         let (x, width) = if mini {
             (r.x + 15, 32)
@@ -310,9 +314,9 @@ impl ChatScene {
         } else {
             self.rail_lit(DIM, INK, lit)
         };
-        let inset = (32 - size as i32) / 2;
+        let inset = (b.width as i32 - size as i32) / 2;
         // An odd mark is half a pixel off, which goes to the right.
-        let x = b.x + (33 - size as i32) / 2;
+        let x = b.x + (b.width as i32 + 1 - size as i32) / 2;
         icon(s, name, x, b.y + inset, size, ink);
         self.rail_focus(s, c, b);
     }

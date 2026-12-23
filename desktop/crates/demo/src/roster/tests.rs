@@ -190,6 +190,10 @@ fn narrow_drawer_takes_most_of_the_window_and_a_finger_gets_larger_buttons() {
             s.pointer_coarse(coarse);
             let more = rect(&s, Control::PersonMore(1));
             assert_eq!((more.width, more.height), (size, size), "{w}");
+            // The button that puts the list away keeps to its header.
+            let away = s.roster_toggle();
+            assert_eq!((away.width, away.height), (size, size));
+            assert_eq!(away.y, (top - size as i32) / 2);
         }
     }
 }
@@ -219,6 +223,10 @@ fn the_list_stands_where_the_web_has_it() {
     let face = rect(&s, Control::Person(1));
     assert_eq!((face.x, face.width, face.height), (1055, 32, 32));
     assert_eq!(rect(&s, Control::Roster), Rect::new(1055, 12, 32, 32));
+    // The faces go down with a finger's larger button.
+    s.pointer_coarse(true);
+    assert_eq!(rect(&s, Control::Roster), Rect::new(1049, 12, 44, 44));
+    assert_eq!(rect(&s, Control::Person(1)).y, face.y + 12);
 }
 
 #[test]

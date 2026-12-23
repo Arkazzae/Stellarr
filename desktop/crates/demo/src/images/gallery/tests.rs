@@ -141,12 +141,31 @@ fn viewer_plays_pauses_moves_and_steps() {
 #[test]
 fn a_picture_keeps_its_own_size_and_fits_whole() {
     let g = Gallery::open(vec![("/assets/a".into(), "a".into())], 0);
-    let wide = places(Rect::new(0, 0, 768, 700), true);
-    let narrow = places(Rect::new(0, 0, 767, 700), true);
+    let screen = crate::controls::Screen::of(768, 700);
+    let wide = places(screen, true);
+    let narrow = places(crate::controls::Screen::of(767, 700), true);
     assert_eq!(wide.room, Rect::new(16, 56, 736, 620));
     assert_eq!(narrow.room, Rect::new(8, 56, 751, 628));
     assert_eq!(wide.around.unwrap().1, Rect::new(708, 356, 44, 44));
     assert_eq!(narrow.around.unwrap().1, Rect::new(719, 356, 44, 44));
+    // The bar's two stay 12 px apart and 16 from the side.
+    let touch = places(
+        crate::controls::Screen {
+            touch: true,
+            ..screen
+        },
+        true,
+    );
+    for (at, save, close) in [
+        (
+            &wide,
+            Rect::new(676, 12, 32, 32),
+            Rect::new(720, 12, 32, 32),
+        ),
+        (&touch, Rect::new(652, 6, 44, 44), Rect::new(708, 6, 44, 44)),
+    ] {
+        assert_eq!((at.save, at.close), (save, close));
+    }
     // A small one is not made larger; a large one is shown whole.
     assert_eq!(g.place(wide.room, (40, 20)), Rect::new(364, 356, 40, 20));
     assert_eq!(g.place(wide.room, (4000, 3001)).width, 736);

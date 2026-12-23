@@ -352,10 +352,11 @@ impl ChatScene {
             let ground = if hot { OVER } else { CLEAR };
             let ground = s.ease("picker owner", (), ground, FAST);
             s.rounded(r, 10, ground);
-            let face = Rect::new(r.x + 10, r.y + 8, 40, 40);
+            let y = r.y + (r.height - OWNER_FACE) as i32 / 2;
+            let face = Rect::new(r.x + 10, y, OWNER_FACE, OWNER_FACE);
             self.person_face(s, face, &owner.id, None, PANEL);
             // Two lines of `.dlg-who` in the middle of the row.
-            let (x, y) = (face.x + 51, r.y + 11);
+            let (x, y) = (face.x + 51, face.y + 3);
             let at = y + centred_in(14, 1820, 18);
             let bold = Face::new(14, 550);
             view::label_face(s, x, at, button.x - 11, &owner.name, bold, INK);

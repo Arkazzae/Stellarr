@@ -119,7 +119,8 @@ impl ChatScene {
         let body = lines(&mut at, BODY_TEXT, web!("event.goneBody"), 2100);
         at += 1600;
         let foot = px(at);
-        let h = foot as u32 + 36 + 23;
+        let tall = self.screen().button(36);
+        let h = foot as u32 + tall + 23;
         let x = (g.w as i32 - w as i32) / 2;
         let y = ((g.h as i32 - h as i32) / 2).max(24);
         let button = Button::new(Look::Plain, web!("common.close"));
@@ -128,7 +129,7 @@ impl ChatScene {
             frame: Rect::new(x, y, w, h),
             title,
             body,
-            close: Rect::new(x + 25, y + foot, wide, 36),
+            close: Rect::new(x + 25, y + foot, wide, tall),
         })
     }
     pub(in crate::chat_ops) fn draw_event_card(&self, s: &mut Surface) -> bool {
@@ -937,6 +938,12 @@ mod tests {
         );
         assert!(c.window_event().is_none());
         assert_eq!(offered(&c), [Spot::Close]);
+        // Its button is a finger's, with the same room under it.
+        let mouse = c.gone_layout().unwrap();
+        c.pointer_coarse(true);
+        let finger = c.gone_layout().unwrap();
+        assert_eq!((mouse.close.height, finger.close.height), (36, 44));
+        assert_eq!(finger.frame.height, mouse.frame.height + 8);
         c.event(Event::Tab { reverse: false }, 0);
         c.event(Event::Text(" ".into()), 0);
         assert!(!c.tools.is_open());

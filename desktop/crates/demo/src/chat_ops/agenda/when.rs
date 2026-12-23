@@ -130,7 +130,7 @@ impl Card {
     pub(crate) fn new(picker: &Picker, x: i32, width: u32, top: impl FnOnce(i32) -> i32) -> Self {
         let inner = width.saturating_sub(2 * PAD as u32).max(1);
         let tall = picker.exact_height(inner);
-        let high = Place::Room.height(&confirms());
+        let high = picker.button(Place::Room.height(&confirms()));
         let height = tall + 100 * (high as i32 + 2 * PAD + FOOT_GAP);
         let y = top(height);
         let foot = px(y + tall) + PAD + FOOT_GAP;

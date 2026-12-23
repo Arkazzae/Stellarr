@@ -81,8 +81,8 @@ impl ChatScene {
         };
         for (u, r) in self.nearby_rows(whole) {
             // The button lies over the end of the row that opens the card.
-            let main = Rect::new(r.x + 8, r.y, r.width - 8 - 36, r.height);
-            let write = write_place(r);
+            let write = self.write_place(r);
+            let main = Rect::new(r.x + 8, r.y, (write.x - r.x - 8) as u32, r.height);
             for (b, r, t) in [
                 (Button::Near(u.id.clone()), main, ""),
                 (Button::WriteNear(u.id.clone()), write, "thread"),
@@ -163,7 +163,10 @@ impl ChatScene {
         let line = self.rail_tone(PANEL);
         let face = Rect::new(r.x + 8, r.y + 6, 32, 32);
         self.person_face(s, face, &u.id, Some(&u.presence), line);
-        let (x, end) = (r.x + 52, r.x + r.width as i32 - 8);
+        // A finger's button is always there, and the words end before it.
+        let finger = self.shell.coarse;
+        let end = r.x + r.width as i32 - if finger { 48 } else { 8 };
+        let x = r.x + 52;
         let name = Face::new(14, 500);
         let (y, under) = two_lines(r);
         view::label_face(s, x, y, end, &u.display_name, name, INK);
@@ -175,15 +178,19 @@ impl ChatScene {
         );
         // The way to write shows while the row has the pointer or the
         // keyboard.
-        let shown = glow(s, "nearby.write", &u.id, lit || main || write);
+        let near = finger || lit || main || write;
+        let shown = glow(s, "nearby.write", &u.id, near);
         if shown > 0 {
-            let b = write_place(r);
+            let b = self.write_place(r);
             let hot = self.rests_on(b, view);
             let pose = Pose::faded(f32::from(shown) / 255.);
             s.group(pose, b, |s| {
-                s.rounded(b, 6, if hot { OVER } else { PANEL });
+                if hot || !finger {
+                    s.rounded(b, 6, if hot { OVER } else { PANEL });
+                }
                 let ink = if hot { INK } else { DIM };
-                icon(s, "thread", b.x + 8, b.y + 8, 16, ink);
+                let inset = (b.width as i32 - 16) / 2;
+                icon(s, "thread", b.x + inset, b.y + inset, 16, ink);
                 if write {
                     self.rail_ring(s, b, 6, 2, false)
                 }
@@ -194,8 +201,15 @@ impl ChatScene {
             self.rail_ring(s, r, 10, 2, false)
         }
     }
-}
-/// `.person-more`, 4 px from the row's end.
-fn write_place(row: Rect) -> Rect {
-    Rect::new(row.x + row.width as i32 - 36, row.y + 6, 32, 32)
+    /// `.person-more`: 4 px from the row's end, for a finger at it.
+    fn write_place(&self, row: Rect) -> Rect {
+        let side = self.screen().button(32) as i32;
+        let far = if self.shell.coarse { 0 } else { 4 };
+        Rect::new(
+            row.x + row.width as i32 - far - side,
+            row.y + (row.height as i32 - side) / 2,
+            side as u32,
+            side as u32,
+        )
+    }
 }

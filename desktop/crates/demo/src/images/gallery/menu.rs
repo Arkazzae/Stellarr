@@ -88,12 +88,12 @@ impl ChatScene {
     }
     /// The menu's events while it is open, and those that raise it.
     pub(super) fn gallery_menu_event(&mut self, event: &Event) -> bool {
-        let page = self.gallery_page();
+        let screen = self.screen();
         let pointer = self.pointer;
         let Some(g) = &self.images.gallery else {
             return false;
         };
-        let stage = places(page, g.many()).stage;
+        let stage = places(screen, g.many()).stage;
         let open = g.menu.as_ref().map(|m| self.gallery_menu_place(m, g));
         let Some(g) = &mut self.images.gallery else {
             return false;

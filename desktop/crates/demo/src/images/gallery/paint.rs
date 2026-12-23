@@ -1,6 +1,7 @@
 //! How the viewer lies on its page and is drawn, after `.mv-wrap`.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
+use crate::controls;
 use accesskit::{Live, Node, Role};
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, centred};
@@ -30,7 +31,8 @@ pub(super) struct Places {
     /// The arrows, where there is more than one picture.
     pub(super) around: Option<(Rect, Rect)>,
 }
-pub(super) fn places(page: Rect, many: bool) -> Places {
+pub(super) fn places(screen: controls::Screen, many: bool) -> Places {
+    let page = Rect::new(0, 0, screen.w, screen.h);
     let (side, foot, inset) = if page.width < 768 {
         (8, 16, 4)
     } else {
@@ -45,10 +47,16 @@ pub(super) fn places(page: Rect, many: bool) -> Places {
         page.height.saturating_sub(56),
     );
     let y = stage.y + (stage.height as i32 - 44) / 2;
+    // The two at the bar's end, 12 px apart.
+    let small = screen.button(32);
+    let tool = |from: i32| {
+        let top = page.y + (56 - small as i32) / 2;
+        Rect::new(right - from, top, small, small)
+    };
     Places {
         bar,
-        save: Rect::new(right - 92, page.y + 12, 32, 32),
-        close: Rect::new(right - 48, page.y + 12, 32, 32),
+        save: tool(28 + 2 * small as i32),
+        close: tool(16 + small as i32),
         stage,
         room: Rect::new(
             stage.x + side,
@@ -91,12 +99,12 @@ impl ChatScene {
         let page = self.gallery_page();
         s.group(pose, page, |s| {
             s.fill(page, PAGE);
-            self.paint_gallery_page(s, g, page);
+            self.paint_gallery_page(s, g);
         });
         self.paint_gallery_menu(s, g);
     }
-    fn paint_gallery_page(&self, s: &mut Surface, g: &Gallery, page: Rect) {
-        let at = places(page, g.many());
+    fn paint_gallery_page(&self, s: &mut Surface, g: &Gallery) {
+        let at = places(self.screen(), g.many());
         // The page is black under a light theme too, whose own text would
         // not be read on it: `--on-veil` and `--on-veil-muted` are.
         let (ink, body, dim) = if self.appearance.light() {
@@ -213,7 +221,7 @@ impl ChatScene {
             return;
         }
         let page = self.gallery_page();
-        let at = places(page, g.many());
+        let at = places(self.screen(), g.many());
         let name = g.name();
         let mut dialog = Node::new(Role::Dialog);
         dialog.set_label(name);
@@ -267,7 +275,7 @@ impl ChatScene {
         if self.clip_viewer_open() {
             return self.focus_clip_screen(k);
         }
-        let page = self.gallery_page();
+        let screen = self.screen();
         let Some(g) = &mut self.images.gallery else {
             return false;
         };
@@ -278,7 +286,7 @@ impl ChatScene {
             }
             return k < entries;
         }
-        let tools = places(page, g.many()).tools(g.saves());
+        let tools = places(screen, g.many()).tools(g.saves());
         g.focus = tools.get(k).map(|(tool, _)| *tool);
         if let Some(video) = &mut g.video {
             video.focus = None;

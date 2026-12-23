@@ -314,9 +314,11 @@ impl ChatScene {
     }
     fn chat_close(&self) -> Rect {
         let r = self.chat_panel();
-        let (pad, y) = if self.phone() { (12, 12) } else { (8, 10) };
-        let x = r.x + self.chat_edge() + r.width as i32 - pad - 32;
-        Rect::new(x, y, 32, 32)
+        // In the middle of a header of 56 px, or of 52.
+        let (pad, head) = if self.phone() { (12, 56) } else { (8, 52) };
+        let side = self.screen().button(32);
+        let x = r.x + self.chat_edge() + r.width as i32 - pad - side as i32;
+        Rect::new(x, (head - side as i32) / 2, side, side)
     }
     /// What the scrim of the chat's or the profile's drawer covers: all but
     /// the messages rail, which stays lit and in reach over it on web.
@@ -425,9 +427,11 @@ impl ChatScene {
         if at.focus {
             self.focus_ring(s, r, 6);
         }
-        // The mark is 7.5 px in, which goes to the right. The button starts
-        // half a pixel over its box, so its mark is 7 px down in that.
-        icon(s, "x", r.x + 8, r.y + 7, 17, ink);
+        // The mark is half a pixel off the middle, which goes to the right.
+        // The button starts half a pixel over its box, so its mark is higher
+        // by one in that.
+        let inset = (r.width as i32 - 17) / 2;
+        icon(s, "x", r.x + inset + 1, r.y + inset, 17, ink);
     }
     /// `.dm-chat-toggle .ch-unread`: the count on the button's shoulder,
     /// ringed with the header's own colour.

@@ -102,6 +102,65 @@ fn rows_show_the_actions_web_offers_for_each_list() {
     paint(&phone);
 }
 
+/// With `pointer: coarse` a window as wide as a desk's has the web's 44 px
+/// too, and what stands beside a button keeps out of it.
+#[test]
+fn a_finger_has_larger_buttons_in_a_wide_window() {
+    let mut scene = home(1440, 900);
+    scene.pointer_coarse(true);
+    let place = |s: &ChatScene, b: Button| at(s, |c| *c == b).unwrap();
+    let size = |r: Rect| (r.width, r.height);
+    let bell = place(&scene, Button::Footer(Control::Notifications));
+    let add = place(&scene, Button::Tab(Tab::Add));
+    assert_eq!((bell.y, size(bell)), (4, (44, 44)));
+    assert_eq!((add.y, add.height, add.x), (4, 44, bell.x + 44 + 12));
+    assert_eq!(size(place(&scene, Button::NewChat)), (44, 44));
+    let row = place(&scene, Button::Profile("leon".into()));
+    let mut end = row.x + row.width as i32 + 12;
+    for b in [
+        Button::Run(Op::Open("leon".into())),
+        Button::CallPerson("leon".into()),
+        Button::Menu("leon".into()),
+    ] {
+        assert_eq!(place(&scene, b), Rect::new(end, row.y, 44, 44));
+        end += 48;
+    }
+    let near = place(&scene, Button::Near("leon".into()));
+    let write = place(&scene, Button::WriteNear("leon".into()));
+    assert_eq!((write.y, size(write)), (near.y, (44, 44)));
+    assert_eq!(near.x + near.width as i32, write.x);
+    paint(&scene);
+    // The button of the form stands beside a lower field.
+    press(&mut scene, |b| *b == Button::Tab(Tab::Add));
+    let (field, send) = (place(&scene, Button::Input), place(&scene, Button::Submit));
+    assert_eq!((send.height, field.height, field.y), (44, 40, send.y + 2));
+    paint(&scene);
+    let mut list = friends();
+    list.requests[0].direction = "outgoing".into();
+    scene.social_result(View::Sync(list));
+    press(&mut scene, |b| *b == Button::Tab(Tab::Pending));
+    let cancel = place(&scene, Button::Run(Op::Dismiss("pending".into())));
+    assert_eq!(cancel.height, 44);
+    // An empty list's button is not cut at the end of its page.
+    scene.social_result(View::Sync(friends_only(vec![])));
+    let invite = place(&scene, Button::Invite);
+    assert_eq!(invite.height, 44);
+    paint(&scene);
+    // The two panels beside a conversation close by the same cross.
+    let mut scene = dm(1440, 900, friends());
+    scene.pointer_coarse(true);
+    let cross = place(&scene, Button::HideProfile);
+    assert_eq!((cross.y, size(cross)), (4, (44, 44)));
+    // Over the messages and in place of the field alike.
+    let unlock = scene.social_buttons().into_iter();
+    let tall: Vec<_> = unlock
+        .filter(|(b, ..)| *b == Button::Unlock)
+        .map(|(_, r, _)| r.height)
+        .collect();
+    assert!(!tall.is_empty() && tall.iter().all(|h| *h == 44));
+    paint(&scene);
+}
+
 /// The browser rounds the button and its label one by one, and the rows
 /// stand 0.4 px over a whole one: its letters start 10 px down, not 11.
 #[test]

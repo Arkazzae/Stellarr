@@ -160,6 +160,14 @@ fn rail_lays_out_like_the_web_and_keeps_the_column_in_place() {
             Rect::new(76, 174 + 46 * i as i32, 231, 44)
         );
     }
+    // A finger's Friends is a taller row, as every channel, and the
+    // conversations go down with it.
+    let mut s = s;
+    s.pointer_coarse(true);
+    assert_eq!(rect(&s, &Button::NewChat), Rect::new(259, 4, 44, 44));
+    assert_eq!(rect(&s, &Button::Friends), Rect::new(76, 104, 231, 44));
+    let first = Button::Run(Op::Read("dm1".into(), None));
+    assert_eq!(rect(&s, &first), Rect::new(76, 186, 231, 44));
 }
 
 #[test]

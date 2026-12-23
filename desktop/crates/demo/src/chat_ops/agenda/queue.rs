@@ -520,7 +520,7 @@ impl Layout {
             .find(|(s, r)| r.contains(x, y) && open(s))
             .map(|(s, _)| *s)
     }
-    fn rect(&self, spot: Spot) -> Option<Rect> {
+    pub(super) fn rect(&self, spot: Spot) -> Option<Rect> {
         self.spots.iter().find(|(s, _)| *s == spot).map(|(_, r)| *r)
     }
 }
@@ -696,14 +696,16 @@ impl ChatScene {
         let (x, w, most, over) = if q.compact {
             let inbox = t.agenda.as_deref()?.inbox.as_deref()?;
             let (x, w, most) = self.inbox_box();
-            let close = Rect::new(x + w as i32 - 42, 8, 32, 32);
+            let (head, side) = self.inbox_head(inbox);
+            let left = x + w as i32 - 10 - side as i32;
+            let close = Rect::new(left, (head - 1 - side) as i32 / 2, side, side);
             spots.push((Spot::Close, close));
             let left = 64 * x + self.inbox_rest();
-            let tabs = inbox::tabs(inbox, left, inbox::HEAD as i32);
+            let tabs = inbox::tabs(inbox, left, head as i32);
             for (i, (r, ..)) in tabs.into_iter().enumerate() {
                 spots.push((Spot::Tab(i == 1), r));
             }
-            (x, w, most, inbox::HEAD + inbox::TABS)
+            (x, w, most, head + inbox::TABS)
         } else if phone {
             (0, g.w, g.h.saturating_sub(12), 1)
         } else {

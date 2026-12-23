@@ -67,7 +67,7 @@ pub(in crate::chat_ops) struct Inbox {
 }
 const WIDTH: u32 = 390;
 /// The header with its line, and the row of tabs with its own.
-pub(super) const HEAD: u32 = 49;
+const HEAD: u32 = 49;
 pub(super) const TABS: u32 = 43;
 /// "Mark all read" where it is a tick alone, which makes the header taller.
 const TICK: u32 = 44;
@@ -558,6 +558,13 @@ impl ChatScene {
     fn inbox_narrow(&self) -> bool {
         self.geometry.w < 768
     }
+    /// How tall the card's header is and the close button in it. A finger's
+    /// header is as tall over both lists, so changing them moves nothing.
+    pub(super) fn inbox_head(&self, inbox: &Inbox) -> (u32, u32) {
+        let side = self.screen().button(32);
+        let tick = inbox.unread > 0 && !inbox.scheduled && self.inbox_narrow();
+        (HEAD + side.max(if tick { TICK } else { 0 }) - 32, side)
+    }
     fn inbox_layout(&self) -> Option<Layout> {
         let t = &self.tools;
         let inbox = self.inbox_ref()?;
@@ -569,11 +576,7 @@ impl ChatScene {
         let coarse = self.shell.coarse;
         let all = inbox.unread > 0 && !inbox.scheduled;
         let tick = all && self.inbox_narrow();
-        let head = if tick || (coarse && !inbox.scheduled) {
-            HEAD + TICK - 32
-        } else {
-            HEAD
-        };
+        let (head, side) = self.inbox_head(inbox);
         // What does not fit scrolls beside a bar that takes its 8 px.
         let mut flow = None;
         let mut wide = w;
@@ -589,7 +592,6 @@ impl ChatScene {
         // The header, from the card's top, which is known once its height is.
         let middle = |tall: u32| (head as i32 - 1 - tall as i32) / 2;
         let end = x + wide as i32 - 10;
-        let side = if coarse && !inbox.scheduled { 44 } else { 32 };
         let close = Rect::new(end - side as i32, middle(side), side, side);
         let mut spots = vec![];
         if all {
@@ -605,7 +607,7 @@ impl ChatScene {
         let Some(flow) = flow else {
             // The list below the tabs is the scheduled messages' own.
             let q = self.queue_layout()?;
-            for (i, (r, ..)) in tabs(inbox, px(x) + rest, HEAD as i32)
+            for (i, (r, ..)) in tabs(inbox, px(x) + rest, head as i32)
                 .into_iter()
                 .enumerate()
             {
@@ -1287,6 +1289,29 @@ mod tests {
     pub(super) fn settled(c: &mut ChatScene, tag: u64, view: View) {
         let view = ResultView::Agenda(view);
         c.chat_result(0, ResultView::Tagged(tag, Box::new(view)));
+    }
+    #[test]
+    fn a_fingers_inbox_has_one_header_over_both_its_lists() {
+        let mut c =
+            ChatScene::connected(1280, 800, "S".into(), "Me".into(), vec!["general".into()]);
+        c.pointer_coarse(true);
+        c.take_scheduled(vec![]);
+        open(&mut c, vec![], 0, None);
+        let spots = [Spot::Close, Spot::Tab(false), Spot::Tab(true)];
+        let head = |c: &ChatScene| {
+            let l = c.inbox_layout().unwrap();
+            let from = |r: Rect| Rect::new(r.x - l.frame.x, r.y - l.frame.y, r.width, r.height);
+            spots.map(|spot| from(l.rect(spot).unwrap()))
+        };
+        let notices = head(&c);
+        assert_eq!((notices[0].width, notices[0].height), (44, 44));
+        c.inbox_tab(true);
+        assert_eq!(head(&c), notices);
+        // The list of scheduled messages has the same three.
+        let list = c.queue_layout().unwrap();
+        let close = c.inbox_layout().unwrap().rect(Spot::Close);
+        assert_eq!(list.rect(queue::Spot::Close), close);
+        c.draw(&mut Surface::new(1280, 800));
     }
     #[test]
     fn rows_change_in_place_and_older_pages_stay() {

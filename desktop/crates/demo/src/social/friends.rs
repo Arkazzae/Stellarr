@@ -146,7 +146,8 @@ impl ChatScene {
             return Rect::new(end - 12 - 44, 4, 44, 44);
         }
         let w = ADD.width(web!("friends.addFriend")) + 14 + 15 + 8 + 14;
-        Rect::new(end - 20 - w as i32, 10, w, 32)
+        let tall = self.screen().button(32);
+        Rect::new(end - 20 - w as i32, (52 - tall as i32) / 2, w, tall)
     }
     /// The inbox's bell before it, while there is an inbox to open.
     fn bell_rect(&self) -> Option<Rect> {
@@ -155,7 +156,10 @@ impl ChatScene {
         Some(if self.phone() {
             Rect::new(add.x - 8 - 44, 4, 44, 44)
         } else {
-            Rect::new(add.x - APART - 34, 9, 34, 34)
+            // `.room-header .pill-btn`.
+            let side = self.screen().button(34);
+            let (x, y) = (add.x - APART - side as i32, (52 - side as i32) / 2);
+            Rect::new(x, y, side, side)
         })
     }
     /// The bell on this side's header, where one shows.
@@ -310,7 +314,8 @@ impl ChatScene {
             // 14.5 px in, which the browser rounds up.
             icon(s, "userAdd", r.x + 15, r.y + 15, 15, ON_BRAND);
         } else {
-            icon(s, "userAdd", r.x + 14, r.y + 8, 15, ON_BRAND);
+            let y = r.y + (r.height as i32 - 15) / 2;
+            icon(s, "userAdd", r.x + 14, y, 15, ON_BRAND);
             let words = web!("friends.addFriend");
             let y = LineBox::in_head(13, 2080, 0, 52);
             ADD.draw(s, r.x + 37, y, words, ON_BRAND);

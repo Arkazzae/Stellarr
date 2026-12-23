@@ -132,6 +132,28 @@ fn an_empty_list_leads_to_the_owner_and_the_owner_to_the_panel() {
 }
 
 #[test]
+fn a_finger_has_larger_buttons_in_the_picker() {
+    let tall = |c: &ChatScene, t| picker_target(c, t).unwrap().height;
+    let mut c = own(1280, library(None));
+    c.pointer_coarse(true);
+    let down = View::Unlisted(PERSONAL.into(), 503, "Serwer nie odpowiada.");
+    deliver(&mut c, down);
+    assert_eq!(tall(&c, Target::Retry), 44);
+    let mut none = library(None);
+    none.activities.clear();
+    let mut c = own(1280, none);
+    let before = c.picker_layout().content.empty.unwrap();
+    c.pointer_coarse(true);
+    assert_eq!(tall(&c, Target::Write), 44);
+    // The owner's row grows round it, and the list with the row.
+    let now = c.picker_layout().content.empty.unwrap();
+    let (row, write) = now.owner.unwrap();
+    assert_eq!((row.height, write.y - row.y), (60, 8));
+    assert_eq!(now.rect.height, before.rect.height + 4);
+    shot(&c, "picker-empty-touch");
+}
+
+#[test]
 fn the_cards_scroll_bar_is_carried_and_turns_a_page() {
     let mut c = own(1280, many());
     let bar = |c: &ChatScene| c.picker_layout().bar.unwrap();

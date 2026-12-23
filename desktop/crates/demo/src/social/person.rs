@@ -144,14 +144,20 @@ impl ChatScene {
         let at = self.social.slide(&Self::person_key(u), limit);
         (body, sheet, at)
     }
+    /// The way out of the profile, at the end of its header.
+    fn person_close(&self) -> Rect {
+        let (x, w) = self.person_span();
+        let side = self.screen().button(32) as i32;
+        let end = x + w - if self.phone() { 12 } else { 8 };
+        let top = (self.person_head() - side) / 2;
+        Rect::new(end - side, top, side as u32, side as u32)
+    }
     /// The controls of a person's profile, its close button first. A row
     /// scrolled out of sight keeps its place in the order, so the keyboard
     /// still reaches it, and no room to be pressed in.
     pub(super) fn person_controls(&self, u: &User, out: &mut Controls) {
         let (x, w) = self.person_span();
-        let end = x + w - if self.phone() { 12 } else { 8 };
-        let top = (self.person_head() - 32) / 2;
-        out.push((Button::HideProfile, Rect::new(end - 32, top, 32, 32), "x"));
+        out.push((Button::HideProfile, self.person_close(), "x"));
         let (body, sheet, at) = self.person_view(u);
         let bottom = body.y + body.height as i32;
         for (row, y, h) in sheet.rows {
@@ -230,18 +236,17 @@ impl ChatScene {
         let head = self.person_head();
         s.border_end(Rect::new(x, head - 1, w as u32, 1), tones.line_subtle);
         icon(s, "user", x + 16, (head - 18) / 2, 18, BODY);
-        let end = x + w - if self.phone() { 12 } else { 8 } - 32;
+        let close = self.person_close();
         let title = web!("common.profile");
         label(
             s,
             x + 44,
             centred(18, head as u32 - 1),
-            end - 10,
+            close.x - 10,
             title,
             18,
             INK,
         );
-        let close = Rect::new(end, (head - 32) / 2, 32, 32);
         self.side_cross(s, &Button::HideProfile, close);
 
         let (body, sheet, at) = self.person_view(u);

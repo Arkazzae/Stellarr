@@ -199,7 +199,7 @@ impl ChatScene {
     /// On the picture, which a finger swipes to the next one or moves about.
     pub(crate) fn gallery_grip(&self, x: i32, y: i32) -> bool {
         self.images.gallery.as_ref().is_some_and(|g| {
-            let room = places(self.gallery_page(), g.many()).room;
+            let room = places(self.screen(), g.many()).room;
             let shown = self.viewed().map(|(_, whole)| g.place(room, whole));
             g.menu.is_none() && shown.is_some_and(|r| r.contains(x, y))
         })
@@ -274,7 +274,7 @@ impl ChatScene {
     }
     /// The page without its bar and margins, which holds a video whole.
     pub(crate) fn gallery_room(&self) -> Rect {
-        places(self.gallery_page(), false).room
+        places(self.screen(), false).room
     }
     /// Whether the menu over the page has the pointer.
     pub(crate) fn gallery_menu_open(&self) -> bool {
@@ -469,7 +469,7 @@ impl ChatScene {
                 return false;
             };
             self.on_gallery_menu(g, x, y).unwrap_or_else(|| {
-                let places = places(self.gallery_page(), g.many());
+                let places = places(self.screen(), g.many());
                 let mut tools = places.tools(g.saves()).into_iter();
                 let mut parts = self.clip_screen_parts().into_iter();
                 tools.any(|(_, r)| r.contains(x, y)) || parts.any(|(_, r)| r.contains(x, y))
@@ -499,13 +499,13 @@ impl ChatScene {
                 return true;
             }
         }
-        let page = self.gallery_page();
+        let screen = self.screen();
         let whole = self.viewed().map(|(_, whole)| whole);
         let (pointer, finger) = (self.pointer, self.shell.finger);
         let Some(g) = self.images.gallery.as_mut() else {
             return false;
         };
-        let at = places(page, g.many());
+        let at = places(screen, g.many());
         let picture = whole.map(|whole| g.place(at.room, whole));
         let tools = at.tools(g.saves());
         let over = pointer.and_then(|(x, y)| {

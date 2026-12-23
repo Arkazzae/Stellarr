@@ -19,7 +19,7 @@ const THREAD: u32 = 11 * 64 + 1036 + 915;
 /// How large the rows of the rail and their buttons are: as the web has them
 /// for a mouse, or as wide as a finger under `pointer: coarse`.
 #[derive(Clone, Copy)]
-pub(super) struct Sizes {
+pub(crate) struct Sizes {
     finger: bool,
     /// `.channel`.
     pub row: u32,
@@ -118,7 +118,7 @@ pub(crate) struct OccupantMarks {
 }
 
 impl ChatScene {
-    pub(super) fn rail_sizes(&self) -> Sizes {
+    pub(crate) fn rail_sizes(&self) -> Sizes {
         let finger = self.shell.coarse;
         let size = |mouse, wide| if finger { wide } else { mouse };
         Sizes {

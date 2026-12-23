@@ -42,6 +42,8 @@ pub(super) struct Strip {
     pub inset: i32,
     /// Beside the conversation's call, where the intro stands closer.
     pub beside: bool,
+    /// How tall a notice's button is.
+    pub button: u32,
 }
 impl Strip {
     fn span(self, note: &Note) -> (i32, u32) {
@@ -379,6 +381,7 @@ impl Panel {
         let mut buttons = vec![];
         let (x, w) = strip.span(note);
         let w = w as i32;
+        let high = strip.button as i32;
         match note {
             Note::Intro => {
                 let Some(c) = self.current() else {
@@ -417,13 +420,13 @@ impl Panel {
                 if let Some((b, t)) = action {
                     at += 2 + 16;
                     let face = small(Look::Plain, t).icon("lock", 15);
-                    let r = Rect::new(x, at, Place::Room.width(&face), 32);
+                    let r = Rect::new(x, at, Place::Room.width(&face), strip.button);
                     if let Some((scene, s)) = paint.as_mut() {
                         let kit = scene.kit(Place::Room, ROOM);
                         kit.button(s, r, &face, scene.held(&b));
                     }
                     buttons.push((b, r, t));
-                    at += 32;
+                    at += high;
                 }
                 (tall(at + under - y, HANDLE_REST), buttons)
             }
@@ -489,7 +492,7 @@ impl Panel {
                 let wide = |t| Place::Room.width(&small(Look::Plain, t)) as i32;
                 // Side by side while they fit.
                 let beside = wide(confirm) + 8 + wide(later) <= inner;
-                let acts = if beside { 32 } else { 2 * 32 + 8 };
+                let acts = if beside { high } else { 2 * high + 8 };
                 let words = 20 * titles.len() as i32 + 4 + half_lines(body.len());
                 let height = 17 + words + 12 + acts + 17;
                 let top = y + 16;
@@ -511,11 +514,12 @@ impl Panel {
                     }
                 }
                 at += words + 12;
-                let yes = Rect::new(tx, at, wide(confirm) as u32, 32);
+                let place = |x, y, w: i32| Rect::new(x, y, w as u32, strip.button);
+                let yes = place(tx, at, wide(confirm));
                 let no = if beside {
-                    Rect::new(yes.x + wide(confirm) + 8, at, wide(later) as u32, 32)
+                    place(yes.x + wide(confirm) + 8, at, wide(later))
                 } else {
-                    Rect::new(tx, at + 40, wide(later).min(inner) as u32, 32)
+                    place(tx, at + high + 8, wide(later).min(inner))
                 };
                 let id = self.live_request().unwrap_or_default();
                 let answers = [
@@ -552,7 +556,7 @@ impl Panel {
                 // 1.45 of 14 px and of 13.
                 let part = |n: usize, hundredths: i32| (hundredths * n as i32 + 50) / 100;
                 let words = part(heads.len(), 2030) + part(lines.len(), 1885);
-                let height = 13 + words.max(open.map_or(0, |_| 32)) + 13;
+                let height = 13 + words.max(open.map_or(0, |_| high)) + 13;
                 let top = y + 8;
                 let block = Rect::new(x, top, w as u32, height as u32);
                 let tx = x + 17 + 30;
@@ -572,7 +576,8 @@ impl Panel {
                 }
                 if let Some(b) = open {
                     let left = x + w - 17 - button_w;
-                    let r = Rect::new(left, top + (height - 32) / 2, button_w as u32, 32);
+                    let y = top + (height - high) / 2;
+                    let r = Rect::new(left, y, button_w as u32, strip.button);
                     if let Some((scene, s)) = paint.as_mut() {
                         let kit = scene.kit(Place::Room, ROOM);
                         kit.button(s, r, &face, scene.held(b));
@@ -581,7 +586,7 @@ impl Panel {
                 }
                 // The same in 1/64 px, each line cut to them.
                 let words = 1299 * heads.len() as u32 + 1206 * lines.len() as u32;
-                let inside = Tall::parts(words).max(Tall::px(open.map_or(0, |_| 32)));
+                let inside = Tall::parts(words).max(Tall::px(open.map_or(0, |_| strip.button)));
                 (inside + Tall::px(2 * (8 + 13)), buttons)
             }
         }
@@ -810,6 +815,43 @@ mod tests {
                 .map(|m| line(&m.id, kind(m).unwrap_or_default(), &m.author.id))
                 .collect(),
             next_cursor: None,
+        }
+    }
+
+    #[test]
+    fn a_notice_makes_room_for_a_fingers_button() {
+        let asked = vec![line("1", "encryption_requested", "maja")];
+        for (mut scene, i, b) in [
+            (
+                room("off", None, vec![], false),
+                0,
+                Button::Run(Op::Prepare),
+            ),
+            (
+                room("requested", Some("maja"), asked, false),
+                1,
+                Button::Run(Op::Prepare),
+            ),
+            (
+                room("on", None, page(false).messages, false),
+                1,
+                Button::Unlock,
+            ),
+        ] {
+            let tall = |scene: &ChatScene| rows(scene)[i].notice().unwrap().in_parts();
+            let button = |scene: &ChatScene| {
+                let mut list = scene.notice_controls(i).into_iter();
+                list.find(|(c, ..)| *c == b).unwrap().1
+            };
+            let before = (tall(&scene), button(&scene).height);
+            scene.pointer_coarse(true);
+            assert_eq!((before.1, button(&scene).height), (32, 44));
+            assert!(tall(&scene) > before.0);
+            let (_, strip, y) = scene.notice_place(i).unwrap();
+            let end = y + tall(&scene) as i32 / 64;
+            let r = button(&scene);
+            assert!(r.y > y && r.y + 44 < end && r.x + r.width as i32 <= strip.x + strip.width);
+            paint(&scene);
         }
     }
 

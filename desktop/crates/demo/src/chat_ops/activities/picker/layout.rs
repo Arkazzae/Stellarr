@@ -11,8 +11,9 @@ use stellarr_ui::text::Face;
 const COLUMN: u32 = 252;
 /// The browser's scroll bar, and the mark in the middle of its thumb.
 const BAR: u32 = 8;
-/// `.dlg-row` with a face of `--av-md` in it.
-const OWNER: u32 = 56;
+/// `.dlg-row`'s padding over and under, and a face of `--av-md` in it.
+const OWNER: u32 = 16;
+pub(super) const OWNER_FACE: u32 = 40;
 /// `.act-top-row`'s mark, its padding with its border, and its gap.
 const TOP_MARK: u32 = 36;
 const TOP_GAP: i32 = 11;
@@ -266,6 +267,8 @@ impl Layout {
 struct Flow {
     y: i32,
     gap: i32,
+    /// How tall a small button is.
+    act: u32,
 }
 impl Flow {
     /// The top of a part `h` tall.
@@ -473,6 +476,7 @@ impl ChatScene {
         let mut flow = Flow {
             y: start + 100 * over,
             gap: 1600,
+            act: self.screen().button(32),
         };
         let mut c = Content {
             banner: self.picker_banner(p, x, cw, &mut flow),
@@ -557,11 +561,12 @@ impl ChatScene {
         let title = lines(banner_title(), title, space);
         let detail = lines(Face::regular(13), &detail, space);
         let words = tall(title.len() + detail.len(), 13, 140) + 2;
-        let h = 26 + words.max(button.map_or(16, |_| 32));
+        let act = flow.act;
+        let h = 26 + words.max(button.map_or(16, |_| act));
         let rect = Rect::new(x, flow.add(h), cw, h);
         let retry = button.map(|w| {
             let right = x + cw as i32 - 15;
-            Rect::new(right - w as i32, rect.y + (h as i32 - 32) / 2, w, 32)
+            Rect::new(right - w as i32, rect.y + (h - act) as i32 / 2, w, act)
         });
         Some(Banner {
             rect,
@@ -665,10 +670,10 @@ impl ChatScene {
         };
         let detail = lines(Face::regular(12), &detail, text);
         let words = 18 + tall(detail.len(), 12, 130);
-        let first = words.max(TOP_MARK);
         // On a phone what can be done stands under it, at the right.
         let under = small && acts > 0;
-        let act_h: u32 = if buttons.is_empty() { 19 } else { 32 };
+        let act_h: u32 = if buttons.is_empty() { 19 } else { flow.act };
+        let first = words.max(TOP_MARK).max(if under { 0 } else { act_h });
         let mut row_h = 22 + first;
         if under {
             row_h += TOP_GAP as u32 + act_h;
@@ -688,7 +693,7 @@ impl ChatScene {
             .map(|(t, label, look)| {
                 let w = button(label, look);
                 right -= w as i32;
-                let r = Rect::new(right, mid - 16, w, 32);
+                let r = Rect::new(right, mid - act_h as i32 / 2, w, act_h);
                 right -= 8;
                 (t, r, label, look)
             })
@@ -871,10 +876,11 @@ fn empty_state(p: &Picker, library: &Library, x: i32, cw: u32, flow: &mut Flow) 
     let title_y = 28 + 26 + 10;
     let detail_y = title_y + tall(title.len(), 16, 135) + 10;
     let mut y = detail_y + tall(detail.len(), 13, 150);
+    let row = OWNER + OWNER_FACE.max(flow.act);
     let shows_owner = !library.viewer_is_owner && library.owner.is_some();
     let owner = shows_owner.then(|| {
         let top = y + 10 + 6;
-        y = top + OWNER;
+        y = top + row;
         top
     });
     let cockpit = library.viewer_is_owner.then(|| {
@@ -887,10 +893,11 @@ fn empty_state(p: &Picker, library: &Library, x: i32, cw: u32, flow: &mut Flow) 
     let middle = |w: u32| x + (cw - w.min(cw)) as i32 / 2;
     let owner = owner.map(|top| {
         let w = inner.min(420);
-        let r = Rect::new(middle(w), rect.y + top as i32, w, OWNER);
+        let r = Rect::new(middle(w), rect.y + top as i32, w, row);
         let bw = small_button(web!("activities.message"));
         let right = r.x + w as i32 - 10 - bw as i32;
-        (r, Rect::new(right, r.y + 12, bw, 32))
+        let y = r.y + (row - flow.act) as i32 / 2;
+        (r, Rect::new(right, y, bw, flow.act))
     });
     let cockpit = cockpit.map(|top| {
         let w = 28 + banner_title().width(web!("activities.openCockpit"));
@@ -927,7 +934,7 @@ fn missing(p: &Picker, x: i32, cw: u32, flow: &mut Flow) -> Missing {
     );
     let words = lines(missing_face(), &words, cw.saturating_sub(46));
     let text = tall(words.len(), 14, 160);
-    let content = 22 + 3 + 7 + text + 7 + 32;
+    let content = 22 + 3 + 7 + text + 7 + flow.act;
     let h = 152.max(content + 46);
     let rect = Rect::new(x, flow.add(h), cw, h);
     let top = rect.y + (h - content) as i32 / 2;
@@ -941,7 +948,7 @@ fn missing(p: &Picker, x: i32, cw: u32, flow: &mut Flow) -> Missing {
             x + (cw.saturating_sub(bw) / 2) as i32,
             words_y + text as i32 + 7,
             bw,
-            32,
+            flow.act,
         ),
     }
 }

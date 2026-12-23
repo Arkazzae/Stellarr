@@ -35,8 +35,6 @@ const HINT_LINE: i32 = 1950;
 /// `.group-caption` over the files.
 const CAPTION: Face = Face::new(11, 600).tracking(80);
 const CAPTION_LINE: i32 = 1760;
-/// What a pin's button takes from its words: the gap, 32 px and its margin.
-const UNPIN: i32 = 38;
 const REFUSED: Face = Face::new(13, 400);
 const REFUSED_LINE: i32 = 1950;
 /// `.cp-index-error`, and the button in it.
@@ -441,7 +439,7 @@ impl ChatScene {
                     if i > 0 {
                         flow.gap(2)
                     }
-                    let room = w - 16 - if unpin { UNPIN } else { 0 };
+                    let room = w - 16 - if unpin { self.unpin_room() } else { 0 };
                     let lines = lines(&card.preview, 13, room, 2);
                     let text = TEXT_LINE * lines.len() as i32;
                     let h = 1600 + card.head_line() + 200 + text;
@@ -636,13 +634,15 @@ impl ChatScene {
             p.items.get(i).filter(|_| near)?.sound()
         })
     }
-    fn unpin_rect(row: Rect) -> Rect {
-        Rect::new(
-            right(row) - 36,
-            row.y + (row.height as i32 - 32) / 2,
-            32,
-            32,
-        )
+    /// What a pin's button takes from its words: the gap of 2 px, its own
+    /// size and its margin.
+    fn unpin_room(&self) -> i32 {
+        2 + self.panel_target_size() + 4
+    }
+    fn unpin_rect(&self, row: Rect) -> Rect {
+        let b = self.panel_target_size();
+        let y = row.y + (row.height as i32 - b) / 2;
+        Rect::new(right(row) - 4 - b, y, b as u32, b as u32)
     }
     fn retry_rect(&self, error: Rect) -> Rect {
         let w = retry_width();
@@ -666,7 +666,7 @@ impl ChatScene {
                     (Kind::Row(i), Target::Row(j)) | (Kind::Item(i), Target::Item(j)) if i == j => {
                         Some(r)
                     }
-                    (Kind::Row(i), Target::Unpin(j)) if i == j => Some(Self::unpin_rect(r)),
+                    (Kind::Row(i), Target::Unpin(j)) if i == j => Some(self.unpin_rect(r)),
                     (Kind::Item(i), Target::Sound(j, part)) if i == j => {
                         let mut places = self.sound_places(i, r).into_iter();
                         places.find(|(p, _)| *p == part).map(|(_, r)| r)
@@ -754,7 +754,7 @@ impl ChatScene {
                 continue;
             }
             return match slot.kind {
-                Kind::Row(i) if unpin && Self::unpin_rect(s).contains(x, y) => {
+                Kind::Row(i) if unpin && self.unpin_rect(s).contains(x, y) => {
                     Some(Target::Unpin(i))
                 }
                 Kind::Row(i) => Some(Target::Row(i)),
@@ -1573,7 +1573,7 @@ impl ChatScene {
         let pad = if search { 12 } else { 8 };
         let top = at.y + if search { 10 } else { 8 };
         let unpin = p.tab == 1 && self.suggestions.allowed("manageMessages");
-        let end = right(at) - pad - if unpin { UNPIN } else { 0 };
+        let end = right(at) - pad - if unpin { self.unpin_room() } else { 0 };
         let x = at.x + pad;
         // A head stands on one baseline: the name's, or that of the larger
         // word for what a pin is of.
@@ -1628,7 +1628,7 @@ impl ChatScene {
                 ..State::default()
             };
             let pin = Button::new(Look::Quiet, "").icon("pin", 16);
-            let b = Self::unpin_rect(at);
+            let b = self.unpin_rect(at);
             if shown > 0. {
                 s.group(Pose::faded(shown), b, |s| {
                     self.kit(Place::Room, PANEL).button(s, b, &pin, state)

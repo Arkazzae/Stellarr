@@ -5,7 +5,7 @@
 //! The note says when a message goes out or why it cannot.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
-use crate::controls::Place;
+use crate::controls::{Place, Screen};
 use crate::lines::{Exact, px, text_y};
 use accesskit::{Action, AriaCurrent, Node, Role, Toggled};
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Timestamp};
@@ -233,6 +233,15 @@ impl Picker {
     }
     fn time_height(&self) -> u32 {
         if self.coarse { 44 } else { 38 }
+    }
+    /// How tall a button of `tall` px is under it.
+    pub(crate) fn button(&self, tall: u32) -> u32 {
+        let touch = self.coarse;
+        Screen {
+            touch,
+            ..Screen::of(0, 0)
+        }
+        .button(tall)
     }
     /// "Grudzień 2026": the month on show, which names the dialog around it.
     pub(crate) fn month(&self) -> String {
@@ -768,6 +777,11 @@ mod tests {
         // Where the web has the weekdays' line, too.
         let weekdays = p.weekdays(card.area);
         assert_eq!((weekdays.y, weekdays.h), (35_155, WEEKDAY));
+        // A finger's buttons are taller, and the card grows by as much.
+        let card = when::Card::new(&p.touch(true), 880, 320, |tall| 68_700 - tall);
+        assert_eq!((card.confirm.height, card.cancel.height), (44, 44));
+        assert_eq!(card.confirm.y + 44, 687 - 15);
+        assert!(card.area.y + card.area.h < 100 * card.confirm.y);
     }
     #[test]
     fn grid_starts_on_monday_and_hits_each_day() {

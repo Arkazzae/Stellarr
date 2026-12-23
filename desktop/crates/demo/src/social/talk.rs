@@ -120,6 +120,7 @@ impl Laid {
             width: self.view.width as i32 - self.bar as i32,
             inset: if self.style.narrow { 16 } else { 20 },
             beside: self.beside,
+            button: if self.style.coarse { 44 } else { 32 },
         }
     }
 }

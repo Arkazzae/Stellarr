@@ -12,7 +12,7 @@ Known differences:
 
 - Native font weight, the shading of server tiles and the outline of a focused message box look slightly different.
 - An overlay that lists choices is drawn by the app, where the browser shows its own control. The English date fields read dd/mm/yyyy and time fields `HH:MM`.
-- In a window of 768 px or more used mainly with a finger, some controls of dialogs and of the account's panes keep their mouse size.
+- In a window of 768 px or more used mainly with a finger, the buttons over an activity that failed to open and the rows of the question about what to share keep their mouse size.
 - Keys the web does not have: Ctrl+Shift+U opens the call and Ctrl+Shift+X stops the camera and the screen.
 
 ## Start-up, loading and errors

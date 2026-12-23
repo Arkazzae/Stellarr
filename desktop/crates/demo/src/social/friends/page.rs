@@ -43,22 +43,23 @@ fn worded(look: Look, t: &str) -> controls::Button<'_> {
         _ => b,
     }
 }
-/// The actions of a row in reading order, each with its width.
-fn acts(row: &home::Row, phone: bool) -> Vec<(Button, i32, &'static str)> {
+/// The actions of a row in reading order, each with its width; a mark alone
+/// is `side` wide, `.fr-act`.
+fn acts(row: &home::Row, phone: bool, side: i32) -> Vec<(Button, i32, &'static str)> {
     let id = &row.user.id;
     let wide = |b, t| (b, Place::Room.width(&worded(Look::Plain, t)) as i32, t);
     match row.kind {
         Kind::Friend(_) => {
-            let mut out = vec![(Button::Run(Op::Open(id.clone())), 32, "thread")];
+            let mut out = vec![(Button::Run(Op::Open(id.clone())), side, "thread")];
             if !phone {
-                out.push((Button::CallPerson(id.clone()), 32, "phone"));
+                out.push((Button::CallPerson(id.clone()), side, "phone"));
             }
-            out.push((Button::Menu(id.clone()), 32, "dots"));
+            out.push((Button::Menu(id.clone()), side, "dots"));
             out
         }
         Kind::Incoming(r) => vec![
-            (Button::Run(Op::Accept(r.into())), 32, "tick"),
-            (Button::Run(Op::Dismiss(r.into())), 32, "x"),
+            (Button::Run(Op::Accept(r.into())), side, "tick"),
+            (Button::Run(Op::Dismiss(r.into())), side, "x"),
         ],
         Kind::Outgoing(r) => vec![wide(
             Button::Run(Op::Dismiss(r.into())),
@@ -92,6 +93,10 @@ impl ChatScene {
     }
     fn search_height(&self) -> i32 {
         if self.phone() { 44 } else { 32 }
+    }
+    /// How tall the lists' buttons are, and how wide those without words.
+    fn act_side(&self) -> i32 {
+        self.screen().button(32) as i32
     }
     /// The first row's top before any scrolling, under the search and the
     /// caption.
@@ -161,12 +166,13 @@ impl ChatScene {
             }
             return out;
         }
+        let side = self.act_side();
         for (i, row) in rows.iter().enumerate() {
             let y = self.rows_top() + STEP * i as i32;
             if !whole && (y + ROW <= view.y + up || y >= bottom(view) + up) {
                 continue;
             }
-            let acts = acts(row, self.phone());
+            let acts = acts(row, self.phone(), side);
             let mut x = iend - 8 - acts.iter().map(|(_, w, _)| w + 4).sum::<i32>() + 4;
             put(
                 Button::Profile(row.user.id.clone()),
@@ -174,7 +180,8 @@ impl ChatScene {
                 "",
             );
             for (b, w, t) in acts {
-                put(b, Rect::new(x, y + 6, w as u32, 32), t);
+                let y = y + (ROW - side) / 2;
+                put(b, Rect::new(x, y, w as u32, side as u32), t);
                 x += w + 4;
             }
         }
@@ -206,25 +213,23 @@ impl ChatScene {
         let send = controls::Button::new(Look::Primary, web!("friends.sendInvite"));
         let send = Place::Room.width(&send) as i32;
         let tall = if self.phone() { 44 } else { 40 };
+        let high = self.screen().button(36);
         let (input, send) = if self.geometry.w < 480 {
             (
                 Rect::new(ix, y, width as u32, 44),
                 Rect::new(ix, y + 52, width as u32, 44),
             )
         } else if width >= 220 + 8 + send {
+            // The shorter of the two stands in the middle of the other.
+            let mid = |of: u32| y + (tall.max(high) - of) as i32 / 2;
             (
-                Rect::new(ix, y, (width - send - 8) as u32, tall),
-                Rect::new(
-                    ix + width - send,
-                    y + (tall as i32 - 36) / 2,
-                    send as u32,
-                    36,
-                ),
+                Rect::new(ix, mid(tall), (width - send - 8) as u32, tall),
+                Rect::new(ix + width - send, mid(high), send as u32, high),
             )
         } else {
             (
                 Rect::new(ix, y, width as u32, tall),
-                Rect::new(ix, y + tall as i32 + 8, send as u32, 36),
+                Rect::new(ix, y + tall as i32 + 8, send as u32, high),
             )
         };
         let answer = (self.social.friends.answer.as_ref()).map_or(vec![], |(answer, who)| {
@@ -309,7 +314,9 @@ impl ChatScene {
         };
         // The sticker trimmed of its own margin (81 px and 12 under it), the
         // title, the detail and the button, 4 px apart.
-        let height = 97 + 24 + 4 + 21 * detail.len() as i32 + if action.is_some() { 48 } else { 0 };
+        let tall = self.act_side();
+        let under = action.as_ref().map_or(0, |_| 16 + tall);
+        let height = 97 + 24 + 4 + 21 * detail.len() as i32 + under;
         let top = self.rows_top() + 4;
         let room = bottom(self.page_view()) - FOOT - top;
         let full = room.max(height + 48).max(168);
@@ -323,7 +330,7 @@ impl ChatScene {
         y += 21 * words.1.len() as i32 + 16;
         let action = action.map(|(b, t, look)| {
             let w = Place::Room.width(&worded(look, t)) as i32;
-            (b, Rect::new(middle - w / 2, y, w as u32, 32), t)
+            (b, Rect::new(middle - w / 2, y, w as u32, tall as u32), t)
         });
         Empty {
             art,
@@ -398,7 +405,7 @@ impl ChatScene {
             }
             let lit = glow(s, "friends.row", &row.user.id, self.rests_on(r, view));
             self.rail_wash(s, r, 10, OVER, lit);
-            let acts = acts(row, self.phone());
+            let acts = acts(row, self.phone(), self.act_side());
             let end = iend - 8 - acts.iter().map(|(_, w, _)| w + 4).sum::<i32>() + 4 - 12;
             self.identity(s, r, end, row, self.rail_lit(ROOM, OVER, lit));
         }

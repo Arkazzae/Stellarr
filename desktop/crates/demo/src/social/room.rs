@@ -648,7 +648,8 @@ impl ChatScene {
         };
         let width = width.saturating_sub(2 * self.note_inset() as u32);
         let inside = if text.is_empty() {
-            32 + (self.composer_off_lines(width).len() as i32 - 1).max(0) * NOTE_LINE
+            let more = (self.composer_off_lines(width).len() as i32 - 1).max(0);
+            self.screen().button((32 + more * NOTE_LINE) as u32) as i32
         } else {
             21 * note_lines(&text, width).len() as i32
         };

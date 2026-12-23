@@ -153,7 +153,7 @@ impl ChatScene {
     }
     /// The first conversation, under the caption.
     fn rows_y(&self) -> i32 {
-        self.friends_y() + 70
+        self.friends_y() + self.rail_sizes().row as i32 + 38
     }
     /// The words in place of the conversations when there are none to show.
     pub(in crate::social) fn rail_note(&self) -> Option<String> {
@@ -196,7 +196,7 @@ impl ChatScene {
         let p = &self.social;
         let (y, height) = match b {
             Button::Find => (FIND_Y, self.find_height()),
-            Button::Friends => (self.friends_y(), 32),
+            Button::Friends => (self.friends_y(), self.rail_sizes().row as i32),
             Button::Run(Op::Read(id, None)) => {
                 let i = p.recent().iter().position(|c| &c.id == id)?;
                 (self.rows_y() + ROW_STEP * i as i32, ROW)
@@ -278,9 +278,12 @@ impl ChatScene {
             }
         }
         out.extend(launcher);
+        // `.rail-act`, in the middle of the header.
+        let side = self.screen().button(32);
+        let left = x + self.rail_inside() - 12 - side as i32;
         out.push((
             Button::NewChat,
-            Rect::new(x + self.rail_inside() - 44, 10, 32, 32),
+            Rect::new(left, (52 - side as i32) / 2, side, side),
             web!("dm.newConversation"),
         ));
         let rows = (p.recent().into_iter()).map(|c| Button::Run(Op::Read(c.id.clone(), None)));
@@ -426,7 +429,8 @@ impl ChatScene {
             Button::NewChat => {
                 self.rail_wash(s, r, 16, OVER, hot);
                 let ink = self.rail_lit(DIM, INK, hot);
-                icon(s, "edit", r.x + 8, r.y + 8, 16, ink);
+                let inset = (r.width as i32 - 16) / 2;
+                icon(s, "edit", r.x + inset, r.y + inset, 16, ink);
             }
             _ => return false,
         }
@@ -455,12 +459,13 @@ impl ChatScene {
                 let lit = self.rail_on(s, "dm.rail.on", "", on, FAST);
                 self.paint_open(s, r, lit, hot);
                 let ink = self.rail_lit(BODY, INK, lit.max(hot));
-                icon(s, "users", r.x + 8, r.y + 8, 16, if on { INK } else { DIM });
+                let mid = |tall: i32| r.y + (r.height as i32 - tall) / 2;
+                icon(s, "users", r.x + 8, mid(16), 16, if on { INK } else { DIM });
                 let pending = p.badge() as u64;
                 let mut end = r.x + r.width as i32 - 8;
                 if pending > 0 {
                     end -= friends::pill_width(pending) as i32;
-                    friends::pill(s, end, r.y + 7, pending, 160);
+                    friends::pill(s, end, mid(18), pending, 160);
                     end -= 8;
                 }
                 let y = LineBox::centred(13, r.y, r.height);
