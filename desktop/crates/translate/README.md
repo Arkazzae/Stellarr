@@ -7,6 +7,8 @@ let translator = Translator::new(model, &shortlist, &vocabulary)?;
 let english = translator.translate("Do zobaczenia jutro!");
 ```
 
+`detect` says which of the two languages a message is in, or that it is in neither, by the rules of the web's `detectLanguage.ts`; `guess` also decides on the short ones that `detect` leaves open. `Pair::files` names a model's files with their size and hash. The lists behind both are in `src/tables/`, written by `node tools/bake-translate-tables.mjs` from the web client's own and from `artifacts/manifest.json`.
+
 A model is three files from [`@stellarr/translation`](https://www.npmjs.com/package/@stellarr/translation), which every Stellarr server has under `/bergamot-models/`: the weights, the list of words each word may become, and the vocabulary.
 
 ## Whose code it is

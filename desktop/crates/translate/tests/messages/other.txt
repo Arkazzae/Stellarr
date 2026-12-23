@@ -1,0 +1,92 @@
+To jest dłuższa polska wiadomość wysłana na wspólnym kanale.
+Ktoś wie, czemu serwer nie działa?
+Wczoraj wieczorem połączenie zrywało się co kilka minut.
+widzimy się jutro
+nie wiem czy dam rade dzisiaj
+ktos wie czemu nie dziala czat?
+Wczoraj wieczorem polaczenie zrywalo sie co kilka minut.
+slychac mnie? bo cos mi trzeszczy mikrofon
+This is a longer English message posted in a shared channel.
+Does anyone know why the server is down?
+I'll post a screenshot in a sec.
+ngl that update broke everything
+see you tomorrow
+Zrobiłem deploy na staging, ale build się wywalił na testach.
+Sorry, ale nie dam rady dzisiaj, mam deadline.
+mam lag na voice chacie, ktos tez?
+I'll bring pierogi to the meetup on Friday.
+Dzięki, I owe you one for fixing that so fast.
+@marek sprawdź proszę https://git.example.com/klub/strona/pull/412 jak będziesz miał chwilę
+Wywala się na `npm run build`, błąd w `next.config.ts` :facepalm:
+**Uwaga:** serwer będzie niedostępny od 22:00 do 23:30 :warning:
+\\*\\*nie\\*\\* klikajcie w ten link, to phishing
+Spotkanie o 18:30, link: [tutaj](https://meet.example.com/abc-defg-hij)
+Mam 3 bilety po 120 zł na koncert 14.12, ktoś chętny?
+Napisz na jan\\@example.com, on to załatwi :thumbsup:
+Dzięki @ania.k 🙏 teraz działa
+Meeting at 18:30, link: [here](https://meet.example.com/abc-defg-hij)
+Run `git pull --rebase origin main` and it should be fine
+@kuba_dev @ola @tomek.w who's on call this weekend?
+Error 500 on /api/v2/messages?limit=50, logs: https://logs.example.com/q/8f3a2c
+Thanks @ania.k 🙏 it works now
+👍
+ok
+no to
+thanks!
+dzięki!
+hahahahahahahahahaha
+https://example.com/a/b/c?d=1
+`const x = await fetch(url)`
+@marek @ania.k @kuba_dev @ola
+:tada: :tada: :tada: :tada:
+12345 67890 !!! 2026-11-16
+``a ` b`` to jest kod, a to już nie `
+```a`` b``` what is left here is not `much
+don''t 'quote' me on this, it's rock 'n' roll
+Nevím, co se stalo se serverem.
+Mám problém s mikrofonem.
+ja uz jsem hotovy, a vy?
+v kolik se v sobotu vidime?
+nemam tuseni, o co mu slo
+Neviem, čo sa stalo so serverom.
+musim ist, pokecame zajtra
+skus to vypnut a znova zapnut
+nemam potuchy, o co mu islo
+to je divne, vcera to fungovalo
+Ich weiß nicht, was mit dem Server passiert ist.
+das ist komisch, gestern ging es noch
+ich weiss nicht ob ich das heute noch schaffe
+Wo treffen wir uns morgen, am Bahnhof oder direkt im Kino?
+No sé qué le pasó al servidor.
+ya voy, un cafe y estoy
+¿Alguien se apunta a cenar el viernes?
+Je ne sais pas ce qui s'est passé avec le serveur.
+bizarre, hier ca marchait
+On se retrouve devant la gare vers dix heures.
+Non so cosa sia successo al server.
+arrivo subito, prendo un caffe
+Ci vediamo domani sera davanti al cinema.
+Ik weet niet wat er met de server is gebeurd.
+raar, gisteren werkte het nog
+Hvala na pomoći, sad sve radi.
+Vidimo se sutra navečer ispred kina.
+Szia, hogy vagy?
+Holnap este találkozunk a mozi előtt.
+Ne vedem mâine seară în fața cinematografului.
+Vi ses imorgon kväll utanför bion.
+Vi ses i morgen aften foran biografen.
+Nähdään huomenna illalla elokuvateatterin edessä.
+Yarın akşam sinemanın önünde buluşalım.
+Encontramo-nos amanhã à noite em frente ao cinema.
+Tối mai gặp nhau trước rạp chiếu phim nhé.
+Не знаю, что случилось с сервером.
+Задеплоил на staging, но build опять упал.
+Дякую за допомогу, тепер усе працює.
+Δεν ξέρω τι έγινε με τον διακομιστή.
+لا أعرف ماذا حدث للخادم.
+אני לא יודע מה קרה לשרת.
+我不知道服务器出了什么问题。
+サーバーに何が起きたのか分かりません。
+서버에 무슨 일이 있었는지 모르겠어요.
+मुझे नहीं पता कि सर्वर को क्या हुआ।
+ไม่รู้ว่าเซิร์ฟเวอร์เป็นอะไร

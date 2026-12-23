@@ -1,0 +1,6 @@
+plen/model.plen.intgemm.alphas.bin 31561787 06dbab3baa3bbceab746bc6a3bba807878f38536382c03acddf59d3edf3b5d94
+plen/lex.50.50.plen.s2t.bin 4964208 b295dfefa7022a62e105276e8c39fdfd67bffe588f4fd78583edd4e04ee0cb3b
+plen/vocab.plen.spm 821612 2000f182efa8ce5f69bc3f9e574666b5bc2c0af684eedd32f69d15aa9021ea85
+enpl/model.enpl.intgemm.alphas.bin 31561787 b0b59716bcc8f46b8dc6ab5c32a2732acaad42a5a6d9ae9b472526a1bb0d71d4
+enpl/lex.50.50.enpl.s2t.bin 3540052 d7d7b364673f633763c9f8f2e8ee9c7a184e92f4086e8b84abe870a2a8dbe5d5
+enpl/vocab.enpl.spm 821612 2000f182efa8ce5f69bc3f9e574666b5bc2c0af684eedd32f69d15aa9021ea85

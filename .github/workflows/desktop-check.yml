@@ -59,6 +59,8 @@ jobs:
       - name: Test the tools the app's updates are signed with
         if: runner.os == 'Linux'
         run: node --test tools/update.test.mjs
+      - name: Check what message translation has in common with the web client
+        run: node tools/bake-translate-tables.mjs --check
       # On the models the servers give out, from the package that
       # package-lock.json pins. Optimised, as the time it prints is the app's.
       - name: Compare the translations with the web client's

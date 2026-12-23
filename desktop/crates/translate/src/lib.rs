@@ -8,7 +8,9 @@
 
 #![deny(unsafe_code)]
 
+mod detect;
 mod engine;
+mod files;
 mod model;
 mod ops;
 mod sentences;
@@ -19,10 +21,28 @@ mod weights;
 
 use std::fmt;
 
+pub use detect::{detect, guess};
 use engine::Engine;
+pub use files::{File, Pair};
 use shortlist::Shortlist;
 use spm::Vocabulary;
 use weights::Weights;
+
+/// One of the two languages messages are translated between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Language {
+    Polish,
+    English,
+}
+
+impl Language {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Polish => Self::English,
+            Self::English => Self::Polish,
+        }
+    }
+}
 
 /// Why a model cannot be used. The files are pinned by their hash, so this is
 /// for the log and not for a person.

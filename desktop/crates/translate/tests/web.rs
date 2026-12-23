@@ -1,9 +1,11 @@
 //! The app's translations beside the web's. `node tools/bake-translate.mjs`
 //! recorded what the web client's own worker and engine make of the made-up
-//! messages in `messages/`, and here the app translates the same ones.
+//! messages in `messages/`, and here the app translates the same ones. It
+//! recorded as well which language the web finds in them.
 //!
-//! The models are not in the repository. With the folder they are in, which
-//! `node tools/bake-translate.mjs --models DIR` lays out:
+//! The translations need the models, which are not in the repository. With the
+//! folder they are in, which `node tools/bake-translate.mjs --models DIR` lays
+//! out:
 //!
 //! ```sh
 //! STELLARR_TRANSLATION=DIR cargo test --release -p stellarr-translate --test web -- --ignored --nocapture
@@ -14,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use stellarr_translate::Translator;
+use stellarr_translate::{Language, Translator, detect};
 
 /// The app cuts a sentence of more words in two and the web's engine does
 /// not, so such a message need not come out the same.
@@ -51,7 +53,46 @@ fn messages(name: &str) -> Vec<String> {
     let file = Path::new("tests/messages").join(name);
     let text = std::fs::read_to_string(file).unwrap();
     // The files end their lines with \r\n when Git on Windows is set to.
-    text.lines().map(|line| line.replace("\\n", "\n")).collect()
+    text.lines().map(unescaped).collect()
+}
+
+/// A message as it was before it went on one line: `\n` is a line's end and
+/// `\\` a backslash.
+fn unescaped(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line.chars();
+    while let Some(c) = rest.next() {
+        out.push(match c {
+            '\\' => match rest.next() {
+                Some('n') | None => '\n',
+                Some(c) => c,
+            },
+            c => c,
+        });
+    }
+    out
+}
+
+/// The app tells the languages apart as the web does, in every message.
+#[test]
+fn languages_are_found_as_on_the_web() {
+    let found = messages("languages.txt");
+    assert_eq!(found.len(), 3);
+    for (name, web) in ["pl", "en", "other"].into_iter().zip(&found) {
+        let texts = messages(&format!("{name}.txt"));
+        assert_eq!(texts.len(), web.len(), "{name}");
+        for (text, web) in texts.iter().zip(web.chars()) {
+            let app = match detect(text) {
+                Some(Language::Polish) => 'p',
+                Some(Language::English) => 'e',
+                None => '-',
+            };
+            assert_eq!(app, web, "{text}");
+        }
+    }
+    // One is hardly ever taken for the other: only "No problem", which are
+    // two Polish words as well.
+    assert!(!found[0].contains('e') && found[1].matches('p').count() == 1);
 }
 
 fn is_long(text: &str) -> bool {
@@ -126,4 +167,14 @@ fn messages_come_out_as_on_the_web() {
     let models = models.expect("STELLARR_TRANSLATION names the folder of the models");
     check(&models, "pl", "en");
     check(&models, "en", "pl");
+
+    let texts = ["pl", "en", "other"].map(|name| messages(&format!("{name}.txt")));
+    let texts = texts.concat();
+    let begun = Instant::now();
+    let told = texts.iter().filter(|text| detect(text).is_some()).count();
+    println!(
+        "the language of {told} in {} messages told, in {:.1?} each",
+        texts.len(),
+        begun.elapsed() / texts.len() as u32
+    );
 }
