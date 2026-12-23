@@ -1,27 +1,30 @@
-# What the deb and rpm need or use that readelf cannot see: libraries the app
+# What the packages need or use that readelf cannot see: libraries the app
 # opens at run time, and programs it uses when they are there. One relation
-# per line, tab-separated: the field, the deb relation, the rpm relation and
-# what needs it.
+# per line, tab-separated: the field, the deb relation, the rpm relation,
+# Arch's packages and what needs it. pacman knows no "this or that", so where
+# the others choose, Arch gets both or a name that several packages provide.
+# What is not a Depends becomes one of its optdepends, whose reason, the last
+# column, pacman shows.
 #
-# field	deb	rpm	what for
-Depends	libx11-6	libX11.so.6()(64bit)	the window on X11
-Depends	libx11-xcb1	libX11-xcb.so.1()(64bit)	the window on X11
-Depends	libxcursor1	libXcursor.so.1()(64bit)	cursors on X11
-Depends	libxi6	libXi.so.6()(64bit)	input on X11
-Depends	libxrandr2	libXrandr.so.2()(64bit)	screens on X11
-Depends	libxkbcommon0	libxkbcommon.so.0()(64bit)	keyboard layouts
-Depends	libxkbcommon-x11-0	libxkbcommon-x11.so.0()(64bit)	keyboard layouts on X11
-Depends	libwayland-client0	libwayland-client.so.0()(64bit)	the window on Wayland
-Depends	libwayland-cursor0	libwayland-cursor.so.0()(64bit)	cursors on Wayland
-Depends	libwayland-egl1	libwayland-egl.so.1()(64bit)	OpenGL on Wayland
-Depends	libvulkan1 | libegl1	(libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))	drawing through Vulkan or OpenGL
-Depends	fontconfig-config	fontconfig	the font folders, which the app reads from /etc/fonts
-Depends	fonts-dejavu-core | fonts-noto-core | fonts-liberation2	(default-fonts-core-sans or google-noto-sans-vf-fonts or dejavu-sans-fonts or dejavu-fonts)	at least one system font, for letters the app does not carry
-Recommends	mesa-vulkan-drivers | libgl1-mesa-dri	(mesa-vulkan-drivers or Mesa-dri)	graphics drivers
-Recommends	xdg-desktop-portal	xdg-desktop-portal	the file picker
-Recommends	libfido2-1	libfido2.so.1()(64bit)	passkeys and security keys
-Recommends	pkexec | policykit-1	/usr/bin/pkexec	the administrator's password when the app installs its new version
-Suggests	gnome-keyring	gnome-keyring	a Secret Service that keeps the encryption keys
-Suggests	gstreamer1.0-tools	(gstreamer1 or gstreamer-utils)	gst-launch-1.0, which runs screen capture on Wayland
-Suggests	gstreamer1.0-plugins-base	(gstreamer1-plugins-base or gstreamer-plugins-base)	videoconvert, videoscale and videorate for screen capture on Wayland
-Suggests	gstreamer1.0-pipewire	(pipewire-gstreamer or gstreamer-plugin-pipewire)	screen capture on Wayland
+# field	deb	rpm	arch	what for
+Depends	libx11-6	libX11.so.6()(64bit)	libx11	the window on X11
+Depends	libx11-xcb1	libX11-xcb.so.1()(64bit)	libx11	the window on X11
+Depends	libxcursor1	libXcursor.so.1()(64bit)	libxcursor	cursors on X11
+Depends	libxi6	libXi.so.6()(64bit)	libxi	input on X11
+Depends	libxrandr2	libXrandr.so.2()(64bit)	libxrandr	screens on X11
+Depends	libxkbcommon0	libxkbcommon.so.0()(64bit)	libxkbcommon	keyboard layouts
+Depends	libxkbcommon-x11-0	libxkbcommon-x11.so.0()(64bit)	libxkbcommon-x11	keyboard layouts on X11
+Depends	libwayland-client0	libwayland-client.so.0()(64bit)	wayland	the window on Wayland
+Depends	libwayland-cursor0	libwayland-cursor.so.0()(64bit)	wayland	cursors on Wayland
+Depends	libwayland-egl1	libwayland-egl.so.1()(64bit)	wayland	OpenGL on Wayland
+Depends	libvulkan1 | libegl1	(libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))	vulkan-icd-loader libglvnd	drawing through Vulkan or OpenGL
+Depends	fontconfig-config	fontconfig	fontconfig	the font folders, which the app reads from /etc/fonts
+Depends	fonts-dejavu-core | fonts-noto-core | fonts-liberation2	(default-fonts-core-sans or google-noto-sans-vf-fonts or dejavu-sans-fonts or dejavu-fonts)	ttf-font	at least one system font, for letters the app does not carry
+Recommends	mesa-vulkan-drivers | libgl1-mesa-dri	(mesa-vulkan-drivers or Mesa-dri)	vulkan-driver	graphics drivers
+Recommends	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	the file picker
+Recommends	libfido2-1	libfido2.so.1()(64bit)	libfido2	passkeys and security keys
+Recommends	pkexec | policykit-1	/usr/bin/pkexec	polkit	the administrator's password when the app installs its new version
+Suggests	gnome-keyring	gnome-keyring	org.freedesktop.secrets	a Secret Service that keeps the encryption keys
+Suggests	gstreamer1.0-tools	(gstreamer1 or gstreamer-utils)	gstreamer	gst-launch-1.0, which runs screen capture on Wayland
+Suggests	gstreamer1.0-plugins-base	(gstreamer1-plugins-base or gstreamer-plugins-base)	gst-plugins-base-libs	videoconvert, videoscale and videorate for screen capture on Wayland
+Suggests	gstreamer1.0-pipewire	(pipewire-gstreamer or gstreamer-plugin-pipewire)	gst-plugin-pipewire	screen capture on Wayland

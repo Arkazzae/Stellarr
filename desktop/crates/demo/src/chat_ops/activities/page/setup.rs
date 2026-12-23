@@ -86,8 +86,8 @@ pub(super) fn engine_switches() -> Vec<String> {
 const PLAYER_SWITCH: &str = "enable-features=LocalNetworkAccessChecksWebRTC";
 
 /// What a package says of itself in `packaged` beside the app: `key=value`
-/// lines, of which the app reads `sandbox`: `required` (deb and rpm) or
-/// `try` (the AppImage, which runs on systems that refuse it).
+/// lines, of which the app reads `sandbox`: `required` (deb, rpm and Arch
+/// package) or `try` (the AppImage, which runs on systems that refuse it).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Packaged {
     pub sandbox: Sandbox,

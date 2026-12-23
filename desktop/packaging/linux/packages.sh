@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Builds the deb and the rpm of Stellarr Desktop with the distributions' own
-# tools, dpkg-deb and rpmbuild, from the files the AppImage carries.
+# Builds the deb, the rpm and the Arch package of Stellarr Desktop with the
+# distributions' own tools, dpkg-deb, rpmbuild and makepkg, from the files the
+# AppImage carries. makepkg runs in an image of Arch's, for which Docker has to
+# be there.
 #
 #   bash packaging/linux/packages.sh [stage] [out]
 #
@@ -9,7 +11,7 @@
 # pack in engine/ and ffmpeg, with generated licence texts in licences/.
 # Everything installs to /usr/lib/stellarr, beside the app, where the app looks
 # for it. With STELLARR_PACKAGES_COMPLETE=1, as for a release, a missing helper,
-# engine or FFmpeg is an error; otherwise a warning. STELLARR_PACKAGE_VERSION
+# engine, FFmpeg or Docker is an error; otherwise a warning. STELLARR_PACKAGE_VERSION
 # replaces the version of crates/app/Cargo.toml. The rpm comes out unsigned; see
 # packaging/README.md for signing. Files are dated from SOURCE_DATE_EPOCH, by
 # default the commit's time, so the same files give the same packages.
@@ -21,6 +23,9 @@ here=packaging/linux
 id=online.stellarr.Stellarr
 name=stellarr-desktop
 glibc_floor=2.35
+# Fixed, so that the same files give the same package: it lists the versions of
+# makepkg and of all that stood around it.
+arch_image=archlinux:base-devel-20261220.0.641360@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
 
 fail() {
     echo "packages.sh: $*" >&2
@@ -60,7 +65,7 @@ for file in "${missing[@]}"; do
     if [[ ${STELLARR_PACKAGES_COMPLETE:-} == 1 ]]; then
         echo "packages.sh: $stage/$file is missing" >&2
     else
-        echo "::warning::The deb and rpm are built without $file."
+        echo "::warning::The packages are built without $file."
     fi
 done
 if [[ ${STELLARR_PACKAGES_COMPLETE:-} == 1 && ${#missing[@]} -gt 0 ]]; then
@@ -76,7 +81,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$out"
 
-# The tree both packages install, without the documentation and the marker,
+# The tree every package installs, without the documentation and the marker,
 # whose places differ.
 root=$tmp/root
 lib=$root/usr/lib/stellarr
@@ -144,13 +149,15 @@ if [[ $(printf '%s\n%s\n' "$glibc" "$glibc_floor" | sort -V | tail -n 1) != "$gl
 fi
 
 deb_depends=()
+arch_depends=()
 unknown=()
 for soname in "${needed[@]}"; do
-    relation=$(awk -F '\t' -v s="$soname" '$1 == s { print $2 }' "$here/needed.txt")
+    relation=$(awk -F '\t' -v s="$soname" '$1 == s && $2 && $3 { print $2 "\t" $3 }' "$here/needed.txt")
     if [[ -z $relation ]]; then
         unknown+=("$soname")
     else
-        deb_depends+=("$relation")
+        deb_depends+=("${relation%$'\t'*}")
+        arch_depends+=("${relation#*$'\t'}")
     fi
 done
 if (( ${#unknown[@]} )); then
@@ -161,6 +168,9 @@ relations() {
 }
 mapfile -t extra < <(relations Depends 2)
 mapfile -t deb_depends < <(printf '%s\n' "${deb_depends[@]}" "${extra[@]}" | sed "s/^libc6\$/libc6 (>= $glibc)/" | sort -u)
+# Of Arch's own rules: a package with icons brings the theme they go into.
+mapfile -t extra < <(relations Depends 4 | tr ' ' '\n' && echo hicolor-icon-theme)
+mapfile -t arch_depends < <(printf '%s\n' "${arch_depends[@]}" "${extra[@]}" | sed "s/^glibc\$/glibc>=$glibc/" | sort -u)
 join() {
     local list='' item
     for item; do
@@ -263,6 +273,76 @@ deb_file=$out/${name}_${version}_amd64.deb
 dpkg-deb --root-owner-group -Zxz -z9 --build "$deb" "$deb_file" >/dev/null
 rm -rf "$deb"
 
+# The Arch package. Nothing is built in the image: the PKGBUILD moves a tree of
+# links into place, and makepkg, which wants an ordinary user, packs it.
+arch_file=
+if (( EUID == 0 )) || ! command -v docker > /dev/null; then
+    [[ ${STELLARR_PACKAGES_COMPLETE:-} != 1 ]] || fail 'the Arch package needs Docker and a user who is not root'
+    echo '::warning::There is no Arch package: it needs Docker and a user who is not root.'
+else
+    arch=$tmp/arch
+    mkdir "$arch"
+    cp -al "$root" "$arch/root"
+    install -d -m 755 "$arch/root/usr/share/licenses/$name"
+    install -m 644 "${licences[@]}" "$arch/root/usr/share/licenses/$name/"
+    marker pacman "$arch/root"
+    # pacman counts what follows a ~ as newer, and letters as older.
+    arch_version=${version/\~/}
+    mapfile -t arch_licences < <(sed 's/ AND /\n/g' <<< "$spdx")
+    mapfile -t optional < <(awk -F '\t' '!/^#/ && NF && $1 != "Depends" { print $4 ": " $5 }' "$here/relations.txt")
+    # A variable of the PKGBUILD that holds a list, one value a line.
+    list() {
+        printf '%s=(\n' "$1"
+        printf '    %s\n' "${@:2}"
+        echo ')'
+    }
+    {
+        echo "pkgname=$name"
+        echo "pkgver=$arch_version"
+        echo 'pkgrel=1'
+        echo "pkgdesc=${summary@Q}"
+        echo 'arch=(x86_64)'
+        echo 'url=https://stellarr.online'
+        list license "${arch_licences[@]@Q}"
+        list depends "${arch_depends[@]@Q}"
+        list optdepends "${optional[@]@Q}"
+        # The files go in as they are.
+        echo 'options=(!strip !debug !zipman !purge)'
+        echo "install=$name.install"
+        if [[ $helper == yes ]]; then
+            echo 'backup=(etc/apparmor.d/stellarr-engine-helper)'
+        fi
+        echo 'package() {'
+        echo '    mv "$startdir"/root/* "$pkgdir/"'
+        echo '}'
+    } > "$arch/PKGBUILD"
+    cp "$here/arch.install" "$arch/$name.install"
+    if [[ $helper == yes ]]; then
+        # Every AppArmor that Arch has can read it, so it lies where AppArmor
+        # looks, instead of being copied there by a script.
+        install -d -m 755 "$arch/root/etc/apparmor.d"
+        mv "$arch/root/usr/share/stellarr/apparmor/stellarr-engine-helper" "$arch/root/etc/apparmor.d/"
+        rm -r "$arch/root/usr/share/stellarr"
+    fi
+    # Packed as Arch packs its own, but on a fixed number of threads.
+    {
+        echo '. /etc/makepkg.conf'
+        echo "PACKAGER='Stellarr <packages@stellarr.online>'"
+        echo 'COMPRESSZST=(zstd -c -T4 --ultra -20 -)'
+    } > "$arch/makepkg.conf"
+    for attempt in 1 2 3; do
+        docker pull --quiet "$arch_image" && break
+        (( attempt < 3 )) || fail "Docker does not get $arch_image"
+        sleep 15
+    done
+    docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LC_ALL=C \
+        --env SOURCE_DATE_EPOCH --volume "$arch:/arch" --workdir /arch "$arch_image" \
+        makepkg --config /arch/makepkg.conf --nodeps
+    arch_file=$out/$name-$arch_version-1-x86_64.pkg.tar.zst
+    mv "$arch/${arch_file##*/}" "$arch_file"
+    rm -rf "$arch"
+fi
+
 # The rpm, from the shared tree itself, which %install moves into place.
 rpmroot=$tmp/rpmroot
 mv "$root" "$rpmroot"
@@ -356,3 +436,4 @@ mv "$tmp/rpms/$name-$version-1.x86_64.rpm" "$rpm_file"
 
 echo "$deb_file"
 echo "$rpm_file"
+[[ -z $arch_file ]] || echo "$arch_file"
