@@ -4758,6 +4758,7 @@ dependencies = [
  "dispatch2",
  "futures-util",
  "http-body",
+ "icu_normalizer",
  "image",
  "jiff",
  "libloading",

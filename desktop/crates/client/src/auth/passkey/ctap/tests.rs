@@ -1,0 +1,643 @@
+use super::memory::{Key, Memory, Touch};
+use super::*;
+use std::{sync::Mutex, thread, time::Instant};
+
+const RP: &str = "chat.example";
+
+fn options(make: bool, ids: &[Vec<u8>]) -> Options {
+    Options {
+        rp: RP.into(),
+        client: format!("{{\"made\":{make}}}").into_bytes(),
+        ids: ids.to_vec(),
+        user: make.then(|| User {
+            id: vec![7; 16],
+            name: "maja".into(),
+            display: "Maja Test".into(),
+        }),
+        timeout: 20_000,
+    }
+}
+fn watch() -> Watch {
+    Watch {
+        stop: Arc::default(),
+        until: Instant::now() + Duration::from_secs(20),
+    }
+}
+fn with(
+    keys: &[&Memory],
+    options: &Options,
+    pin: &str,
+    consent: Option<u64>,
+) -> Result<Value, Fail> {
+    let wire = |key: &&Memory| Box::new((*key).clone()) as Box<dyn Wire>;
+    let wires = keys.iter().map(wire).collect();
+    run(wires, options, &Secret::new(pin.into()), consent, &watch())
+}
+fn go(key: &Memory, options: &Options, pin: &str) -> Result<Value, Fail> {
+    with(&[key], options, pin, None)
+}
+fn signed(key: &Memory, options: &Options, answer: &Value) {
+    assert!(key.key().signed(options, answer));
+}
+/// Names no key has.
+fn others(count: usize, length: usize) -> Vec<Vec<u8>> {
+    (0..count).map(|n| vec![n as u8; length]).collect()
+}
+
+#[test]
+fn every_kind_of_key_enrols_and_signs_in() {
+    for protocols in [vec![], vec![1], vec![2], vec![1, 2], vec![2, 1]] {
+        for (tokens, reader, short) in [
+            (true, false, false),
+            (false, false, true),
+            (true, true, true),
+            (false, true, false),
+        ] {
+            let key = Memory::new(Key {
+                tokens,
+                reader: reader.then_some(0),
+                short,
+                protocols: protocols.clone(),
+                ..if tokens { Key::new() } else { Key::older() }
+            });
+            let pin = if reader { "" } else { "2580" };
+            let make = options(true, &[]);
+            let made = go(&key, &make, pin).unwrap();
+            let ids = key.key().ids();
+            assert_eq!(made["id"], B64.encode(&ids[0]));
+            let object = made["response"]["attestationObject"].as_str().unwrap();
+            let object = B64.decode(object.as_bytes()).unwrap();
+            // Neither the key's own attestation nor its model.
+            assert!(!object.windows(6).any(|part| part == b"packed"));
+            assert!(!object.windows(16).any(|part| part == [5; 16]));
+
+            for list in [&[][..], &ids[..]] {
+                let sign = options(false, list);
+                signed(&key, &sign, &go(&key, &sign, pin).unwrap());
+            }
+            // One token for one use, and the kind that says for what if the
+            // key has it. A finger needs none before CTAP 2.1.
+            let task = match (tokens, reader) {
+                (true, false) => &[1, 2, 9][..],
+                (false, false) => &[1, 2, 5],
+                (true, true) => &[2, 6],
+                (false, true) => &[],
+            };
+            assert_eq!(key.key().tasks(), task.repeat(3));
+            assert_eq!(key.key().tries, 8);
+            assert_eq!(key.key().astray, 0);
+        }
+    }
+}
+
+#[test]
+fn a_wrong_pin_counts_and_the_last_try_waits_for_a_yes() {
+    let key = Memory::new(Key::new());
+    let make = options(true, &[]);
+    let sent = || key.key().tasks().iter().filter(|task| **task == 9).count();
+    for (tries, says) in [
+        (7, Fail::Mend(LEFT[5])),
+        (6, Fail::Mend(LEFT[4])),
+        (5, Fail::Mend(REPLUG)),
+    ] {
+        assert_eq!(go(&key, &make, "1111"), Err(says));
+        assert_eq!(key.key().tries, tries);
+    }
+    // Until it is plugged in again no PIN is sent, not even the right one.
+    assert_eq!(go(&key, &make, "2580"), Err(Fail::Mend(REPLUG)));
+    assert_eq!(sent(), 3);
+    key.replug(2);
+    // The one that leaves a single try says what the next would do.
+    let last = Fail::LastTry(LAST, 1);
+    assert_eq!(go(&key, &make, "1111"), Err(last));
+    assert_eq!((sent(), key.key().tries), (4, 1));
+    // No press is a yes by itself, nor one given for another key.
+    for consent in [None, Some(2)] {
+        let told = with(&[&key], &make, "2580", consent);
+        assert_eq!(told, Err(last));
+    }
+    assert_eq!((sent(), key.key().tries), (4, 1));
+    with(&[&key], &make, "2580", Some(1)).unwrap();
+    assert_eq!(key.key().tries, 8);
+
+    key.replug(1);
+    let blocked = Err(Fail::Mend(BLOCKED));
+    assert_eq!(with(&[&key], &make, "1111", Some(1)), blocked);
+    let before = sent();
+    assert_eq!(with(&[&key], &make, "2580", Some(1)), blocked);
+    assert_eq!(sent(), before);
+}
+
+#[test]
+fn a_pin_that_cannot_be_right_is_not_sent() {
+    for (pin, change, least) in [
+        ("258", false, None),
+        ("2580", true, None),
+        ("2580", false, Some(6)),
+        (&"2".repeat(64), false, None),
+        ("", false, None),
+    ] {
+        let key = Memory::new(Key {
+            change,
+            least,
+            ..Key::new()
+        });
+        let fail = go(&key, &options(true, &[]), pin).unwrap_err();
+        assert!(matches!(fail, Fail::Mend(_)));
+        assert_eq!(fail == Fail::Mend(CHANGE), change);
+        assert_eq!(fail == Fail::Mend(NEEDED), pin.is_empty());
+        let key = key.key();
+        assert_eq!((key.heard.len(), key.tries), (1, 8));
+    }
+    // The key finds out by itself as well.
+    let key = Memory::new(Key::new());
+    key.key().twist = Some(Box::new(|command, answer| {
+        if command == 6 {
+            *answer = vec![0x37];
+        }
+    }));
+    let told = go(&key, &options(true, &[]), "2580");
+    assert_eq!(told, Err(Fail::Mend(CHANGE)));
+
+    // Letters as the key has them, whatever way they were typed.
+    let key = Memory::new(Key {
+        pin: "żółw",
+        ..Key::new()
+    });
+    go(&key, &options(true, &[]), "z\u{307}o\u{301}łw").unwrap();
+}
+
+#[test]
+fn a_key_without_a_pin_and_one_with_a_reader_say_what_they_need() {
+    let make = options(true, &[]);
+    for pins in [true, false] {
+        for typed in ["", "2580"] {
+            let key = Memory::new(Key {
+                pins,
+                pin: "",
+                ..Key::new()
+            });
+            assert_eq!(go(&key, &make, typed), Err(Fail::Mend(UNSET)));
+            assert_eq!(key.key().heard.len(), 1);
+        }
+    }
+    for tokens in [true, false] {
+        for (finger, says) in [(0x3f, FINGER), (0x3c, NO_FINGER)] {
+            let key = Memory::new(Key {
+                tokens,
+                reader: Some(finger),
+                ..Key::new()
+            });
+            assert_eq!(go(&key, &make, ""), Err(Fail::Mend(says)));
+            // The PIN still opens it.
+            go(&key, &make, "2580").unwrap();
+        }
+    }
+}
+
+#[test]
+fn long_lists_are_looked_through_without_a_touch() {
+    for older in [false, true] {
+        for hides in [false, true] {
+            let key = Memory::new(Key {
+                hides,
+                ..if older { Key::older() } else { Key::new() }
+            });
+            go(&key, &options(true, &[]), "2580").unwrap();
+            let known = key.key().ids().remove(0);
+            for place in [0, 9, 20] {
+                let mut ids = others(20, 48);
+                ids.insert(place, known.clone());
+                key.key().heard.clear();
+                let sign = options(false, &ids);
+                signed(&key, &sign, &go(&key, &sign, "2580").unwrap());
+                // Eight at once, or one from a key that names no number. The
+                // last question is the one with a touch.
+                let looks = if older { place + 1 } else { place / 8 + 1 };
+                assert_eq!(key.key().asked(2), looks + 1);
+                // The same key is not added twice.
+                let again = go(&key, &options(true, &ids), "2580");
+                assert_eq!(again, Err(Fail::Mend(ADDED)));
+                assert_eq!(key.key().ids().len(), 1);
+            }
+            // None of them: nothing to touch it for, or a free place.
+            key.key().heard.clear();
+            let none = go(&key, &options(false, &others(20, 48)), "2580");
+            assert_eq!(none, Err(Fail::Mend(NOTHING)));
+            go(&key, &options(true, &others(20, 48)), "2580").unwrap();
+            assert_eq!(key.key().ids().len(), 2);
+        }
+    }
+    // What fits at once is sent at once.
+    let key = Memory::new(Key::new());
+    go(&key, &options(true, &others(8, 48)), "2580").unwrap();
+    let ids = key.key().ids();
+    go(&key, &options(false, &ids), "2580").unwrap();
+    assert_eq!(key.key().asked(2), 1);
+}
+
+#[test]
+fn parts_keep_to_what_a_key_takes() {
+    // A name longer than the key's own is another key's.
+    let key = Memory::new(Key {
+        name: Some(48),
+        ..Key::new()
+    });
+    let long = options(false, &others(4, 49));
+    assert_eq!(go(&key, &long, "2580"), Err(Fail::Mend(NOTHING)));
+    assert_eq!(key.key().asked(2), 0);
+    // Few enough, yet too long together: the key refuses a request over its
+    // size, so the parts were within it.
+    let key = Memory::new(Key {
+        message: Some(1024),
+        names: 128,
+        ..Key::new()
+    });
+    go(&key, &options(true, &others(8, 128)), "2580").unwrap();
+    let ids = [others(7, 128), key.key().ids()].concat();
+    let sign = options(false, &ids);
+    signed(&key, &sign, &go(&key, &sign, "2580").unwrap());
+    assert!(key.key().asked(2) > 3);
+}
+
+#[test]
+fn only_the_touched_of_two_keys_gets_the_pin() {
+    let make = options(true, &[]);
+    let two = |older: bool, other: Touch| {
+        let kind = || if older { Key::older() } else { Key::new() };
+        let left = Memory::new(Key {
+            touch: other,
+            ..kind()
+        });
+        let right = Memory::new(Key {
+            number: 2,
+            pin: "1590",
+            ..kind()
+        });
+        (left, right)
+    };
+    for older in [false, true] {
+        let (left, right) = two(older, Touch::Never);
+        for keys in [[&left, &right], [&right, &left]] {
+            with(&keys, &make, "1590", None).unwrap();
+        }
+        assert_eq!(right.key().ids().len(), 2);
+        assert_eq!(left.key().ids().len(), 0);
+        assert!(left.key().tasks().is_empty());
+        // It stopped blinking each time.
+        assert_eq!(left.key().cancelled, 2);
+        // A wrong PIN takes a try of the touched one only.
+        let wrong = with(&[&left, &right], &make, "2580", None);
+        assert_eq!(wrong, Err(Fail::Mend(LEFT[5])));
+        assert_eq!((left.key().tries, right.key().tries), (8, 7));
+        // A yes for one is none for the other.
+        right.replug(1);
+        let last = with(&[&left, &right], &make, "1590", Some(1));
+        assert_eq!(last, Err(Fail::LastTry(LAST, 2)));
+    }
+    // One that is busy may be the one meant, so the other waits for a touch.
+    let (left, right) = two(false, Touch::Never);
+    left.key().away = (1000, 6);
+    with(&[&left, &right], &make, "1590", None).unwrap();
+    assert_eq!(right.key().asked(11), 1);
+    // One that knows no FIDO2 is not.
+    left.key().speaks = false;
+    with(&[&left, &right], &make, "1590", None).unwrap();
+    assert_eq!(right.key().asked(11), 1);
+    // One that tires of waiting blinks again.
+    let (left, right) = two(false, Touch::Never);
+    let mut tired = 2;
+    right.key().twist = Some(Box::new(move |command, answer| {
+        if command == 11 && tired > 0 {
+            tired -= 1;
+            *answer = vec![0x2f];
+        }
+    }));
+    with(&[&left, &right], &make, "1590", None).unwrap();
+    assert_eq!(right.key().asked(11), 3);
+}
+
+#[test]
+fn a_key_is_let_go_when_it_is_no_longer_wanted() {
+    let make = options(true, &[]);
+    for keys in [1, 2] {
+        for in_time in [true, false] {
+            let blinking = || {
+                Memory::new(Key {
+                    touch: Touch::Never,
+                    ..Key::new()
+                })
+            };
+            let all: Vec<_> = (0..keys).map(|_| blinking()).collect();
+            let mut watch = watch();
+            if !in_time {
+                watch.until = Instant::now() + Duration::from_millis(300);
+            }
+            let ended = thread::scope(|scope| {
+                let run = scope.spawn(|| {
+                    let wire = |key: &Memory| Box::new(key.clone()) as Box<dyn Wire>;
+                    let wires = all.iter().map(wire).collect();
+                    run(wires, &make, &Secret::new("2580".into()), None, &watch)
+                });
+                if in_time {
+                    let command = if keys == 1 { 1 } else { 11 };
+                    while all.iter().any(|key| key.key().asked(command) == 0) {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    watch.stop.store(true, Ordering::Relaxed);
+                }
+                run.join().unwrap()
+            });
+            assert_eq!(ended, Err(Fail::End(CLOSED)));
+            for key in &all {
+                // It answered the last of what it was asked, so a touch now
+                // means nothing.
+                assert_eq!(key.key().cancelled, 1);
+                assert!(key.key().ids().is_empty());
+                key.key().touch = Touch::After(0);
+                let mut wire = key.clone();
+                while let Ok(Some(_)) = wire.take(Duration::ZERO) {}
+                assert!(key.key().ids().is_empty());
+            }
+        }
+    }
+    // Pulled out while it blinks.
+    let key = Memory::new(Key {
+        touch: Touch::Never,
+        ..Key::new()
+    });
+    let gone = thread::scope(|scope| {
+        let run = scope.spawn(|| go(&key, &make, "2580"));
+        while key.key().asked(1) == 0 {
+            thread::sleep(Duration::from_millis(1));
+        }
+        key.key().gone = true;
+        run.join().unwrap()
+    });
+    assert_eq!(gone, Err(Fail::Mend(UNPLUGGED)));
+}
+
+#[test]
+fn another_program_at_the_key_is_waited_for() {
+    let make = options(true, &[]);
+    for (away, says) in [
+        ((5, 6), Ok(())),
+        ((1000, 6), Err(Fail::Mend(BUSY))),
+        // Reports lost on the way are sent once more.
+        ((1, 4), Ok(())),
+        ((1, 5), Ok(())),
+        ((2, 4), Err(Fail::Mend(BROKEN))),
+        ((1, 0x7f), Err(Fail::Mend(BROKEN))),
+    ] {
+        let key = Memory::new(Key { away, ..Key::new() });
+        assert_eq!(go(&key, &make, "2580").map(drop), says, "{away:?}");
+        assert_eq!(key.key().tries, 8);
+    }
+    // What the key tells others, before and amid what it tells us.
+    let key = Memory::new(Key::new());
+    key.key().bend = Some(Box::new(|reports| {
+        let mut theirs = reports[0];
+        theirs[..4].copy_from_slice(&[0, 0, 0, 9]);
+        let mut named = [0; 64];
+        named[..7].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x86, 0, 17]);
+        named[7..24].fill(1);
+        for at in (0..=reports.len().min(2)).rev() {
+            reports.insert(at, theirs);
+            reports.insert(at, named);
+        }
+    }));
+    go(&key, &make, "2580").unwrap();
+}
+
+#[test]
+fn a_key_that_makes_no_sense_ends_the_try() {
+    let make = options(true, &[]);
+    let bends: [fn(&mut Vec<[u8; 64]>); 7] = [
+        // Not a word.
+        |reports| reports.clear(),
+        // Others talk for ever, and it does not.
+        |reports| {
+            for report in reports {
+                report[3] ^= 1;
+            }
+        },
+        // The start twice, a part missing, twice, or before the start.
+        |reports| reports.insert(1, reports[0]),
+        |reports| {
+            reports.remove(1);
+        },
+        |reports| reports.insert(1, reports[1]),
+        |reports| reports.swap(0, 1),
+        // Longer than a message can be.
+        |reports| reports[0][5..7].fill(0xff),
+    ];
+    for bend in bends {
+        for command in [4, 6, 1] {
+            let key = Memory::new(Key::new());
+            // Only a long answer, the second of the PIN's among them.
+            let on = Arc::new(AtomicBool::new(false));
+            let armed = on.clone();
+            key.key().bend = Some(Box::new(move |reports| {
+                if armed.load(Ordering::Relaxed) && reports.len() > 1 {
+                    bend(reports);
+                }
+            }));
+            key.key().twist = Some(Box::new(move |asked, _| {
+                on.store(asked == command, Ordering::Relaxed);
+            }));
+            assert_eq!(go(&key, &make, "2580"), Err(Fail::Mend(BROKEN)));
+            assert_eq!(key.key().tries, 8);
+        }
+    }
+    // Nothing at all, to anybody.
+    let key = Memory::new(Key::new());
+    key.key().bend = Some(Box::new(Vec::clear));
+    assert_eq!(go(&key, &make, "2580"), Err(Fail::Mend(BROKEN)));
+    // Two parts of one long name in the wrong order: all of it still reads as
+    // an answer, with a name the key does not have.
+    let key = Memory::new(Key {
+        names: 300,
+        name: Some(300),
+        ..Key::new()
+    });
+    go(&key, &make, "2580").unwrap();
+    key.key().bend = Some(Box::new(|reports| {
+        if reports.len() > 5 {
+            reports.swap(3, 4);
+        }
+    }));
+    assert_eq!(go(&key, &make, "2580"), Err(Fail::Mend(BROKEN)));
+}
+
+#[test]
+fn a_key_that_cannot_help_says_why() {
+    let (make, sign) = (options(true, &[]), options(false, &[]));
+    assert_eq!(with(&[], &make, "2580", None), Err(Fail::Mend(NO_KEY)));
+    let says = |key: Key, options: &Options, why| {
+        assert_eq!(go(&Memory::new(key), options, "2580"), Err(Fail::Mend(why)));
+    };
+    let deaf = Key {
+        speaks: false,
+        ..Key::new()
+    };
+    says(deaf, &make, OLD);
+    let old = Key {
+        versions: vec!["U2F_V2"],
+        ..Key::new()
+    };
+    says(old, &make, OLD);
+    let keepless = Key {
+        keeps: false,
+        ..Key::new()
+    };
+    says(keepless, &make, UNFIT);
+    let full = Key {
+        room: 0,
+        ..Key::new()
+    };
+    says(full, &make, FULL);
+    says(Key::new(), &sign, NOTHING);
+    says(Key::new(), &options(false, &others(3, 48)), NOTHING);
+
+    // Two accounts on one key: no list of them yet.
+    let key = Memory::new(Key::new());
+    go(&key, &make, "2580").unwrap();
+    go(&key, &make, "2580").unwrap();
+    assert_eq!(go(&key, &sign, "2580"), Err(Fail::End(SEVERAL)));
+    let ids = key.key().ids();
+    let second = options(false, &ids);
+    signed(&key, &second, &go(&key, &second, "2580").unwrap());
+    // Refused on the key, or not touched for as long as it waits.
+    for status in [0x27, 0x2f, 0x3a] {
+        key.key().twist = Some(Box::new(move |command, answer| {
+            if command == 1 {
+                *answer = vec![status];
+            }
+        }));
+        assert_eq!(go(&key, &make, "2580"), Err(Fail::End(CLOSED)));
+    }
+}
+
+/// The answers of one ceremony, as the key gave them.
+fn heard(key: &Memory, options: &Options) -> Vec<(u8, Vec<u8>)> {
+    let all = Arc::new(Mutex::new(Vec::new()));
+    let keep = all.clone();
+    key.key().twist = Some(Box::new(move |command, answer| {
+        keep.lock().unwrap().push((command, answer.clone()));
+    }));
+    go(key, options, "2580").unwrap();
+    key.key().twist = None;
+    let all = all.lock().unwrap();
+    all.clone()
+}
+
+#[test]
+fn an_answer_that_is_not_quite_right_is_not_passed_on() {
+    let key = Memory::new(Key::new());
+    let make = options(true, &[]);
+    let made = heard(&key, &make);
+    let ids = key.key().ids();
+    let sign = options(false, &ids);
+    let signed = heard(&key, &sign);
+    let [(1, made)] = &made[made.len() - 1..] else {
+        panic!("the credential comes last");
+    };
+    let [(2, signed)] = &signed[signed.len() - 1..] else {
+        panic!("the signature comes last");
+    };
+    let find = |body: &[u8], part: &[u8]| {
+        let at = body.windows(part.len()).position(|bytes| bytes == part);
+        at.expect("part of the answer")
+    };
+    let site = digest(&SHA256, RP.as_bytes());
+    let list = [&ids[0][..]];
+    let none: &[&[u8]] = &[];
+    for (options, body, list) in [(&make, &made[1..], none), (&sign, &signed[1..], &list[..])] {
+        accept(options, list, body).unwrap();
+        // Cut anywhere, or with something after it.
+        for length in 0..body.len() {
+            assert!(accept(options, list, &body[..length]).is_err(), "{length}");
+        }
+        assert!(accept(options, list, &[body, &[0]].concat()).is_err());
+        let auth = find(body, site.as_ref());
+        let with = |at: usize, byte: u8| {
+            let mut other = body.to_vec();
+            other[at] = byte;
+            accept(options, list, &other)
+        };
+        // Another site, no touch, no owner.
+        assert_eq!(with(auth, body[auth] ^ 1), Err(Fail::End(REJECTED)));
+        for without in [1, 4] {
+            let flags = body[auth + 32] & !without;
+            assert_eq!(with(auth + 32, flags), Err(Fail::End(REJECTED)));
+        }
+        // No byte brings it down, whatever it turns into.
+        for (at, was) in body.iter().enumerate() {
+            for byte in [0, 1, 0x18, 0x5a, 0x7f, 0x80, 0xa1, 0xbb, 0xff, was ^ 1] {
+                let _ = with(at, byte);
+            }
+        }
+    }
+    // An algorithm other than the one asked for: -8 in place of -7.
+    let at = find(&made[1..], &[1, 2, 3, 0x26, 0x20]);
+    let mut other = made[1..].to_vec();
+    other[at + 3] = 0x27;
+    assert_eq!(accept(&make, &[], &other), Err(Fail::Mend(UNFIT)));
+    // A credential that was not asked for.
+    let mut other = signed[1..].to_vec();
+    let at = find(&other, &ids[0]);
+    other[at] ^= 1;
+    assert_eq!(accept(&sign, &list, &other), Err(Fail::End(REJECTED)));
+}
+
+#[test]
+fn no_word_of_a_key_brings_the_client_down() {
+    // One byte of each answer changed in turn, over whole ceremonies.
+    let key = Memory::new(Key::new());
+    go(&key, &options(true, &[]), "2580").unwrap();
+    let sign = options(false, &key.key().ids());
+    let all = heard(&key, &sign);
+    for (turn, (_, answer)) in all.iter().enumerate() {
+        for at in 0..answer.len() {
+            for byte in [0, 0x5b, 0xff, answer[at] ^ 1] {
+                let mut left = turn;
+                key.key().twist = Some(Box::new(move |_, answer| {
+                    // A signature's length changes from one to the next.
+                    if let (0, Some(changed)) = (left, answer.get_mut(at)) {
+                        *changed = byte;
+                    }
+                    left = left.wrapping_sub(1);
+                }));
+                let _ = go(&key, &sign, "2580");
+                key.replug(8);
+            }
+        }
+    }
+    // An answer without even a status.
+    for turn in 0..all.len() {
+        let mut left = turn;
+        key.key().twist = Some(Box::new(move |_, answer| {
+            if left == 0 {
+                answer.clear();
+            }
+            left = left.wrapping_sub(1);
+        }));
+        assert_eq!(go(&key, &sign, "2580"), Err(Fail::Mend(BROKEN)));
+    }
+}
+
+#[test]
+fn a_long_name_is_cut_between_letters() {
+    let key = Memory::new(Key::new());
+    let mut make = options(true, &[]);
+    let user = make.user.as_mut().unwrap();
+    user.name = "ż".repeat(100);
+    user.display = format!("a{}", "ż".repeat(100));
+    go(&key, &make, "2580").unwrap();
+    let key = key.key();
+    let request = key.heard.iter().find(|request| request[0] == 1).unwrap();
+    let user = item(&request[1..]).unwrap().at(3).unwrap();
+    let said = |name| user.named(name).unwrap().text().unwrap();
+    assert_eq!(said("name"), "ż".repeat(32));
+    assert_eq!(said("displayName"), format!("a{}", "ż".repeat(31)));
+}

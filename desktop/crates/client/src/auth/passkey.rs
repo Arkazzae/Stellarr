@@ -6,6 +6,8 @@ use data_encoding::BASE64URL_NOPAD as B64;
 use ring::digest::{SHA256, digest};
 use serde_json::Value;
 
+#[cfg(test)]
+mod ctap;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(test)]
