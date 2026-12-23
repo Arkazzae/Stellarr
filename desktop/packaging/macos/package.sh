@@ -42,6 +42,8 @@ install -m 755 "$stage/stellarr-desktop" "$contents/MacOS/"
 sed -e "s/@VERSION@/$version/" -e "s/@SYSTEM@/$system/" "$here/Info.plist" > "$contents/Info.plist"
 plutil -lint -s "$contents/Info.plist"
 install -m 644 packaging/icons/stellarr.icns "$contents/Resources/"
+# What the app came in, for its updates.
+printf 'format=macos\n' > "$contents/Resources/packaged"
 for language in "$here"/*.lproj; do
     mkdir "$contents/Resources/$(basename "$language")"
     plutil -lint -s "$language/InfoPlist.strings"

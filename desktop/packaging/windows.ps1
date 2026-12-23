@@ -33,6 +33,9 @@ $ffmpeg = Join-Path (Split-Path $Exe) 'ffmpeg.exe'
 if (Test-Path $ffmpeg) { $files += $ffmpeg } else { Write-Warning "No $ffmpeg, so the packages have no video" }
 Copy-Item $files $Out
 $packed = $files | ForEach-Object { Join-Path $Out (Split-Path $_ -Leaf) }
+# Tells the app what it came in, for its updates. The installer writes its own.
+[IO.File]::WriteAllText((Join-Path $Out 'packaged'), "format=portable`n")
+$packed += Join-Path $Out 'packaged'
 
 $epoch = $env:SOURCE_DATE_EPOCH
 if (-not $epoch) { $epoch = git log -1 --format=%ct }

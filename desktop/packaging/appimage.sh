@@ -38,10 +38,11 @@ if [[ -f $ship/stellarr-engine-helper && -d $ship/engine ]]; then
     install -m 755 "$ship/stellarr-engine-helper" "$app/usr/bin/stellarr-engine-helper"
     cp -R "$ship/engine" "$app/usr/bin/engine"
     cp "$ship/licences/CEF-LICENSE.txt" "$ship/licences/CHROMIUM-CREDITS.html" "$app/usr/share/doc/stellarr/"
-    # Chromium's sandbox where the system lets the helper make its
-    # namespaces; without it where the system refuses them.
-    printf 'format=appimage\nsandbox=try\n' > "$app/usr/bin/packaged"
 fi
+# What the app came in, for its updates; and Chromium's sandbox where the
+# system lets the helper make its namespaces, without it where the system
+# refuses them.
+printf 'format=appimage\nsandbox=try\n' > "$app/usr/bin/packaged"
 cp packaging/APPIMAGE.txt packaging/PULSE.txt packaging/SONORA.txt packaging/SPEEXDSP.txt packaging/RNNOISE.txt packaging/GTCRN.txt packaging/PFFFT.txt packaging/OGG.txt packaging/SYMPHONIA.txt packaging/CSSPARSER.txt packaging/OPUS.txt packaging/TURN.txt packaging/ACCESSKIT.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
 # Video runs FFmpeg from beside the app; packaging/ffmpeg.sh builds it.
 ffmpeg="$(dirname "$binary")/ffmpeg"

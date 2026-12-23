@@ -99,10 +99,31 @@ FunctionEnd
 !insertmacro WAIT_FOR_EXIT ""
 !insertmacro WAIT_FOR_EXIT "un."
 
+; With /PREPARE the installer unpacks the app into the folder /D= names and
+; changes nothing else: so a running app makes its next version ready
+; (crates/updater).
+Var Prepare
+Function .onInit
+    StrCpy $Prepare 0
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} $0 "/PREPARE" $1
+    ${IfNot} ${Errors}
+        StrCpy $Prepare 1
+    ${EndIf}
+FunctionEnd
+
+; What the app came in, told to it as the other packages do.
+!tempfile PACKAGED
+!appendfile /CHARSET=UTF8 /RawNL "${PACKAGED}" "format=installer$\n"
+
 Section
     SetOutPath "$INSTDIR"
-    Call WaitForExit
+    ${If} $Prepare == 0
+        Call WaitForExit
+    ${EndIf}
     File "${DIST}\${EXE}"
+    File "/oname=packaged" "${PACKAGED}"
     File "..\..\LICENSE"
     File "OPUS.txt"
     File "TURN.txt"
@@ -136,6 +157,11 @@ Section
     SetOutPath "$INSTDIR"
 !endif
     WriteUninstaller "$INSTDIR\Uninstall.exe"
+    ${If} $Prepare == 1
+        Return
+    ${EndIf}
+    ; A version that stood ready is older than this one, or the same.
+    RMDir /r "$INSTDIR\.update"
     ; Start only: the server's installer adds no shortcuts either.
     CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${REGKEY}" "DisplayName" "${APP}"
@@ -151,11 +177,13 @@ Section
     ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
     WriteRegDWORD HKCU "${REGKEY}" "EstimatedSize" $0
 SectionEnd
+!delfile "${PACKAGED}"
 
 Section "-un.${APP}"
     Call un.WaitForExit
     Delete "$SMPROGRAMS\${APP}.lnk"
     Delete "$INSTDIR\${EXE}"
+    Delete "$INSTDIR\packaged"
     Delete "$INSTDIR\LICENSE"
     Delete "$INSTDIR\OPUS.txt"
     Delete "$INSTDIR\TURN.txt"
@@ -177,6 +205,8 @@ Section "-un.${APP}"
     Delete "$INSTDIR\CEF-LICENSE.txt"
     Delete "$INSTDIR\CHROMIUM-CREDITS.html"
     RMDir /r "$INSTDIR\engine"
+    ; A new version that stands ready, or the one before.
+    RMDir /r "$INSTDIR\.update"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"
     DeleteRegKey HKCU "${REGKEY}"

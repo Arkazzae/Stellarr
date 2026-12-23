@@ -1,6 +1,6 @@
 # Checks the Windows packages in target/dist as a user meets them: the
 # executable's resources, the portable ZIP, a silent install, the installed
-# app's smoke test, an update while the app runs, both kinds of uninstall,
+# app's smoke test, the installer while the app runs, both kinds of uninstall,
 # and last the smoke test on the backend the app picks itself. Run from desktop/ after
 # packaging/windows.ps1. It installs and removes Stellarr Desktop for the
 # current user and touches its settings, so use a test machine, as CI does.
@@ -12,7 +12,7 @@ $version = (Select-String -Path crates/app/Cargo.toml -Pattern '^version = "(\d+
 $Dist = (Resolve-Path $Dist).Path
 $exe = Join-Path $Dist 'stellarr-desktop.exe'
 $setup = Join-Path $Dist 'Stellarr-Setup-x64.exe'
-$files = 'stellarr-desktop.exe', 'LICENSE', 'OFL.txt', 'OPUS.txt', 'TURN.txt', 'ACCESSKIT.txt',
+$files = 'stellarr-desktop.exe', 'packaged', 'LICENSE', 'OFL.txt', 'OPUS.txt', 'TURN.txt', 'ACCESSKIT.txt',
     'SONORA.txt', 'SPEEXDSP.txt', 'RNNOISE.txt', 'GTCRN.txt', 'PFFFT.txt', 'OGG.txt', 'SYMPHONIA.txt', 'CSSPARSER.txt'
 # The activity engine is in both packages when the build has it.
 $helper = Join-Path $Dist 'stellarr-engine-helper.exe'
@@ -153,6 +153,7 @@ Expand-Archive (Join-Path $Dist 'Stellarr-Portable-x64.zip') $unpacked
 $listed = (Get-ChildItem $unpacked -Name | Sort-Object) -join ','
 Check ($listed -eq (($files | Sort-Object) -join ',')) "it holds the executable and the licences ($listed)"
 Check ((Get-FileHash (Join-Path $unpacked 'stellarr-desktop.exe')).Hash -eq (Get-FileHash $exe).Hash) 'its executable is the build'
+Check ((Get-Content (Join-Path $unpacked 'packaged')) -eq 'format=portable') 'it says that it is the portable one'
 if ($engine) {
     $bootstrap = (Get-Item $helper).VersionInfo
     Check ($bootstrap.OriginalFilename -eq 'bootstrap.exe' -and $bootstrap.ProductName -eq 'CEF Bootstrap Application') "the engine helper is CEF's windowed bootstrap ($($bootstrap.OriginalFilename), $($bootstrap.ProductVersion))"
@@ -169,6 +170,7 @@ Check (-not (Test-Path $dir)) 'no earlier install'
 Install
 foreach ($file in $files + 'Uninstall.exe') { Check (Test-Path (Join-Path $dir $file)) "installed $file" }
 Check ((Get-FileHash $installed).Hash -eq (Get-FileHash $exe).Hash) 'the installed executable is the build'
+Check ((Get-Content (Join-Path $dir 'packaged')) -eq 'format=installer') 'it says that it was installed'
 if ($engine) {
     foreach ($file in $helperFiles) {
         Check ((Get-FileHash (Join-Path $dir $file)).Hash -eq (Get-FileHash (Join-Path $Dist $file)).Hash) "the installed $file is the build"
@@ -192,17 +194,29 @@ Write-Host '== The installed app'
 # DirectX 12 can use the WARP software adapter on a machine without a GPU.
 Invoke-Smoke $installed 'dx12'
 
-Write-Host '== An update while the app runs'
+Write-Host '== The installer while the app runs'
 $env:WGPU_BACKEND = 'dx12'
 $running = Start-Process $installed -PassThru
 Remove-Item Env:WGPU_BACKEND
 Start-Sleep -Seconds 5
 $code = Invoke-Exe $setup '/S'
-Check (-not $running.HasExited) 'the app kept running during the update'
-Check ($code -ne 0) "the silent update gives up on a running app (exit code $code)"
+Check (-not $running.HasExited) 'the app kept running during it'
+Check ($code -ne 0) "a silent install gives up on a running app (exit code $code)"
+# As the app itself has its next version made ready. NSIS takes the rest of
+# the line for the folder, without quotes.
+$next = Join-Path $dir '.update\next'
+$entry = Get-ItemProperty $uninstallKey | Out-String
+Check ((Invoke-Exe $setup "/S /PREPARE /D=$next") -eq 0) 'it unpacks the next version beside a running app'
+Check (-not $running.HasExited) 'the app kept running during that too'
+$listed = (Get-ChildItem $next -Name | Sort-Object) -join ','
+Check ($listed -eq (($files + 'Uninstall.exe' | Sort-Object) -join ',')) "the next version is whole ($listed)"
+Check ((Get-FileHash (Join-Path $next 'stellarr-desktop.exe')).Hash -eq (Get-FileHash $exe).Hash) 'its executable is the build'
+Check ((Get-ItemProperty $uninstallKey | Out-String) -eq $entry) 'Apps still shows the installed one'
 Stop-Process -Id $running.Id
 $running.WaitForExit()
 Install
+Check (-not (Test-Path (Join-Path $dir '.update'))) 'an install by hand drops what stood ready'
+New-Item (Join-Path $dir '.update\previous') -ItemType Directory | Out-Null
 
 Write-Host '== Uninstall, keeping the settings and keys'
 New-Item -Force $settings, (Join-Path $keys 'e2ee') -ItemType Directory | Out-Null

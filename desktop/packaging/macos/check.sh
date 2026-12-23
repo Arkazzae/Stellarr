@@ -50,6 +50,7 @@ system=$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET = "\(.*\)"$/\1/p' .cargo/config.tom
 [[ $("$contents/MacOS/stellarr-desktop" --version) == *" $version" ]] || fail "the app does not say version $version"
 [[ $(value LSMinimumSystemVersion) == "$system" ]] || fail "Info.plist does not ask for macOS $system"
 ok "version $version for macOS $system"
+[[ $(cat "$contents/Resources/packaged") == format=macos ]] || fail 'the app does not say what it came in'
 texts=$(plutil -convert json -o - "$contents/Info.plist" | grep -oE 'NS[A-Za-z]+UsageDescription' | sort)
 [[ $texts == *NSCameraUsageDescription*NSMicrophoneUsageDescription* ]] || fail "Info.plist explains only $texts"
 for language in en de pl; do
