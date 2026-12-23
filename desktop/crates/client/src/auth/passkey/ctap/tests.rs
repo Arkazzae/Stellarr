@@ -1,6 +1,6 @@
 use super::memory::{Key, Memory, Touch};
 use super::*;
-use std::{sync::Mutex, thread};
+use std::{collections::VecDeque, sync::Mutex, thread};
 
 const RP: &str = "chat.example";
 
@@ -460,6 +460,36 @@ fn another_program_at_the_key_is_waited_for() {
         }
     }));
     go(&key, &make, "2580").unwrap();
+}
+
+/// Held up for so long before it looks for the answer to each report.
+struct Late(Memory, VecDeque<Duration>, Duration);
+impl Wire for Late {
+    fn id(&self) -> u64 {
+        self.0.id()
+    }
+    fn send(&mut self, report: &[u8; 64]) -> Result<(), Lost> {
+        self.2 = self.1.pop_front().unwrap_or_default();
+        self.0.send(report)
+    }
+    fn take(&mut self, wait: Duration) -> Result<Option<[u8; 64]>, Lost> {
+        thread::sleep(std::mem::take(&mut self.2));
+        self.0.take(wait)
+    }
+}
+#[test]
+fn an_app_that_was_held_up_still_hears_the_key() {
+    let key = Memory::new(Key::new());
+    // Others were heard meanwhile, before the key's own word.
+    key.key().bend = Some(Box::new(|reports| {
+        let mut theirs = reports[0];
+        theirs[..4].copy_from_slice(&[0, 0, 0, 9]);
+        reports.insert(0, theirs);
+    }));
+    let late = [2 * channel::SOON, channel::SILENCE].map(|limit| limit + channel::TICK);
+    let wires: Vec<Box<dyn Wire>> = vec![Box::new(Late(key, late.into(), Duration::ZERO))];
+    let make = options(true, &[]);
+    run(wires, &make, &Secret::new("2580".into()), None, &watch()).unwrap();
 }
 
 #[test]

@@ -14,14 +14,14 @@ const SHARED: [u8; 4] = [0xff; 4];
 pub(super) const LONGEST: usize = 7609;
 
 /// How long one look for a report takes, so how soon a stop is noticed.
-const TICK: Duration = Duration::from_millis(50);
+pub(super) const TICK: Duration = Duration::from_millis(50);
 /// Between two tries while another program has the key.
 const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 2 } else { 100 });
 const TRIES: u32 = 20;
 /// A key at work says so ten times a second.
-const SILENCE: Duration = Duration::from_millis(if cfg!(test) { 250 } else { 10_000 });
+pub(super) const SILENCE: Duration = Duration::from_millis(if cfg!(test) { 250 } else { 10_000 });
 /// For a key to name a channel, and to let a request go.
-const SOON: Duration = Duration::from_millis(500);
+pub(super) const SOON: Duration = Duration::from_millis(500);
 
 /// A plugged-in key, as the system gives it. One that cannot be used says so
 /// at the first word.
@@ -84,12 +84,15 @@ impl Channel {
             aws_lc_rs::rand::fill(&mut nonce).map_err(|_| Lost::Broken)?;
             channel.write(INIT, &nonce)?;
             let sent = Instant::now();
-            while sent.elapsed() < 2 * SOON {
+            loop {
                 if watch.over() {
                     return Err(Lost::Stopped);
                 }
                 let Some(report) = channel.wire.take(TICK)? else {
-                    continue;
+                    if sent.elapsed() < 2 * SOON {
+                        continue;
+                    }
+                    return Err(Lost::Broken);
                 };
                 let [a, b, c, d, command, 0, length, body @ ..] = &report else {
                     continue;
@@ -111,7 +114,6 @@ impl Channel {
                     _ => Ok(channel),
                 };
             }
-            return Err(Lost::Broken);
         }
         Err(Lost::Busy)
     }
@@ -165,17 +167,18 @@ impl Channel {
             }
             self.repeat()?;
         }
-        let report = self
-            .wire
-            .take(wait)?
-            .filter(|report| report[..4] == self.number);
-        let Some(report) = report else {
+        let Some(report) = self.wire.take(wait)? else {
+            // Only now that nothing is left to hear: it may be the app that
+            // was held up.
             return if self.heard.elapsed() > SILENCE {
                 Err(Lost::Broken)
             } else {
                 Ok(None)
             };
         };
+        if report[..4] != self.number {
+            return Ok(None);
+        }
         self.heard = Instant::now();
         let body = if report[4] & 0x80 == 0 {
             if self.length == 0 || report[4] != self.next {
