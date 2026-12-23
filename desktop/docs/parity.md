@@ -314,7 +314,7 @@ Known differences:
 
 **Web:** the browser. **Desktop:** [packaging](../packaging/README.md).
 
-Linux x64 gets an AppImage, a deb and an rpm, Windows x64 an installer for one user and a portable ZIP, and Macs with Apple silicon a disk image. The app looks for its new versions on GitHub, brings them itself and [takes them with a restart](guide.md#new-versions), where the web client is new with the next load; **Zaawansowane** has the switch for it. It can start with the system on all three, on macOS once it is in **Applications**.
+Linux x64 gets an AppImage, a deb, an rpm and a package for Arch Linux, Windows x64 an installer for one user and a portable ZIP, and Macs with Apple silicon a disk image. The app looks for its new versions on GitHub, brings them itself and [takes them with a restart](guide.md#new-versions), where the web client is new with the next load; **Zaawansowane** has the switch for it. It can start with the system on all three, on macOS once it is in **Applications**.
 
 Known differences:
 

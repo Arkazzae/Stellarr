@@ -90,7 +90,7 @@ The tests use generated media and simulated authenticators. Before a release, tr
 - signing in with a real identity provider and with a real security key;
 - starting with the system, and an AppImage that has moved since that was turned on;
 - on a Mac, opening the downloaded disk image as the [installation guide](packaging/README.md#macos) says, and an update: the keychain's question, the permissions asked again and the login item;
-- an update of the deb and of the rpm, where the system asks for the administrator's password;
+- an update of the deb, of the rpm and of the Arch package, where the system asks for the administrator's password;
 - NVDA, Orca and VoiceOver on the main screens;
 - a finger, an input method and a change of the display's scale.
 
@@ -108,7 +108,7 @@ Use disposable accounts.
 | [`denoise`](crates/denoise/src/lib.rs) | The web client's noise suppressors, speech detector, gate and leveller. |
 | [`downloads`](crates/downloads/src/lib.rs) | How a file somebody else sent is saved. |
 | [`engine`](crates/engine/src/lib.rs), [`engine-helper`](crates/engine-helper/src/lib.rs) | The app's side of the activity engine, and the helper program that runs Chromium. |
-| [`updater`](crates/updater/src/lib.rs) | Finds, checks and installs new versions of the app, with the program the deb and the rpm run as root for it. |
+| [`updater`](crates/updater/src/lib.rs) | Finds, checks and installs new versions of the app, with the program the deb, the rpm and the Arch package run as root for it. |
 | [`monitor`](crates/monitor/src/main.rs) | The Linux helper that records the system's sound for a shared screen. |
 
 One [worker](crates/client/src/worker.rs) owns the session, the connection to the server and the history. The [session controller](crates/app/src/session.rs) passes the scene's commands to it and its events back to the scene, and the scene never waits for a request or the disk.
