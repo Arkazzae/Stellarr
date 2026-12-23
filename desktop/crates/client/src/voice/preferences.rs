@@ -173,7 +173,7 @@ fn load(path: &Path) -> Option<(Settings, bool)> {
     (data.version == VERSION && data.settings.valid()).then_some((data.settings, data.pending))
 }
 /// Writes `bytes` readable by this user only, whole or not at all.
-pub(super) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension(uuid::Uuid::new_v4().to_string());
     let mut options = fs::OpenOptions::new();

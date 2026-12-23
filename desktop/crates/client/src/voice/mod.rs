@@ -8,7 +8,7 @@ pub mod keys;
 mod link;
 pub mod outside;
 mod people;
-mod preferences;
+pub(crate) mod preferences;
 pub mod problem;
 mod settings;
 mod stage;

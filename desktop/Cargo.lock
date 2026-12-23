@@ -4787,6 +4787,7 @@ dependencies = [
  "stellarr-denoise",
  "stellarr-downloads",
  "stellarr-media",
+ "stellarr-translate",
  "str0m",
  "symphonia",
  "time",

@@ -12,13 +12,16 @@ pub use linux::dialog;
 /// Puts every panic in the log: its thread and place. The message goes in
 /// only when it is a fixed sentence, since a formatted one can carry what
 /// someone wrote or an address with a token. Then the standard hook prints
-/// it as before.
+/// it as before, except from the thread that translates: what that one
+/// panics with may quote a message, and a desktop keeps what is printed.
 pub fn install_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         journal::note(describe(info));
         journal::flush();
-        previous(info);
+        if std::thread::current().name() != Some(stellarr_client::translation::THREAD) {
+            previous(info);
+        }
     }));
 }
 

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use stellarr_client::chat_ops::ThreadChange;
-use stellarr_client::{Client, Command, Credentials, Event, new_message_id};
+use stellarr_client::{Client, Command, Credentials, Event, new_message_id, translation};
 use tokio_tungstenite::tungstenite::{
     Message, WebSocket, accept_hdr,
     handshake::server::{Request, Response},
@@ -265,6 +265,11 @@ fn channel_event(client: &Client, rx: &mpsc::Receiver<()>, deadline: Instant) ->
             // So does what runs on the voice channels.
             Event::Running(all) => assert!(all.is_empty()),
             Event::Wants(..) | Event::Gif(stellarr_client::gifs::Update::Off) => {}
+            // And what the account has chosen of translation: nothing.
+            Event::Translation(translation::Update::Asks(_)) => {}
+            Event::Translation(translation::Update::Account(choice, automatic)) => {
+                assert!(!choice.on && !automatic);
+            }
             event => return event,
         }
     }

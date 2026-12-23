@@ -113,6 +113,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Still(..)
         | Update::Wave(..)
         | Update::Saving(..)
+        | Update::Translation(_)
         | Update::Error(_) => Cause::Room,
         Update::Voice(_)
         | Update::Alerts(_)
@@ -2163,6 +2164,7 @@ impl Session {
                     chat.language_result(change, result)
                 }
             }
+            Update::Translation(_) => {}
             Update::Appearance(result) => {
                 if let Some(chat) = &mut self.chat {
                     chat.theme_saved(result.is_ok());

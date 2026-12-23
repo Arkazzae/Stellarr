@@ -190,13 +190,18 @@ async fn section(api: &Api, data: &mut Value) -> ResultWire<String> {
     *data = read(api.session(api.client.get(&url))).await?;
     Ok(url)
 }
-/// The account's theme. Its answer already holds the language, so that is
-/// told too.
+/// The account's theme. Its answer already holds the language and what is
+/// translated into it, so they are told too.
 pub(super) async fn load(api: &Api, out: &crate::Output) -> ResultWire<Theme> {
+    use crate::translation::Update;
     let mut data = Value::Null;
     section(api, &mut data).await?;
     let locale = crate::language::section(&mut data, None);
     out.emit(crate::Event::Language(None, locale)).await;
+    if let Ok(choice) = crate::translation::section(&mut data, None) {
+        let update = Update::Account(choice, crate::translation::automatic(choice));
+        out.emit(crate::Event::Translation(update)).await;
+    }
     Ok(Theme::parse(data.get("appearance").ok_or(INVALID)?))
 }
 /// Puts one change on the account, over what other devices set since.

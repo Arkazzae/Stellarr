@@ -70,6 +70,7 @@ async fn session(
     // Calls run on a thread of their own, so the chat never holds up a frame.
     let voice_thread = crate::voice::VoiceThread::start();
     let mut saves = crate::chat_ops::saves::Jobs::default();
+    let mut translating = crate::translation::Service::new(api);
     // Private keys that are only in memory, and whose they are.
     let mut keys = None;
     // Another server's rooms take nothing from private messages.
@@ -241,6 +242,7 @@ async fn session(
             _=crate::images::stills::serve(still_api,shelf,wanted,out)=>return Err(NETWORK),
             _=crate::images::faces::serve(face_api,asked_faces,out)=>return Err(NETWORK),
             _=crate::media::waves::serve(wave_api,wave_shelf,wanted_sounds,out)=>return Err(NETWORK),
+            never=translating.serve(out)=>match never {},
         };
         // An ended session takes this device's encryption keys, its kept
         // session and its drafts with it.
@@ -1596,6 +1598,14 @@ impl Chat<'_> {
                         return Err(SESSION);
                     }
                     self.out.emit(Event::Language(change, result)).await;
+                }
+                Some(Command::Translation(choice)) => {
+                    let result = crate::translation::save(&self.api, choice).await;
+                    if result == Err(SESSION) {
+                        return Err(SESSION);
+                    }
+                    let update = crate::translation::Update::Saved(choice, result.is_ok());
+                    self.out.emit(Event::Translation(update)).await;
                 }
                 Some(Command::Appearance(change)) => {
                     let result = chat_ops::appearance::save(&self.api, &change).await;

@@ -38,6 +38,7 @@ pub mod recent_reactions;
 pub mod social;
 mod socket;
 pub mod system;
+pub mod translation;
 pub mod trust;
 pub mod voice;
 pub mod window;
@@ -129,6 +130,9 @@ pub enum Command {
     Badge,
     Refresh(Vec<live::Read>),
     Language(Option<language::Locale>),
+    /// Saves whether messages are translated and into which language;
+    /// `translation::Update::Saved` answers.
+    Translation(translation::Choice),
     /// Saves the theme without a dialog; `Event::Appearance` answers.
     Appearance(Box<chat_ops::appearance::Change>),
     Enroll(Enroll),
@@ -232,6 +236,8 @@ pub enum Event {
         Option<language::Locale>,
         Result<Option<language::Locale>, &'static str>,
     ),
+    /// Messages in the reader's language.
+    Translation(translation::Update),
     /// How the oldest `Command::Appearance` not answered yet went.
     Appearance(ResultWire<()>),
     Recovery(Recovery),
