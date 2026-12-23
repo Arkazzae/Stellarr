@@ -8,7 +8,7 @@ use crate::transcript::Front;
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::Attachment;
 use stellarr_ui::motion::FAST;
-use stellarr_ui::text::{Face, LineBox, baseline, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 
 /// `.att-file`'s padding with its hairline, the badge and the download
 /// button, a small icon button of the web's.
@@ -139,10 +139,42 @@ impl ChatScene {
         let id = (key.is_some(), f.id.as_str());
         let edge = s.ease("file edge", id, edge, FAST);
         s.border(r, 10, 1, edge);
+        s.inside((false, false), |s| self.file_words(s, f, r, style));
+        let button = download_button(r, self.shell.coarse);
+        let (hot, focused) = match key {
+            Some((i, n)) => self.on_row(Control::Fetch(i, n)),
+            None => {
+                let held = matches!(self.thread_file_keyed(f), Some(Control::Fetch(..)));
+                (over(button), held)
+            }
+        };
+        let (back, ink) = if hot {
+            (OVER, INK)
+        } else {
+            (Color::default(), DIM)
+        };
+        let back = s.ease("file fetch back", id, back, FAST);
+        let ink = s.ease("file fetch ink", id, ink, FAST);
+        s.inside((true, false), |s| {
+            s.rounded(button, 6, back);
+            self.save_mark(s, &f.id, id, button, 15, (hot || focused, ink));
+            if focused {
+                let ring = Rect::new(
+                    button.x - 4,
+                    button.y - 4,
+                    button.width + 8,
+                    button.height + 8,
+                );
+                s.border(ring, 10, 2, tones.accent_quiet);
+            }
+        })
+    }
+    /// The badge of the file card `r`, and the name over the size.
+    fn file_words(&self, s: &mut Surface, f: &Attachment, r: Rect, style: Type) {
         let mid = r.y + r.height as i32 / 2;
         let badge = Rect::new(r.x + PAD, mid - BADGE.1 as i32 / 2, BADGE.0, BADGE.1);
         s.rounded(badge, 6, OVER);
-        s.border(badge, 6, 1, tones.line_subtle);
+        s.border(badge, 6, 1, self.appearance.tones.line_subtle);
         // The folded corner: a 10 px triangle of the card inside the hairline.
         let right = badge.x + badge.width as i32 - 1;
         for k in 0..10 {
@@ -162,46 +194,22 @@ impl ChatScene {
         // The size stands on a line of the message's own text.
         let (size, leading) = style.measure();
         let lines = [13. * leading, size * leading];
-        let top = f64::from(r.y) + (f64::from(r.height) - lines[0] - lines[1]) / 2.;
-        let place = |top: f64, size: u32, line: f64| {
-            let line = (100. * line).round() as u32;
-            top.round() as i32 + centred_in(size, line, line.div_ceil(100))
+        let top = (f64::from(r.height) - lines[0] - lines[1]) / 2.;
+        let place = |below: f64, size: u32, line: f64| {
+            let hundredths = |v: f64| (100. * v).round();
+            let line = hundredths(line) as u32;
+            LineBox::below(size, line, r.y, hundredths(below) as i32)
         };
         bold.draw(s, left, place(top, 13, lines[0]), &name, INK);
         let small = Face::new(12, 400).tabular();
         let body = size.round() as u32;
-        let y = place(top + lines[0], body, lines[1]) + baseline(body) - baseline(12);
+        let y = place(top + lines[0], body, lines[1]);
         let save = self.save_of(&f.id);
         if let Some(Save::Failed(reason)) = save {
             let reason = crate::shell::ellipsize_face(reason, small, room);
             small.draw(s, left, y, &reason, RED);
         } else {
             small.draw(s, left, y, &channel_panel::bytes(f.size), DIM);
-        }
-        let (hot, focused) = match key {
-            Some((i, n)) => self.on_row(Control::Fetch(i, n)),
-            None => {
-                let held = matches!(self.thread_file_keyed(f), Some(Control::Fetch(..)));
-                (over(button), held)
-            }
-        };
-        let (back, ink) = if hot {
-            (OVER, INK)
-        } else {
-            (Color::default(), DIM)
-        };
-        let back = s.ease("file fetch back", id, back, FAST);
-        let ink = s.ease("file fetch ink", id, ink, FAST);
-        s.rounded(button, 6, back);
-        self.save_mark(s, &f.id, id, button, 15, (hot || focused, ink));
-        if focused {
-            let ring = Rect::new(
-                button.x - 4,
-                button.y - 4,
-                button.width + 8,
-                button.height + 8,
-            );
-            s.border(ring, 10, 2, tones.accent_quiet);
         }
     }
     /// Saves file `n` of `m` to the downloads folder.

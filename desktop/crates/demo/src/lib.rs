@@ -297,7 +297,7 @@ impl Row {
         };
         let around = self.body_top(style) + style.pad + self.tail();
         let whole = around + self.extra_height(column, style);
-        let rest = self.over_rest(style) + self.files_rest(column, style);
+        let rest = self.over_rest(style) + self.material_rest(column, style);
         (body + Tall::px(whole)).grown_parts(rest)
     }
 }
@@ -628,7 +628,11 @@ impl ChatScene {
         next.viewport.height = next.viewport.height.saturating_sub(chips.height);
         // The web's rules for narrow, small and touched windows.
         let style = self.appearance.style;
-        let style = style.within(width, height, self.shell.coarse);
+        let style = style.within(controls::Screen {
+            w: width,
+            h: height,
+            ..self.screen()
+        });
         let turned = std::mem::replace(&mut self.appearance.style, style) != style;
         let again = turned || next.column() != self.geometry.column();
         let wider = next.across() != self.geometry.across();

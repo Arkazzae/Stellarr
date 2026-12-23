@@ -180,7 +180,11 @@ fn state<'a>(c: &'a ChatScene, id: &str) -> &'a media::Playback {
 
 #[test]
 fn cards_follow_the_web_geometry_in_every_window() {
-    let window = |w, h, coarse| Type::default().within(w, h, coarse);
+    use crate::controls::Screen;
+    let window = |w, h, touch| {
+        let screen = Screen::of(w, h);
+        Type::default().within(Screen { touch, ..screen })
+    };
     let desk = window(1280, 800, false);
     // 16:9 fills the web's 420 px; a column narrower than that is filled.
     // The stage keeps the ratio inside the card's 1 px border.
@@ -222,7 +226,7 @@ fn cards_follow_the_web_geometry_in_every_window() {
 #[test]
 fn a_small_window_puts_the_time_under_the_waveform() {
     for (w, under) in [(521, false), (520, true)] {
-        let style = Type::default().within(w, 800, false);
+        let style = Type::default().within(crate::controls::Screen::of(w, 800));
         let file = upload("b", "audio/mpeg", false);
         let tall = card_size(&file, 400, style).unwrap().1.round() as u32;
         let card = Rect::new(0, 0, 400, tall);

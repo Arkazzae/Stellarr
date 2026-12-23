@@ -464,7 +464,9 @@ impl<'a> Canvas<'a> {
         let at = (self.x, self.y);
         let plan = listing.plan(info, source, at, (self.set.column, self.style));
         let frame = plan.frame;
-        self.y = frame.y + frame.height as i32;
+        let end = frame.y + frame.height as i32;
+        let rest = self.rest + self.style.boxed() + self.style.parts(plan.rest);
+        (self.y, self.rest) = past((end, rest), Tall::default());
         if let Some(stops) = &mut self.stops {
             for (button, r) in plan.buttons() {
                 stops.add(button as usize, r);

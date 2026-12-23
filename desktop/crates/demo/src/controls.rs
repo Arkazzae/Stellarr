@@ -41,12 +41,22 @@ pub(crate) struct Screen {
     pub h: u32,
     /// A finger is the main pointer (`pointer: coarse`).
     pub touch: bool,
+    /// What a border of one pixel takes of a height, in 1/64 px, see
+    /// [`stellarr_ui::paint::border_tall`].
+    pub edge: i32,
+    /// The display's scale is not 100 %, see [`Type::parts`].
+    pub fine: bool,
 }
 impl Screen {
-    /// For a mouse.
+    /// For a mouse, and a scale that is whole.
     pub const fn of(w: u32, h: u32) -> Self {
-        let touch = false;
-        Self { w, h, touch }
+        Self {
+            w,
+            h,
+            touch: false,
+            edge: 64,
+            fine: false,
+        }
     }
     pub fn phone(self) -> bool {
         self.w <= 767
@@ -853,6 +863,8 @@ impl ChatScene {
     pub(crate) fn screen(&self) -> Screen {
         Screen {
             touch: self.shell.coarse,
+            edge: self.activity.edge(),
+            fine: self.activity.fine(),
             ..Screen::of(self.geometry.w, self.geometry.h)
         }
     }

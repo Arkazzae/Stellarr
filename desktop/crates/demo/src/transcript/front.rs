@@ -251,7 +251,7 @@ impl<'a> Front<'a> {
     pub(crate) fn material_top(&self, i: usize) -> i32 {
         let (row, style, w) = (&self.messages[i], self.style, self.column);
         let whole = row.extra_height(w, style) + style.pad + row.tail();
-        let under = 64 * whole as i32 + row.files_rest(w, style);
+        let under = 64 * whole as i32 + row.material_rest(w, style);
         self.timeline.tall(i).in_parts() as i32 - under
     }
     /// The bottom of row `i`'s event, over the reaction chips.

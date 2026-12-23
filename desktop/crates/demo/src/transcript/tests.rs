@@ -1784,7 +1784,9 @@ fn ink(s: &Surface, r: Rect) -> (f64, f64) {
 
 /// On the page a block of messages starts on a whole device pixel, and what
 /// is in it is laid out from there: 24.8 px of the answered line, then the
-/// author's face 2 px down and the words 28 px down in a line of 24.
+/// author's face 2 px down and the words 28 px down in a line of 24. The
+/// first has a file besides, 6 px under them on a card 64.8 px tall without
+/// its border, which takes whole device pixels.
 #[test]
 fn messages_stand_on_the_browsers_device_pixels() {
     let mut c = scene(1280, 800);
@@ -1795,19 +1797,31 @@ fn messages_stand_on_the_browsers_device_pixels() {
             author_name: "Iza".into(),
             preview: "Tak".into(),
         });
+        if who == "emil" {
+            m.attachments.push(Attachment {
+                id: "f".into(),
+                name: "trasa.gpx".into(),
+                content_type: "application/gpx+xml".into(),
+                size: 2048,
+                ..Default::default()
+            });
+        }
         m
     });
     sync(&mut c, &rows);
-    let front = c.channel_front();
-    let foot = f64::from(front.view.y + front.view.height as i32);
     for scale in [1.25f32, 1.5, 1.75, 2.] {
+        c.rescale(scale);
+        let front = c.channel_front();
+        let foot = f64::from(front.view.y + front.view.height as i32);
         let mut s = Surface::scaled(1280, 800, scale);
         c.draw(&mut s);
         let px = f64::from(scale);
         let round = |v: f64| (v + 0.5).floor();
         // How far over the view's foot each block starts, with the 8 px
         // under the last, and how far down in it its author's line is.
-        for (i, over, down) in [(0, 273.594, 33.797), (1, 176.797, 33.797), (2, 80., 9.)] {
+        let file = 6. + 64.8 + 2. * px.floor() / px;
+        let first = 273.594 + file;
+        for (i, over, down) in [(0, first, 33.797), (1, 176.797, 33.797), (2, 80., 9.)] {
             let block = round((foot - over) * px);
             let [face, _] = front.author(i).unwrap();
             let around = Rect::new(face.x - 1, face.y - 2, 42, 44);

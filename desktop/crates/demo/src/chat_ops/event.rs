@@ -233,6 +233,8 @@ struct Layout {
     foot: Option<Foot>,
     problem: Lines,
     height: u32,
+    /// What it is taller than that, or lower, in 1/64 px.
+    rest: i32,
 }
 /// What stands under the line: faces, how many are coming, the button.
 struct Foot {
@@ -448,6 +450,7 @@ fn layout(c: &Card, w: u32) -> Layout {
         y += 2000 * problem.text.len() as u32 + 1000;
     }
     let height = px(y + 100) as u32;
+    let over = (y + 100) as i32 - 100 * height as i32;
     Layout {
         card: Rect::new(0, OVER_CARD as i32, w, height - OVER_CARD),
         phase,
@@ -465,6 +468,7 @@ fn layout(c: &Card, w: u32) -> Layout {
         foot,
         problem,
         height,
+        rest: over * 64 / 100,
     }
 }
 fn leaf_words(e: &Meeting, zone: &TimeZone) -> (String, String) {
@@ -536,6 +540,10 @@ impl Row {
     /// The card with the gap over it, in a column `w` wide; 0 without one.
     pub(crate) fn event_height(&self, w: u32) -> u32 {
         self.event_card.as_ref().map_or(0, |c| c.height(w))
+    }
+    /// What it is over that, in 1/64 px.
+    pub(crate) fn event_rest(&self, w: u32) -> i32 {
+        self.event_card.as_ref().map_or(0, |c| layout(c, w).rest)
     }
     /// The parts of a card drawn at `at` that can be pressed.
     pub(crate) fn event_parts(&self, at: (i32, i32), w: u32) -> Vec<(Part, Rect)> {

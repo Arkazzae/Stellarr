@@ -177,6 +177,14 @@ impl Notice {
     }
 }
 impl Activities {
+    /// See [`crate::controls::Screen::edge`].
+    pub(crate) fn edge(&self) -> i32 {
+        self.scale.map_or(64, stellarr_ui::paint::border_tall)
+    }
+    /// See [`crate::controls::Screen::fine`].
+    pub(crate) fn fine(&self) -> bool {
+        self.scale.is_some_and(|scale| scale != 1.)
+    }
     /// The picker is open.
     pub(crate) fn picking(&self) -> bool {
         self.picker.is_some()
@@ -874,7 +882,13 @@ impl ChatScene {
     /// The display scale changed, or the window said it for the first time.
     pub fn rescale(&mut self, scale: f32) {
         if self.activity.scale != Some(scale) {
+            let laid = |a: &Activities| (a.edge(), a.fine());
+            let old = laid(&self.activity);
             self.activity.scale = Some(scale);
+            // What has a border is as tall as that is drawn.
+            if laid(&self.activity) != old {
+                self.relayout();
+            }
             self.sync_body();
         }
     }

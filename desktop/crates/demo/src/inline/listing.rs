@@ -79,6 +79,8 @@ pub(super) struct Plan {
     size: u32,
     pad: i32,
     line: i64,
+    /// What the block is taller than its whole pixels, or lower, in 1/64 px.
+    pub rest: i32,
     /// What there is to scroll and how far it is.
     limit: (i32, i32),
     at: (i32, i32),
@@ -391,6 +393,7 @@ impl Listing {
         let more = if style.touch { 44 } else { 40 };
         let more = folds.then(|| Rect::new(head.x, row(shown + under), head.width, more));
         let end = more.map_or(row(shown + under), |r| r.y + r.height as i32);
+        let rest = (shown + under) as i32 - 64 * px(shown + under);
 
         let limit = (
             (wide - room).max(0),
@@ -421,6 +424,7 @@ impl Listing {
             size,
             pad,
             line,
+            rest,
             at: (self.at.0.min(limit.0), self.at.1.min(limit.1)),
             limit,
         }
@@ -446,49 +450,16 @@ impl Listing {
         let rule = |y| Rect::new(head.x, y, head.width, 1);
         s.border_end(rule(head.y + head.height as i32 - 1), tones.line_subtle);
 
-        // The language and its caret.
-        let r = plan.language;
-        let ground = if lit(Button::Language) {
-            tones.surface_hover
-        } else {
-            Color::default()
-        };
-        let ground = s.ease("code language", id(Button::Language), ground, FAST);
-        s.rounded(r, 6, ground);
-        let label = self.language(info, source).label();
-        NAME.draw(s, r.x + 9, NAME.line_in(2000, r.y, r.height), label, BODY);
-        let caret = Rect::new(
-            r.x + r.width as i32 - 19,
-            r.y + (r.height as i32 - 14) / 2,
-            14,
-            14,
-        );
-        let turn = if look.asks == Some(block) { 180. } else { 0. };
-        let turn = s.ease("code caret", id(Button::Language), turn, BASE);
-        s.group(Pose::REST.turned(turn), caret, |s| {
-            icon(s, "caret", caret.x, caret.y, 14, DIM)
+        s.inside((false, false), |s| {
+            self.paint_head(s, plan, (info, source), block, look)
         });
-
-        let count = match source {
-            "" => 0,
-            _ => self.lines(source).ranges.len() as u64,
-        };
-        let count = language::counted(
-            count,
-            ["linia", "linie", "linii"],
-            ["line", "lines"],
-            ["Zeile", "Zeilen"],
-        );
-        let x = r.x + r.width as i32 + 6;
-        let y = LineBox::in_head(12, 1920, head.y, head.height);
-        let end = plan.copy.x - 6;
-        s.with_clip(Rect::new(x, head.y, (end - x).max(0) as u32, 44), |s| {
-            Face::new(12, 400).draw(s, x, y, &count, DIM)
+        s.inside((true, false), |s| {
+            self.paint_copy(s, plan.copy, lit(Button::Copy), look, block)
         });
-        self.paint_copy(s, plan.copy, lit(Button::Copy), look, block);
-
-        s.with_clip(view, |s| {
-            self.paint_lines(s, plan, (info, source), block, look)
+        s.inside((false, false), |s| {
+            s.with_clip(view, |s| {
+                self.paint_lines(s, plan, (info, source), block, look)
+            })
         });
         self.paint_bars(s, plan, block, look);
         if let Some(r) = plan.more {
@@ -519,6 +490,58 @@ impl Listing {
             icon(s, name, x + wide as i32 - 14, y, 14, ink);
         }
         s.border(plan.frame, 10, 1, tones.line_subtle);
+    }
+    /// What the block is written in, and how many lines it has.
+    fn paint_head(
+        &self,
+        s: &mut Surface,
+        plan: &Plan,
+        (info, source): (&str, &str),
+        block: usize,
+        look: Look,
+    ) {
+        let (head, tones) = (plan.head, look.tones);
+        let lit = look.lit == Some(Touch::Button(block, Button::Language));
+        let id = (look.key, block, Button::Language);
+        // The language and its caret.
+        let r = plan.language;
+        let ground = if lit {
+            tones.surface_hover
+        } else {
+            Color::default()
+        };
+        let ground = s.ease("code language", id, ground, FAST);
+        s.rounded(r, 6, ground);
+        let label = self.language(info, source).label();
+        NAME.draw(s, r.x + 9, NAME.line_in(2000, r.y, r.height), label, BODY);
+        let caret = Rect::new(
+            r.x + r.width as i32 - 19,
+            r.y + (r.height as i32 - 14) / 2,
+            14,
+            14,
+        );
+        let turn = if look.asks == Some(block) { 180. } else { 0. };
+        let turn = s.ease("code caret", id, turn, BASE);
+        s.group(Pose::REST.turned(turn), caret, |s| {
+            icon(s, "caret", caret.x, caret.y, 14, DIM)
+        });
+
+        let count = match source {
+            "" => 0,
+            _ => self.lines(source).ranges.len() as u64,
+        };
+        let count = language::counted(
+            count,
+            ["linia", "linie", "linii"],
+            ["line", "lines"],
+            ["Zeile", "Zeilen"],
+        );
+        let x = r.x + r.width as i32 + 6;
+        let y = LineBox::in_head(12, 1920, head.y, head.height);
+        let end = plan.copy.x - 6;
+        s.with_clip(Rect::new(x, head.y, (end - x).max(0) as u32, 44), |s| {
+            Face::new(12, 400).draw(s, x, y, &count, DIM)
+        });
     }
     fn paint_copy(&self, s: &mut Surface, r: Rect, lit: bool, look: Look, block: usize) {
         let copied = match (self.copied.get(), s.now()) {

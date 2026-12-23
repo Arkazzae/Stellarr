@@ -1,6 +1,6 @@
 //! Shared transcript metrics and scene-scoped colours, rebuilt only on change.
 use super::*;
-use crate::controls::{Button, Look, Place, State};
+use crate::controls::{Button, Look, Place, Screen, State};
 use crate::settings_frame::{Dragged, Grip, Scroller, SettingsShell};
 mod access;
 use std::sync::Arc;
@@ -84,6 +84,10 @@ pub(super) struct Type {
     /// The most an opened block of code may be tall, `min(70vh, 52em)` in
     /// its 13 px.
     pub code_tall: u32,
+    /// See [`Screen::edge`].
+    pub edge: i32,
+    /// See [`Type::parts`].
+    pub fine: bool,
 }
 impl Default for Type {
     fn default() -> Self {
@@ -107,6 +111,8 @@ impl From<Theme> for Type {
             video_tall: 400,
             gif_tall: 400,
             code_tall: 676,
+            edge: 64,
+            fine: false,
         };
         style.led()
     }
@@ -126,18 +132,43 @@ impl Type {
     pub fn lines(self, n: u32) -> u32 {
         Tall::parts(n * self.leading).rounded()
     }
-    /// The same letters under the rules of a `w` by `h` window.
-    pub fn within(self, w: u32, h: u32, coarse: bool) -> Self {
+    /// The same letters under the rules of that window.
+    pub fn within(self, screen: Screen) -> Self {
+        let Screen {
+            w,
+            h,
+            touch,
+            edge,
+            fine,
+        } = screen;
         Self {
             narrow: w < 768,
             slim: w <= 520,
-            coarse,
-            touch: w < 768 || coarse,
+            coarse: touch,
+            touch: screen.large(),
+            edge,
+            fine,
             video_tall: (h * 62 / 100).min(400),
             gif_tall: (h / 2).min(400),
             code_tall: (h * 70 / 100).min(676),
             ..self
         }
+    }
+    /// What a border of one pixel takes, in pixels.
+    pub fn edge(self) -> f64 {
+        f64::from(self.edge) / 64.
+    }
+    /// What a card is taller than its whole pixels, in 1/64 px. At 100 % it
+    /// stands on those, where it was measured against the page's pixels; off
+    /// it the page's fractions add up to whole ones.
+    pub const fn parts(self, over: i32) -> i32 {
+        if self.fine { over } else { 0 }
+    }
+    /// How much a box with a border all round is taller than its whole
+    /// pixels, in 1/64 px: nothing, or less where a border is thinner than a
+    /// pixel.
+    pub const fn boxed(self) -> i32 {
+        2 * (self.edge - 64)
     }
     /// `--msg-size` in px and the share of it a line takes, as the web has
     /// them, before either is rounded to what is drawn.
@@ -399,13 +430,13 @@ impl Appearance {
 }
 impl ChatScene {
     fn apply_theme(&mut self, theme: Theme) {
+        let screen = self.screen();
         let a = &mut self.appearance;
         a.recoloured = true;
         a.current = theme.clone();
         a.colors = palette(theme.clone(), a.light());
         a.tones = Tones::of(&theme, a.light());
-        let (w, h) = (self.geometry.w, self.geometry.h);
-        let style = Type::from(theme).within(w, h, self.shell.coarse);
+        let style = Type::from(theme).within(screen);
         if style != a.style {
             a.style = style;
             self.geometry.measure = style.line();

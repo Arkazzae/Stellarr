@@ -38,7 +38,7 @@ fn a_picture_on_its_own_keeps_its_shape_inside_400_by_300() {
     // column, not measured yet.
     let shape = |w, h| Shape::Known(w, h);
     let drawn = |shape, column| {
-        let (w, h) = lone(shape, "", column);
+        let (w, h) = lone(shape, "", column, Type::default());
         (w, h.round() as u32)
     };
     assert_eq!(drawn(shape(1600, 900), 700), (400, 226));

@@ -1301,7 +1301,11 @@ impl ChatScene {
                     part.tiles(front.style).for_each(|(n, r)| file(s, n, r))
                 });
             }
-            s.nudged(front.end_nudge(scale, i), |s| {
+            // They are counted up from the end in whole pixels: what they lack
+            // to those puts them lower, and a thin border their words higher.
+            let (x, y) = front.end_nudge(scale, i);
+            let down = f64::from(-row.cards_rest(area.width, front.style)) / 64.;
+            s.nudged((x, y + down * f64::from(scale) - s.spare()), |s| {
                 self.draw_poll(s, row, channel_index, front.poll(i));
                 self.draw_event(s, row, channel_index, front.event(i));
             })

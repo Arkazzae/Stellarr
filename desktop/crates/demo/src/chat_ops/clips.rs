@@ -179,7 +179,9 @@ pub(crate) fn card_size(f: &Attachment, w: u32, style: Type) -> Option<(u32, f64
             let r = ratio(f);
             let most = f64::from(style.video_tall) * r;
             let width = f64::from(w.min(CARD)).min(most).max(4.);
-            (width.round() as u32, ((width - 2.) / r).max(1.) + 2.)
+            let border = 2. * style.edge();
+            let tall = ((width - border) / r).max(1.) + border;
+            (width.round() as u32, tall)
         }
         Kind::Sound => (w.min(CARD), Rows::of(f, style).tall()),
     })
@@ -196,7 +198,7 @@ struct Rows {
     track: u32,
     tool: u32,
     foot: u32,
-    /// What the card's lines are over their whole pixels.
+    /// What the card's lines and its border are over their whole pixels.
     rest: f64,
 }
 impl Rows {
@@ -223,7 +225,7 @@ impl Rows {
             track,
             tool,
             foot: if f.is_voice_message { line } else { tool },
-            rest: f64::from(lines) * (exact - f64::from(line)),
+            rest: f64::from(lines) * (exact - f64::from(line)) + 2. * (style.edge() - 1.),
         }
     }
     fn first(&self) -> u32 {

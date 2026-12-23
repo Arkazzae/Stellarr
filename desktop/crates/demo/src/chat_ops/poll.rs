@@ -321,6 +321,8 @@ struct Layout<'a> {
     problem: Vec<&'a str>,
     problem_top: u32,
     height: u32,
+    /// What it is taller than that, or lower, in 1/64 px.
+    rest: i32,
 }
 const fn px(hundredths: u32) -> i32 {
     (hundredths as i32 + 50) / 100
@@ -510,6 +512,7 @@ fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {
         y = problem_top + 2000 * problem.len() as u32 + 200;
     }
     let height = px(y + 900) as u32;
+    let over = (y + 900) as i32 - 100 * height as i32;
     Layout {
         card: Rect::new(0, OVER_CARD as i32, w, height - OVER_CARD),
         kind,
@@ -523,6 +526,7 @@ fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {
         problem,
         problem_top,
         height,
+        rest: over * 64 / 100,
     }
 }
 impl Layout<'_> {
@@ -560,6 +564,10 @@ impl Row {
     /// The card with the gap over it, in a column `w` wide; 0 without a poll.
     pub(crate) fn poll_height(&self, w: u32) -> u32 {
         self.poll_state().map_or(0, |(p, c)| layout(p, c, w).height)
+    }
+    /// What it is over that, in 1/64 px.
+    pub(crate) fn poll_rest(&self, w: u32) -> i32 {
+        self.poll_state().map_or(0, |(p, c)| layout(p, c, w).rest)
     }
     /// The parts of a card drawn at `(x, y)` that can be pressed, in the
     /// order Tab visits them.

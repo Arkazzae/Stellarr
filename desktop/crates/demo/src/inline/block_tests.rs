@@ -24,7 +24,7 @@ fn plan(c: &ChatScene) -> Plan {
     else {
         panic!()
     };
-    let style = Type::default().within(c.geometry.w, c.geometry.h, false);
+    let style = Type::default().within(c.screen());
     listing.plan(lang, source, (0, 0), (560, style))
 }
 fn press(c: &mut ChatScene, button: Button) {

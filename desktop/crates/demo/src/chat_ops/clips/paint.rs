@@ -309,7 +309,8 @@ impl ChatScene {
         let failed = state.is_some_and(|s| s.failed);
         let playing = state.is_some_and(|s| s.playing);
         for &(part, r) in &at.parts {
-            match part {
+            let right = !matches!(part, Part::Play | Part::Seek);
+            s.inside((right, false), |s| match part {
                 Part::Play => {
                     let off = failed || state.is_some_and(|s| s.loading);
                     self.paint_clip_play(s, c, r, playing, off);
@@ -318,17 +319,23 @@ impl ChatScene {
                 Part::Mute | Part::Volume if failed => {}
                 Part::Mute | Part::Volume => self.paint_clip_volume(s, c, part, r, false),
                 _ => self.paint_clip_download(s, c, r),
-            }
+            })
         }
+        s.inside((false, false), |s| self.clip_foot(s, c, &at, failed))
+    }
+    /// The last line of a sound's card.
+    fn clip_foot(&self, s: &mut Surface, c: Shown, at: &Sound, failed: bool) {
+        let f = c.f;
         // What the file is: a name that gives way, then its size.
         let mut end = at.foot.x + at.foot.width as i32;
         if failed && let Some((_, r)) = at.parts.iter().find(|(p, _)| *p == Part::Download) {
             end = r.x - 10
         }
         let mut x = at.foot.x;
-        let y = at.foot.y + centred(12, at.foot.height);
+        let y = LineBox::centred(12, at.foot.y, at.foot.height);
         let name = if f.is_voice_message {
-            icon(s, "mic", x, y + baseline(12) - 12, 12, DIM);
+            let top = y.top(12, s.scale()) + baseline(12) - 12;
+            icon(s, "mic", x, top, 12, DIM);
             x += 12 + 7;
             web!("attachment.voiceMessageLabel")
         } else {

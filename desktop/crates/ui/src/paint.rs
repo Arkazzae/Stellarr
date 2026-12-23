@@ -33,6 +33,13 @@ pub struct Rect {
     pub height: u32,
 }
 
+/// How tall a border of one pixel is laid out at `scale`, in 1/64 px: as many
+/// whole device pixels as a browser draws it with, and one at least.
+pub fn border_tall(scale: f32) -> i32 {
+    let scale = f64::from(scale);
+    (64. * (scale + 1e-3).floor().max(1.) / scale).round() as i32
+}
+
 impl Rect {
     pub const fn new(x: i32, y: i32, width: u32, height: u32) -> Self {
         Self {
@@ -253,6 +260,24 @@ impl Surface {
         let out = draw(self);
         self.nudge = outer;
         out
+    }
+
+    /// How much less than a pixel a border of one takes here, in device
+    /// pixels: half of one at 150 %.
+    pub fn spare(&self) -> f64 {
+        f64::from(self.scale) - f64::from(self.device_stroke(1))
+    }
+    /// Draws what a box with a border of a pixel holds. As the border may be
+    /// thinner, it stands that much further up and to the left, or right and
+    /// down where it is counted from the `right` or the `foot`.
+    pub fn inside<T>(
+        &mut self,
+        (right, foot): (bool, bool),
+        draw: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let from = |end| if end { self.spare() } else { -self.spare() };
+        let by = (from(right), from(foot));
+        self.nudged(by, draw)
     }
 
     /// How far [Surface::nudged] moves what is drawn now.

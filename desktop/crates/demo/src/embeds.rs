@@ -19,7 +19,7 @@ use stellarr_ui::{
     icons::draw as icon,
     motion::{BASE, FAST, Pose, STANDARD, Timing},
     paint::Picture,
-    text::{Face, LineBox, baseline, centred_in},
+    text::{Face, LineBox, baseline},
 };
 
 /// `--att-w`: no card is wider.
@@ -59,16 +59,15 @@ const SHADE: Color = Color::rgba(0, 0, 0, 51);
 const VEIL_SOFT: Color = Color::rgba(10, 10, 10, 31);
 
 /// Lines under one another whose heights need not be whole pixels, counted
-/// in hundredths: each starts on the pixel nearest to where it falls.
+/// in hundredths.
 #[derive(Default)]
 struct Lines(u32);
 impl Lines {
-    /// Where to draw text of `size` on the next line, `line` hundredths
-    /// tall.
-    fn place(&mut self, size: u32, line: u32) -> i32 {
-        let top = self.px();
+    /// The next line, for text of `size`, `line` hundredths tall.
+    fn place(&mut self, size: u32, line: u32) -> LineBox {
+        let at = LineBox::below(size, line, 0, self.0 as i32);
         self.0 += line;
-        top as i32 + centred_in(size, line, line / 100)
+        at
     }
     fn skip(&mut self, px: u32) {
         self.0 += 100 * px
@@ -76,6 +75,14 @@ impl Lines {
     fn px(&self) -> u32 {
         (self.0 + 50) / 100
     }
+    /// What all of them are over that, in 1/64 px.
+    fn over(&self) -> i32 {
+        (self.0 as i32 - 100 * self.px() as i32) * 64 / 100
+    }
+}
+/// The same of a height in pixels, laid out `whole` pixels tall.
+fn over(tall: f64, whole: u32) -> i32 {
+    (64. * (tall - f64::from(whole))) as i32
 }
 /// The page's own leading on a line of `size`, in hundredths of a pixel.
 fn leading(size: f64, style: Type) -> u32 {
@@ -176,12 +183,14 @@ impl Gif {
         // As much of a pixel as the browser keeps of a line's height.
         let caption = (64 * leading(11., style) / 100) as i32;
         let ((art, tall), seen) = match shape {
-            Some(Shape::Known(w, h)) => (boxed((w, h), (width, style.gif_tall)), true),
+            Some(Shape::Known(w, h)) => (boxed((w, h), (width, style.gif_tall), style), true),
             // A guess, 4:3 inside the hairline, until the size is known.
             _ => {
                 let inside = width.saturating_sub(2);
                 let art = (width, (inside * 3 + 2) / 4 + 2);
-                ((art, px(2) + 48 * inside as i32), false)
+                // Its shape is that of what the border leaves.
+                let tall = px(2) + 48 * inside as i32 + style.boxed() / 4;
+                ((art, tall), false)
             }
         };
         let whole = tall + px(4) + caption;
@@ -230,6 +239,7 @@ impl Gif {
         Layout {
             width,
             height: 2 * NOTICE_PAD + tall + if under { 4 + row } else { 0 },
+            rest: style.boxed() + style.parts(over(f64::from(count * line) / 100., tall)),
             words: (NOTICE_PAD as i32, NOTICE_PAD as i32, room),
             acts: [
                 (Act::Show, Rect::new(x as i32, y as i32, show, row)),
@@ -408,7 +418,7 @@ impl Card {
             (_, true) => THUMB_SLIM,
             _ => THUMB,
         };
-        let mut stage = (0, 0);
+        let (mut stage, mut rest) = ((0, 0), 0);
         if full {
             // As wide as the picture at its tallest or the words on one
             // line, where the column lets it.
@@ -423,6 +433,7 @@ impl Card {
             if let (Some((w, h)), Some(shown)) = (known, shown) {
                 let shown = shown.min(f64::from(width.saturating_sub(2)));
                 stage = (shown.round() as u32, (shown * h / w).round() as u32);
+                rest = over(shown * h / w, stage.1);
             }
         }
         let max = width.saturating_sub(2 + tile + 2 * pad_x);
@@ -431,6 +442,9 @@ impl Card {
         self.page_words(&mut text, style, max, |_, _, _, _| {});
         // A picture in the column keeps its shape or more.
         let tall = known.map_or(0, |(w, h)| (f64::from(tile) * h / w).round() as u32);
+        if text.px() >= least.max(tall) {
+            rest += text.over()
+        }
         let text = text.px();
         let body = text.max(least).max(tall);
         let height = 2 + stage.1 + body;
@@ -444,7 +458,7 @@ impl Card {
         Layout {
             width,
             height,
-            rest: 0,
+            rest: style.boxed() + style.parts(rest),
             art,
             words: ((1 + tile + pad_x) as i32, over as i32, max),
             acts: [
@@ -460,7 +474,7 @@ impl Card {
         text: &mut Lines,
         style: Type,
         max: u32,
-        mut line: impl FnMut(i32, Face, Word, &str),
+        mut line: impl FnMut(LineBox, Face, Word, &str),
     ) {
         let y = text.place(11, leading(11., style));
         line(y, HOST, Word::Host, &self.host.to_uppercase());
@@ -502,10 +516,12 @@ impl Card {
         let mut text = Lines::default();
         self.video_words(&mut text, style, max, stage > 0, |_, _, _, _| {});
         let act = if plays { Act::Player } else { Act::Play };
+        // What a thinner border leaves makes the picture wider and taller.
+        let share = if stage > 0 { 16 - 9 } else { 16 };
         let mut l = Layout {
             width,
             height: 0,
-            rest: 0,
+            rest: style.boxed() * share / 16,
             art: Rect::new(1, 1, inside, stage),
             words: ((1 + pad_x) as i32, top as i32, max),
             acts: [(act, Rect::default()), Default::default()],
@@ -524,6 +540,11 @@ impl Card {
             text.skip(tall);
         }
         l.height = top + text.px() + pad_y + 1;
+        let picture = match stage {
+            0 => 0,
+            _ => over(f64::from(9 * inside) / 16., stage),
+        };
+        l.rest += style.parts(picture + text.over());
         l.acts[1].1 = Rect::new(0, 0, width, l.height);
         l
     }
@@ -535,11 +556,11 @@ impl Card {
         style: Type,
         max: u32,
         stage: bool,
-        mut line: impl FnMut(i32, Face, Word, &str),
+        mut line: impl FnMut(LineBox, Face, Word, &str),
     ) {
         let size = style.measure().0;
         let body = size.round() as u32;
-        let y = text.place(body, leading(size, style)) + baseline(body) - baseline(11);
+        let y = text.place(body, leading(size, style));
         line(y, SMALL, Word::Host, &self.host);
         if !self.title.is_empty() {
             text.skip(2);
@@ -937,7 +958,9 @@ impl ChatScene {
                     Word::Title => ink,
                     Word::Description => BODY,
                 };
-                label_face(s, x, y + at, x + max as i32, line, face, color);
+                s.inside((false, false), |s| {
+                    label_face(s, x, at.raised(-y), x + max as i32, line, face, color)
+                });
             });
         s.border(v.r, 10, 1, edge);
     }
@@ -980,7 +1003,11 @@ impl ChatScene {
                     Word::Title => INK,
                     Word::Description => BODY,
                 };
-                label_face(s, x, y + at, x + max as i32, line, face, color);
+                // A picture is taller by about what the border over it leaves.
+                let up = if staged { 0. } else { s.spare() };
+                s.nudged((-s.spare(), -up), |s| {
+                    label_face(s, x, at.raised(-y), x + max as i32, line, face, color)
+                });
             });
         if stage.height == 0 {
             self.paint_play_inline(s, v, hot, &play_in(label));
@@ -1061,7 +1088,7 @@ impl ChatScene {
             let (x, y, max) = v.l.words;
             let mut text = Lines::default();
             for words in wrap(words, 13, max) {
-                let y = v.r.y + y + text.place(13, line);
+                let y = text.place(13, line).raised(-v.r.y - y);
                 draw(s, v.r.x + x, y, words, 13, BODY);
             }
             let open = g.open();
@@ -1105,16 +1132,22 @@ impl ChatScene {
         under.width = under.width.min(SMALL.width(&words));
         let hot = v.hot == Some(Act::Open);
         let ink = if hot { INK } else { DIM };
-        link(s, under, SMALL, leading(11., style), &words, ink, hot);
+        // It stands at the card's end, which may be between two pixels.
+        let line = leading(11., style);
+        let top = 64 * v.l.height as i32 + v.l.rest - (64 * line / 100) as i32;
+        let down = f64::from(style.parts(top - px(v.l.acts[1].1.y))) / 64.;
+        s.nudged((0., down * f64::from(s.scale())), |s| {
+            link(s, under, SMALL, line, &words, ink, hot)
+        });
     }
 }
 /// A link's words on a line `line` hundredths tall, underlined under the
 /// pointer.
 fn link(s: &mut Surface, r: Rect, face: Face, line: u32, words: &str, ink: Color, hot: bool) {
-    let y = r.y + centred_in(face.size(), line, line / 100);
+    let y = LineBox::below(face.size(), line, r.y, 0);
     face.draw(s, r.x, y, words, ink);
     if hot {
-        let under = y + baseline(face.size()) + 1;
+        let under = y.top(face.size(), s.scale()) + baseline(face.size()) + 1;
         s.fill(Rect::new(r.x, under, r.width, 1), ink);
     }
 }
@@ -1237,7 +1270,7 @@ mod tests {
         }
     }
     fn style(w: u32) -> Type {
-        Type::default().within(w, 900, false)
+        Type::default().within(crate::controls::Screen::of(w, 900))
     }
     #[test]
     fn a_page_gives_its_words_what_its_picture_leaves() {
@@ -1338,7 +1371,7 @@ mod tests {
         let shown = gif(GifState::Shown);
         let l = shown.layout(700, style(1280), Some(Shape::Known(480, 480)), false);
         assert_eq!((l.art.width, l.art.height), (400, 400));
-        let low = Type::default().within(1280, 500, false);
+        let low = Type::default().within(crate::controls::Screen::of(1280, 500));
         let l = shown.layout(700, low, Some(Shape::Known(480, 480)), false);
         assert_eq!(l.art.height, 250);
         // Its place before it is in: 4:3 with the line under it, and nothing

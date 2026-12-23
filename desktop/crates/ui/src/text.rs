@@ -351,6 +351,13 @@ impl LineBox {
         }
         self
     }
+    /// The same line `by` pixels higher, as what is scrolled is drawn.
+    pub const fn raised(mut self, by: i32) -> Self {
+        match &mut self.0 {
+            Laid::Whole(y) | Laid::Web { y, .. } => *y -= by,
+        }
+        self
+    }
     /// A line whose top is `below` hundredths of a pixel under `y`: one of
     /// several in a column, whose heights above it add up to a fraction.
     pub const fn below(size: u32, line: u32, y: i32, below: i32) -> Self {
