@@ -732,7 +732,7 @@ impl Videos {
                 let radius = video.radius.min(r.width.min(r.height) / 2);
                 instance[8..16].copy_from_slice(&[
                     radius as f32,
-                    0.,
+                    video.frame.colours.code() as f32,
                     d.x as f32,
                     d.y as f32,
                     d.width as f32,
@@ -1056,7 +1056,7 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use stellarr_ui::motion::Pose;
-    use stellarr_ui::paint::{Backdrop, Color, Fit, Picture};
+    use stellarr_ui::paint::{Backdrop, Color, Colours, Fit, Matrix, Picture};
 
     const W: u32 = 1600;
     const H: u32 = 1200;
@@ -1201,6 +1201,7 @@ mod tests {
             height,
             stream,
             serial,
+            colours: Colours::default(),
             data: data.into(),
         }
     }
@@ -1468,7 +1469,12 @@ mod tests {
         let mut uploads = Vec::new();
         for serial in [1, 2, 2] {
             let big = picture(1920, 1080, 1, serial);
-            let small = picture(1280, 720, 2, serial);
+            // A call's picture beside a film's.
+            let mut small = picture(1280, 720, 2, serial);
+            small.colours = Colours {
+                matrix: Matrix::Bt709,
+                full: serial == 1,
+            };
             list.reset();
             scene(&mut list, &big, &small);
             assert_eq!(list.videos().len(), 6);

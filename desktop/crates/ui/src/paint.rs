@@ -23,7 +23,7 @@ pub(crate) use record::ICON_SLOT;
 use sample::Texels;
 mod shadow;
 mod video;
-pub use video::{Fit, Video, Yuv};
+pub use video::{Colours, Fit, Matrix, Video, Yuv};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {

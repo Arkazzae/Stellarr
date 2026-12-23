@@ -1,6 +1,6 @@
 //! Video pictures: 8-bit I420 at the stream's own size, drawn scaled into a
-//! rectangle and converted from BT.601 studio range. A recorder keeps the
-//! picture for the GPU, which samples and converts it exactly as this CPU
+//! rectangle and converted from the colours the stream is in. A recorder keeps
+//! the picture for the GPU, which samples and converts it exactly as this CPU
 //! path does, step for step in f32 (see app/src/video.wgsl).
 
 use super::sample::{Axis, Tap, lerp};
@@ -11,7 +11,40 @@ use std::sync::Arc;
 /// still counts towards one.
 const MOST: u32 = 3;
 
-/// One video picture: 8-bit I420 at the stream's own size, BT.601 studio range.
+/// What the numbers of a picture stand for: the standard that took its colours
+/// apart, and whether they use all of 0 to 255 instead of the studio range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Colours {
+    pub matrix: Matrix,
+    pub full: bool,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Matrix {
+    /// Calls, and most films below 720 lines.
+    #[default]
+    Bt601,
+    Bt709,
+    Bt2020,
+}
+impl Colours {
+    /// As the GPU is told, which has the same rows in the same order.
+    pub fn code(self) -> u32 {
+        self.matrix as u32 + 3 * u32::from(self.full)
+    }
+    /// What V counts for in red, U and V in green, and U in blue.
+    fn row(self) -> [f32; 4] {
+        [
+            [1.596027, 0.391762, 0.812968, 2.017232],
+            [1.792741, 0.213249, 0.532909, 2.112402],
+            [1.678674, 0.187326, 0.650424, 2.141772],
+            [1.402, 0.344136, 0.714136, 1.772],
+            [1.5748, 0.187324, 0.468124, 1.8556],
+            [1.4746, 0.164553, 0.571353, 1.8814],
+        ][self.code() as usize]
+    }
+}
+
+/// One video picture: 8-bit I420 at the stream's own size.
 #[derive(Clone)]
 pub struct Yuv {
     pub width: u32,
@@ -20,6 +53,7 @@ pub struct Yuv {
     pub stream: u64,
     /// Unique per picture: the GPU uploads each serial once.
     pub serial: u64,
+    pub colours: Colours,
     /// Y (width*height), then U, then V (each ((width+1)/2)*((height+1)/2)), tightly packed.
     pub data: Arc<[u8]>,
 }
@@ -51,6 +85,7 @@ impl std::fmt::Debug for Yuv {
             .field("height", &self.height)
             .field("stream", &self.stream)
             .field("serial", &self.serial)
+            .field("colours", &self.colours)
             .field("data", &format_args!("{} bytes", self.data.len()))
             .finish()
     }
@@ -151,7 +186,7 @@ impl Surface {
                         lines[p].at(line),
                     )
                 });
-                let [r, g, b] = rgb(luma, u, v);
+                let [r, g, b] = rgb(luma, u, v, frame.colours);
                 blend(pixel, Color::rgba(r, g, b, 255), coverage);
             }
         });
@@ -210,14 +245,20 @@ fn sample(plane: &[u8], stride: usize, columns: &[Tap], lines: &[Tap]) -> f32 {
     sum / (columns.len() * lines.len()) as f32
 }
 
-/// BT.601 studio range to RGB, rounded to the nearest step.
-fn rgb(y: f32, u: f32, v: f32) -> [u8; 3] {
-    let (y, u, v) = (y - 16.0, u - 128.0, v - 128.0);
+/// To RGB, rounded to the nearest step.
+fn rgb(y: f32, u: f32, v: f32, colours: Colours) -> [u8; 3] {
+    let (u, v) = (u - 128.0, v - 128.0);
+    let y = if colours.full {
+        y
+    } else {
+        1.164383 * (y - 16.0)
+    };
+    let [red, green_u, green_v, blue] = colours.row();
     let channel = |x: f32| x.clamp(0.0, 255.0).round() as u8;
     [
-        channel(1.164383 * y + 1.596027 * v),
-        channel(1.164383 * y - 0.391762 * u - 0.812968 * v),
-        channel(1.164383 * y + 2.017232 * u),
+        channel(y + red * v),
+        channel(y - green_u * u - green_v * v),
+        channel(y + blue * u),
     ]
 }
 
@@ -238,12 +279,18 @@ mod tests {
             height,
             stream: 7,
             serial: 1,
+            colours: Colours::default(),
             data: data.into(),
         }
     }
 
+    const STUDIO: Colours = Colours {
+        matrix: Matrix::Bt601,
+        full: false,
+    };
+
     fn grey(y: u8) -> [u8; 4] {
-        let [r, g, b] = rgb(f32::from(y), 128.0, 128.0);
+        let [r, g, b] = rgb(f32::from(y), 128.0, 128.0, STUDIO);
         [r, g, b, 255]
     }
 
@@ -253,15 +300,50 @@ mod tests {
 
     #[test]
     fn studio_range_converts_to_full_range_rgb() {
-        assert_eq!(rgb(235.0, 128.0, 128.0), [255, 255, 255]);
-        assert_eq!(rgb(16.0, 128.0, 128.0), [0, 0, 0]);
-        let red = rgb(81.0, 90.0, 240.0);
+        assert_eq!(rgb(235.0, 128.0, 128.0, STUDIO), [255, 255, 255]);
+        assert_eq!(rgb(16.0, 128.0, 128.0, STUDIO), [0, 0, 0]);
+        let red = rgb(81.0, 90.0, 240.0, STUDIO);
         for (got, want) in red.into_iter().zip([255u8, 0, 0]) {
             assert!(got.abs_diff(want) <= 2, "{red:?}");
         }
         // Out of range values are held to it.
-        assert_eq!(rgb(255.0, 255.0, 255.0)[0], 255);
-        assert_eq!(rgb(0.0, 0.0, 0.0)[0], 0);
+        assert_eq!(rgb(255.0, 255.0, 255.0, STUDIO)[0], 255);
+        assert_eq!(rgb(0.0, 0.0, 0.0, STUDIO)[0], 0);
+    }
+
+    /// Pure red, green, blue and a grey, taken apart by each standard's own
+    /// weights, come back whole.
+    #[test]
+    fn every_standard_and_range_gives_the_colour_it_took_apart() {
+        for (matrix, red, blue) in [
+            (Matrix::Bt601, 0.299, 0.114),
+            (Matrix::Bt709, 0.2126, 0.0722),
+            (Matrix::Bt2020, 0.2627, 0.0593),
+        ] {
+            for full in [false, true] {
+                let (black, luma, chroma) = if full {
+                    (0.0, 255.0, 255.0)
+                } else {
+                    (16.0, 219.0, 224.0)
+                };
+                for want in [[255u8, 0, 0], [0, 255, 0], [0, 0, 255], [90, 90, 90]] {
+                    let [r, g, b] = want.map(|c| f32::from(c) / 255.0);
+                    let y = red * r + (1.0 - red - blue) * g + blue * b;
+                    let u = (b - y) / (2.0 * (1.0 - blue));
+                    let v = (r - y) / (2.0 * (1.0 - red));
+                    let colours = Colours { matrix, full };
+                    let got = rgb(
+                        black + luma * y,
+                        128.0 + chroma * u,
+                        128.0 + chroma * v,
+                        colours,
+                    );
+                    for (got, want) in got.into_iter().zip(want) {
+                        assert!(got.abs_diff(want) <= 1, "{colours:?}: {got} for {want}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -443,6 +525,7 @@ mod tests {
             height: h,
             stream: 1,
             serial: 1,
+            colours: Colours::default(),
             data: vec![128; (w * h + 2 * (w / 2) * (h / 2)) as usize].into(),
         };
         let mut rec = Surface::recorder(2560, 1440);
@@ -474,7 +557,7 @@ mod tests {
         // A quarter: each pixel holds two blocks of each, the middle grey.
         let mut quarter = Surface::new(2, 2);
         assert!(quarter.video(Rect::new(0, 0, 2, 2), &checker, Fit::Cover, 0));
-        let mid = rgb((16.0 + 235.0) / 2.0, 128.0, 128.0);
+        let mid = rgb((16.0 + 235.0) / 2.0, 128.0, 128.0, STUDIO);
         for y in 0..2 {
             for x in 0..2 {
                 assert_eq!(pixel(&quarter, x, y)[..3], mid, "({x}, {y})");

@@ -1,7 +1,7 @@
 use super::*;
 use crate::motion::{Pose, Reduce};
 use crate::paint::tests::{block, crowd, replayed};
-use crate::paint::{Backdrop, Fit, Picture, Yuv};
+use crate::paint::{Backdrop, Colours, Fit, Picture, Yuv};
 
 const CARD: Rect = Rect::new(20, 10, 60, 50);
 
@@ -41,6 +41,7 @@ fn card(s: &mut Surface) {
         height: 4,
         stream: 1,
         serial: 1,
+        colours: Colours::default(),
         data: vec![90; 24].into(),
     };
     s.video(Rect::new(54, 34, 8, 8), &video, Fit::Cover, 0);

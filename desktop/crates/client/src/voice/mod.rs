@@ -20,7 +20,7 @@ pub use fx::Fx;
 pub use link::Quality;
 pub use settings::{Dial, Switch};
 pub use stage::Tile;
-pub use video::{Picture, Source};
+pub use video::{Colours, Matrix, Picture, Source};
 mod arrivals;
 mod audio;
 pub use audio::level;

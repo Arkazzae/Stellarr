@@ -25,7 +25,7 @@ pub(super) use capture::Limit;
 pub(super) use capture::{Capture, Encoded, Layer, Plan};
 pub(super) use decode::Viewer;
 pub(super) use pace::Reel;
-pub use picture::Picture;
+pub use picture::{Colours, Matrix, Picture};
 pub(super) use plugged::{Plugged, chosen};
 pub(super) use screen::Screen;
 use std::{

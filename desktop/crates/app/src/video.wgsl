@@ -1,7 +1,7 @@
 // Video pictures: the three 8-bit planes of I420 at the stream's own size,
-// shrunk with a box of bilinear taps and converted from BT.601 studio
-// range. Every step mirrors paint/video.rs on the CPU, in f32 and in the
-// same order, so both draw the same picture.
+// shrunk with a box of bilinear taps and converted from the colours it is
+// in. Every step mirrors paint/video.rs on the CPU, in f32 and in the same
+// order, so both draw the same picture.
 
 struct Quad {
     @builtin(position) position: vec4f,
@@ -16,8 +16,19 @@ struct Quad {
 
 @group(0) @binding(2) var red: texture_2d<f32>;
 
-// The UI's instances: shape is (radius, 0, dest.x, dest.y) and the colour
-// slot carries the size the picture is drawn at.
+// What paint::Colours::row holds: V in red, U and V in green, U in blue, for
+// BT.601, BT.709 and BT.2020 in studio range, then the same in full range.
+const ROWS = array<vec4f, 6>(
+    vec4f(1.596027, 0.391762, 0.812968, 2.017232),
+    vec4f(1.792741, 0.213249, 0.532909, 2.112402),
+    vec4f(1.678674, 0.187326, 0.650424, 2.141772),
+    vec4f(1.402, 0.344136, 0.714136, 1.772),
+    vec4f(1.5748, 0.187324, 0.468124, 1.8556),
+    vec4f(1.4746, 0.164553, 0.571353, 1.8814),
+);
+
+// The UI's instances: shape is (radius, colours, dest.x, dest.y) and the
+// colour slot carries the size the picture is drawn at.
 @vertex
 fn vertex(@builtin(vertex_index) i: u32,
           @location(0) rect: vec4f,
@@ -85,13 +96,17 @@ fn fragment(q: Quad) -> @location(0) vec4f {
     let p = at - q.rect.xy;
     let l = at - q.shape.zw;
     let d = vec2u(q.dest.xy);
-    let y = plane(luma, l, d) - 16.0;
+    let colours = u32(q.shape.y);
+    var rows = ROWS;
+    let row = rows[min(colours, 5u)];
+    var y = plane(luma, l, d);
+    if colours < 3u { y = 1.164383 * (y - 16.0); }
     let u = plane(blue, l, d) - 128.0;
     let v = plane(red, l, d) - 128.0;
     let rgb = vec3f(
-        1.164383 * y + 1.596027 * v,
-        1.164383 * y - 0.391762 * u - 0.812968 * v,
-        1.164383 * y + 2.017232 * u,
+        y + row.x * v,
+        y - row.y * u - row.z * v,
+        y + row.w * u,
     );
     let edge = coverage(min(p, q.rect.zw - p - 1.0), q.shape.x);
     return vec4f(clamp(rgb / 255.0, vec3f(0.0), vec3f(1.0)), edge);

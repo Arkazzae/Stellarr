@@ -1,6 +1,6 @@
 use super::*;
 use crate::motion::Pose;
-use crate::paint::{Color, Fit, Yuv};
+use crate::paint::{Color, Colours, Fit, Yuv};
 
 const WINDOW: Rect = Rect::new(0, 0, 320, 240);
 const SCRIM: Color = Color::rgba(10, 10, 12, 140);
@@ -291,6 +291,7 @@ fn a_video_behind_is_blurred_too() {
         height,
         stream: 1,
         serial: 1,
+        colours: Colours::default(),
         data: data.into(),
     };
     let mut s = Surface::new(128, 128);

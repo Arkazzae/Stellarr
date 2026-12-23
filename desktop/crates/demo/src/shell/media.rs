@@ -21,20 +21,29 @@ pub use popout::{Edge, PIP_LEAST, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use popout::{PipView, Popout};
 pub(crate) use problem::Told;
 pub(super) use room::ring_step;
-use stellarr_client::voice::Picture;
-use stellarr_client::voice::Source;
-use stellarr_ui::paint::{Fit, Yuv};
+use stellarr_client::voice::{Matrix, Picture, Source};
+use stellarr_ui::paint::{self, Fit, Yuv};
 use stellarr_ui::text::LineBox;
 pub(crate) use tiles::{StageActivity, StageView, VEIL, VEIL_HOT};
 
-/// Draws a call's picture at its own size, straight from the decoder's
-/// planes: the renderer keeps them until it uploads them, once.
+/// Draws a picture of a call or a film at its own size, straight from the
+/// decoder's planes: the renderer keeps them until it uploads them, once.
 pub(crate) fn video(s: &mut Surface, r: Rect, picture: &Picture, fit: Fit, radius: u32) {
+    let colours = picture.colours();
+    let matrix = match colours.matrix {
+        Matrix::Bt601 => paint::Matrix::Bt601,
+        Matrix::Bt709 => paint::Matrix::Bt709,
+        Matrix::Bt2020 => paint::Matrix::Bt2020,
+    };
     let frame = Yuv {
         width: picture.width(),
         height: picture.height(),
         stream: picture.stream(),
         serial: picture.serial(),
+        colours: paint::Colours {
+            matrix,
+            full: colours.full,
+        },
         data: picture.data().clone(),
     };
     s.video(r, &frame, fit, radius);

@@ -1,5 +1,5 @@
-//! A picture of video, decoded or captured, as it travels from the call to
-//! the screen: I420 at the stream's own size, made once and shared.
+//! A picture of video, decoded or captured, as it travels from the call or a
+//! message to the screen: I420 at the stream's own size, made once and shared.
 use std::{
     fmt,
     sync::{
@@ -15,9 +15,26 @@ const SIDE: u32 = 8192;
 static SERIALS: AtomicU64 = AtomicU64::new(1);
 static STREAMS: AtomicU64 = AtomicU64::new(1);
 
-/// 8-bit I420 at the stream's own size, BT.601 studio range: Y (`width` ×
-/// `height`), then U, then V (each `(width + 1) / 2` × `(height + 1) / 2`),
-/// all tightly packed. Shared as `Arc<Picture>`, never copied.
+/// The standard that took a picture's colours apart into Y, U and V.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Matrix {
+    #[default]
+    Bt601,
+    Bt709,
+    Bt2020,
+}
+/// How the numbers of a picture are read. A call's are BT.601 in the studio
+/// range; a film says for itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Colours {
+    pub matrix: Matrix,
+    /// They use all of 0 to 255.
+    pub full: bool,
+}
+
+/// 8-bit I420 at the stream's own size: Y (`width` × `height`), then U, then
+/// V (each `(width + 1) / 2` × `(height + 1) / 2`), all tightly packed.
+/// Shared as `Arc<Picture>`, never copied.
 #[derive(Clone)]
 pub struct Picture {
     width: u32,
@@ -26,6 +43,7 @@ pub struct Picture {
     stream: u64,
     serial: u64,
     due: Option<Instant>,
+    colours: Colours,
 }
 
 /// By its serial: every picture made is its own.
@@ -63,7 +81,18 @@ impl Picture {
             stream,
             serial: SERIALS.fetch_add(1, Ordering::Relaxed),
             due: None,
+            colours: Colours::default(),
         })
+    }
+
+    /// The same picture, its numbers read as `colours` says.
+    pub fn read_as(mut self, colours: Colours) -> Self {
+        self.colours = colours;
+        self
+    }
+
+    pub fn colours(&self) -> Colours {
+        self.colours
     }
 
     /// The same picture, to be seen at `due`.
