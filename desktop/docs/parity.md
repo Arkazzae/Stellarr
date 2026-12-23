@@ -236,7 +236,6 @@ Known differences:
 
 Known differences:
 
-- An import whose total is unknown shows a still progress bar.
 - An invite link to a server under another address than the one signed in to opens in the browser.
 
 ## Channel and section settings

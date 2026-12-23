@@ -9,6 +9,7 @@ use stellarr_client::{
     Channel,
     chat_ops::servers::import::{Reply, Report},
 };
+use stellarr_ui::{motion::Reduce, paint::Surface};
 
 /// Three text channels, "Przy ognisku" for talking and whose messages nobody
 /// may copy, and then as many more as it takes.
@@ -440,6 +441,47 @@ fn missing_files_are_fetched_but_never_thrown_away() {
     assert!(matches!(asked(&mut c), Task::Resume(_)));
     reply(&mut c, Ok(View::Job(Some(missing_files(State::Failed)))));
     assert!(!has(&c, Hit::Discard) && has(&c, Hit::Open));
+}
+#[test]
+fn a_bar_without_a_known_end_moves_there_and_back() {
+    let mut c = window(1280, 800);
+    c.open_discord_import();
+    asked(&mut c);
+    let early = Status {
+        total_sources: None,
+        ..job(State::Running)
+    };
+    reply(&mut c, Ok(View::Job(Some(early))));
+    fn endless(pieces: &[Piece<Hit>]) -> Option<Rect> {
+        pieces.iter().find_map(|piece| match piece {
+            Piece::Bar(r, _, 0) => Some(*r),
+            Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => endless(inner),
+            _ => None,
+        })
+    }
+    let bar = endless(&laid(&c).card.pieces).unwrap();
+    let mut s = Surface::recorder(1280, 800);
+    let mut at = |now| {
+        s.frame(now, Reduce::Off);
+        s.reset();
+        c.draw(&mut s);
+        // The card itself is still coming in.
+        if now == 0 {
+            return 0;
+        }
+        let all = s.commands().iter();
+        let block = |r: &Rect| (r.width, r.height) == (bar.width / 5, bar.height);
+        let r = all.map(|c| c.rect).find(block).unwrap();
+        assert!(s.next_frame().is_some());
+        r.x - bar.x
+    };
+    let far = (bar.width - bar.width / 5) as i32;
+    // The way there takes 1.25 s, and so does the way back.
+    assert_eq!(at(0), 0);
+    for (now, x) in [(2500, 0), (3125, far / 2), (3750, far), (4375, far / 2)] {
+        let found = at(now);
+        assert!((found - x).abs() <= far / 20, "{now}: {found}");
+    }
 }
 #[test]
 fn a_lost_question_about_the_job_can_be_asked_at_once() {

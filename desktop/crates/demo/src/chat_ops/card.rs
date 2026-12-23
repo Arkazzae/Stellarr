@@ -13,7 +13,7 @@ use crate::shell::{BAR, Bar};
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
 use std::ops::Range;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose, SLOW, STANDARD};
+use stellarr_ui::motion::{BASE, Calm, Curve, FAST, Keyframes, Pose, SLOW, STANDARD};
 use stellarr_ui::text::{Face, LineBox, centred_in, in_input, mono};
 use unicode_segmentation::UnicodeSegmentation;
 mod hold;
@@ -695,7 +695,7 @@ pub(crate) enum Piece<H> {
     /// A closed list of choices: the one it stands at, and whether its list
     /// is open.
     Select(Rect, H, String, bool),
-    /// How much of the whole is done.
+    /// How much of the whole is done. A whole of 0 is not known yet.
     Bar(Rect, u64, u64),
 }
 
@@ -1738,10 +1738,24 @@ impl ChatScene {
                     let face = Face::new(if r.height == 44 { 16 } else { 14 }, 550);
                     kit(Place::Dialog).native(s, *r, (value, face, INK), 14, at)
                 }
+                Piece::Bar(r, _, 0) => {
+                    // As in Chrome, a fifth of it goes there and back.
+                    const PACE: Keyframes<f32> =
+                        Keyframes::new(1250, Curve::Linear, 0., &[(0., 0.), (1., 1.)])
+                            .forever()
+                            .alternate()
+                            .every(33);
+                    let round = r.height / 2;
+                    s.rounded(*r, round, OVER);
+                    let wide = r.width / 5;
+                    let along = s.play("bar", s.spot(*r), &PACE);
+                    let x = r.x + (along * (r.width - wide) as f32).round() as i32;
+                    s.rounded(Rect::new(x, r.y, wide, r.height), round, BRAND);
+                }
                 Piece::Bar(r, done, of) => {
                     let round = r.height / 2;
                     s.rounded(*r, round, OVER);
-                    let share = *done as f64 / (*of).max(1) as f64;
+                    let share = *done as f64 / *of as f64;
                     let wide = (f64::from(r.width) * share.min(1.)).round() as u32;
                     let done = Rect::new(r.x, r.y, wide, r.height);
                     s.with_clip(done, |s| s.rounded(*r, round, BRAND));
