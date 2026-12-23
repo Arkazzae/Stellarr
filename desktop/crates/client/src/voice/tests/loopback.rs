@@ -3,7 +3,7 @@ use super::{
     reseat::{Call, Ws, against, no_keys},
     *,
 };
-use audio::stand_in::{held, say};
+use audio::stand_in::{held, say, taken};
 use stellarr_media::core::{Core, CoreConfig};
 use tokio::net::UdpSocket;
 
@@ -228,6 +228,34 @@ async fn a_call_muted_while_connecting_sends_no_sound_at_all_when_it_connects() 
     ] {
         comes_up(Way { ptt, presses }).await;
     }
+}
+
+/// The call may be busy when the button is pressed, and then finds the mute and
+/// its next look at the microphone waiting together. What was recorded in the
+/// meantime is not taken up, whichever it comes to first.
+#[tokio::test]
+async fn nothing_heard_after_a_mute_is_taken_by_a_call_that_is_late() {
+    against(reseat::room, no_keys, |mut call, _ends, _| async move {
+        let mut ws = call.greet().await;
+        seat_with_offer(&mut ws).await;
+        for _ in 0..20 {
+            while held() == 0 || taken() == 0 {
+                say(&[0.1; 480]);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            call.ui.mute();
+            let before = taken();
+            say(&[0.5; 4800]);
+            // The call is on this thread too.
+            std::thread::sleep(Duration::from_millis(25));
+            while held() == 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(taken(), before);
+            call.ui.mute();
+        }
+    })
+    .await
 }
 
 /// A muted call whose camera's button is pressed as it joins. A camera that

@@ -50,6 +50,11 @@ impl Writer {
     pub fn is_read(&self) -> bool {
         Arc::strong_count(&self.shared) > 1
     }
+    /// Samples ever read.
+    #[cfg(test)]
+    pub fn taken(&self) -> usize {
+        self.shared.read.load(Ordering::Acquire)
+    }
     /// Samples written and not read yet.
     pub fn queued(&self) -> usize {
         self.written

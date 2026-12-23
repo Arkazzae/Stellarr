@@ -420,18 +420,18 @@ impl Peer {
         let time = MediaTime::new(spoken.time, Frequency::FORTY_EIGHT_KHZ);
         self.write_sound(time, spoken.recorded, packet, false)
     }
-    /// Sends what the open microphone recorded. Between sessions, and with
-    /// nobody to hear it, the voice goes nowhere, and its clock and chain go
-    /// on. Whether a voice was in it.
+    /// Sends what the open microphone recorded, up to `most` samples of it.
+    /// Between sessions, and with nobody to hear it, the voice goes nowhere,
+    /// and its clock and chain go on. Whether a voice was in it.
     fn say(
         &mut self,
         t: &Target,
         talk: &talk::Talk,
-        frames: &mut audio::Reader,
+        (frames, most): (&mut audio::Reader, usize),
         up: bool,
         now: Instant,
     ) -> ResultWire<bool> {
-        let spoken = self.mixer.encode(frames, talk.hold(t, now), now);
+        let spoken = self.mixer.encode(frames, most, talk.hold(t, now), now);
         if let Some(meter) = t.meter.as_ref().filter(|_| !spoken.is_empty()) {
             meter.hear(self.mixer.level())
         }
@@ -1451,14 +1451,22 @@ pub(super) async fn run(
                 // The microphone and its chain run from the join on, and in
                 // push to talk between presses, where the key holds the gate.
                 // What they hear before anybody can be sent it goes nowhere.
+                // Settings that came while the call was busy may have muted
+                // it: they are taken up first, and it waits until then. It is
+                // read only as far as it was before they were looked for, so
+                // nothing it hears after a mute goes out, however late the
+                // call gets to either.
                 let now=Instant::now();
-                if !current.muted && let Some(frames)=devices.microphone(){
-                    if peer.say(&current,&talk,frames,session_up,now)?{active_voices.insert(String::new(),now);}
-                }else{
-                    peer.mixer.unfed();
+                let microphone=devices.microphone().filter(|_|!current.muted);
+                let recorded=microphone.as_ref().map_or(0,|frames|frames.available());
+                let changed=settings.has_changed().unwrap_or(true);
+                match microphone{
+                    _ if changed=>{}
+                    Some(frames)=>if peer.say(&current,&talk,(frames,recorded),session_up,now)?{active_voices.insert(String::new(),now);},
+                    None=>peer.mixer.unfed(),
                 }
                 if active{
-                    if session_up && !muted{peer.keep(now)?;}
+                    if session_up && !muted && !changed{peer.keep(now)?;}
                     if voice_tick.elapsed()>=Duration::from_millis(100){
                         voice_tick=Instant::now();
                         active_voices.retain(|id,t| (if id.is_empty(){talk.transmits(&current,now)}else{!deaf}) && t.elapsed()<Duration::from_millis(320));
@@ -1882,7 +1890,8 @@ mod tests {
                             .collect();
                         mic.write(&tone);
                         let talk = talk::Talk::default();
-                        peer.say(&seat, &talk, frames, true, now).unwrap();
+                        peer.say(&seat, &talk, (frames, usize::MAX), true, now)
+                            .unwrap();
                     } else {
                         let packet = peer
                             .mixer

@@ -143,6 +143,13 @@ pub(super) mod stand_in {
             all.filter(|into| into.is_read()).count()
         })
     }
+    /// How many samples the call has taken from the newest microphone.
+    pub fn taken() -> usize {
+        MICROPHONES.with_borrow(|open| {
+            let newest = open.as_ref().and_then(|open| open.last());
+            newest.map_or(0, ring::Writer::taken)
+        })
+    }
     /// What the open microphone hears next.
     pub fn say(samples: &[f32]) {
         MICROPHONES.with_borrow_mut(|open| {
@@ -770,30 +777,34 @@ impl Mixer {
         out.map(|pair| pair.map(|x| x.clamp(-1., 1.)))
     }
     /// Cleans and encodes what the microphone recorded since last asked,
-    /// 20 ms at a time; `held` is push to talk's hold on the gate. Too much
-    /// waiting, after the loop was held up, loses its oldest.
+    /// 20 ms at a time and `most` samples in all; `held` is push to talk's
+    /// hold on the gate. Too much waiting, after the loop was held up, loses
+    /// its oldest.
     pub fn encode(
         &mut self,
         frames: &mut ring::Reader,
+        most: usize,
         held: Option<bool>,
         now: Instant,
     ) -> Vec<Spoken> {
-        let waiting = frames.available();
+        let mut waiting = frames.available().min(most);
         if waiting > BACKLOG {
             let gone = waiting - BACKLOG;
             frames.read(gone, |_| {});
             self.dropped += gone as u64;
+            waiting = BACKLOG;
         }
         let mut spoken = vec![];
         let mut pcm = [0.; N];
-        while frames.available() >= N {
+        while waiting >= N {
             let mut i = 0;
             frames.read(N, |s| {
                 pcm[i] = s;
                 i += 1;
             });
+            waiting -= N;
             // When its last sample was recorded, by what is still waiting.
-            let after = Duration::from_micros(frames.available() as u64 * 1_000 / 48);
+            let after = Duration::from_micros(waiting as u64 * 1_000 / 48);
             let recorded = now.checked_sub(after).unwrap_or(now);
             let time = self.stamp(recorded);
             self.flowing = true;
@@ -974,7 +985,7 @@ impl Mixer {
     pub fn hear(&mut self, pcm: &[f32; N], held: Option<bool>, now: Instant) -> Vec<Spoken> {
         let (mut mic, mut frames) = ring::ring(48_000);
         mic.write(pcm);
-        self.encode(&mut frames, held, now)
+        self.encode(&mut frames, usize::MAX, held, now)
     }
     /// The next frame as the speaker would get it, with no soundboard or
     /// call sounds: voices alone, which are the same on both sides.
@@ -1251,21 +1262,34 @@ fn the_microphone_is_read_whole_and_timed_by_its_samples() {
     let times = |spoken: &[Spoken]| spoken.iter().map(|s| s.time).collect::<Vec<_>>();
     // All that waits goes, a frame apart in media time.
     mic.write(&[0.; 3 * N]);
-    let spoken = mix.encode(&mut frames, None, start);
+    let spoken = mix.encode(&mut frames, usize::MAX, None, start);
     assert_eq!(times(&spoken), [0, 960, 1920]);
     assert!(spoken.iter().all(|s| s.packet.is_some()));
     assert!(spoken[0].recorded < spoken[2].recorded && spoken[2].recorded == start);
     // Half a frame waits for the rest.
     mic.write(&[0.; N / 2]);
-    assert!(mix.encode(&mut frames, None, start + FRAME_TIME).is_empty());
+    assert!(
+        mix.encode(&mut frames, usize::MAX, None, start + FRAME_TIME)
+            .is_empty()
+    );
     // The loop was held up for a second: only the newest 100 ms go out,
     // timed as late as they were recorded.
     mic.write(&[0.; 48_000 - N / 2]);
-    let spoken = mix.encode(&mut frames, None, start + Duration::from_secs(1));
+    let spoken = mix.encode(
+        &mut frames,
+        usize::MAX,
+        None,
+        start + Duration::from_secs(1),
+    );
     assert_eq!(times(&spoken), [46_080, 47_040, 48_000, 48_960, 49_920]);
     // After two seconds muted the time moves on with the clock.
     mic.write(&[0.; N]);
-    let spoken = mix.encode(&mut frames, None, start + Duration::from_secs(3));
+    let spoken = mix.encode(
+        &mut frames,
+        usize::MAX,
+        None,
+        start + Duration::from_secs(3),
+    );
     assert_eq!(times(&spoken), [49_920 + 96_000]);
 }
 
@@ -1387,7 +1411,12 @@ fn sent_of(mix: &mut Mixer, pcm: &[f32], held: impl Fn(usize) -> Option<bool>) -
     let mut sent = vec![];
     for (i, frame) in pcm.as_chunks::<N>().0.iter().enumerate() {
         mic.write(frame);
-        sent.extend(mix.encode(&mut frames, held(i), start + i as u32 * FRAME_TIME));
+        sent.extend(mix.encode(
+            &mut frames,
+            usize::MAX,
+            held(i),
+            start + i as u32 * FRAME_TIME,
+        ));
     }
     sent
 }
@@ -1504,7 +1533,7 @@ fn an_open_microphone_that_gives_nothing_keeps_the_clock() {
     // comes after that, and the next follows on.
     for (ms, time) in [(550, 550 * 48), (570, 570 * 48)] {
         mic.write(&[0.; N]);
-        let spoken = mix.encode(&mut frames, None, at(ms));
+        let spoken = mix.encode(&mut frames, usize::MAX, None, at(ms));
         assert!(spoken.len() == 1 && spoken[0].time == time && spoken[0].packet.is_some());
     }
     // While it gives frames their own silence stands in; once it is gone
