@@ -289,6 +289,38 @@ fn the_newest_in_sight_is_asked_for_first_and_what_left_is_dropped() {
     assert!(!asked(&c).contains(&messages[118].as_str()));
     assert_eq!(wish().texts.len(), asked(&c).len());
 }
+#[test]
+fn a_choice_that_the_account_refused_is_put_back_and_told() {
+    let mut c = channel(&[CALL]);
+    let wish = turn_on_watched(&mut c, Choice::default(), false);
+    c.choose_translation(POLISH);
+    let action = c.take_action();
+    assert!(matches!(action, Some(Action::Translation(POLISH, false))));
+    assert_eq!(
+        (lines(&c)[0], wish().into),
+        (Line::Offered, Some(Language::Polish))
+    );
+    // What the account had before is no news.
+    c.translation_update(Update::Account(Choice::default(), false));
+    assert_eq!(c.translations.choice(), POLISH);
+    c.translation_update(Update::Saved(POLISH, false));
+    assert_eq!(
+        (c.translations.choice(), wish().into),
+        (Choice::default(), None)
+    );
+    assert_eq!(lines(&c), [Line::Nothing]);
+    c.choose_translation(POLISH);
+    c.translation_update(Update::Saved(POLISH, true));
+    c.translate_by_itself(true);
+    assert_eq!(lines(&c), [Line::Waiting]);
+    // Another language has another model, which may still have to come.
+    let english = Choice {
+        into: Language::English,
+        ..POLISH
+    };
+    c.choose_translation(english);
+    assert!(!c.translations.automatic() && c.translations.model() == Model::Checking);
+}
 /// Another server's scene begins with none of its own.
 #[test]
 fn the_translations_of_channels_outlive_a_change_of_server() {

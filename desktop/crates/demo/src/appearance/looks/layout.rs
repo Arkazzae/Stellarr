@@ -124,6 +124,44 @@ fn beside(r: &mut Rows, copy: &[(&str, Words)], wide: u32, tall: i32) -> Seat {
     }
     seat
 }
+/// A row that ends in a joined pill: of each choice how wide what it says
+/// is, in 64ths of a pixel, then what it is and its name.
+pub(in crate::appearance) fn pill_row(
+    r: &mut Rows,
+    copy: &[(&str, Words)],
+    choices: &[(i32, Target, &'static str)],
+) {
+    // 12 px at either side of a choice, and 6 on a phone.
+    let pad = px(if r.phone() { 12 } else { 24 });
+    let all: i32 = choices.iter().map(|choice| choice.0 + pad).sum();
+    let tall = if r.large() { 50 } else { 32 };
+    let Seat { at, rest } = beside(r, copy, snap(all) as u32 + 6, px(tall));
+    r.decor(Decor::Looks(at, Part::Track));
+    let room = at.width as i32 - 6;
+    let real = if snap(all) > room { px(room) } else { all };
+    // Its own end is the row's, but for a phone, where it begins the line.
+    let start = if r.phone() {
+        px(at.x + 3)
+    } else {
+        px(at.x + 3 + room) - real
+    };
+    let edge = |gone: i32| {
+        let part = i64::from(real) * i64::from(gone) / i64::from(all.max(1));
+        snap(start + part as i32)
+    };
+    let mut gone = 0;
+    for &(run, target, name) in choices {
+        let from = edge(gone);
+        gone += run + pad;
+        let cell = Rect::new(
+            from,
+            at.y + 3,
+            (edge(gone) - from).max(0) as u32,
+            at.height.saturating_sub(6),
+        );
+        r.control(Seat { at: cell, rest }, target, name);
+    }
+}
 /// How wide what stands there can be.
 fn beside_room(r: &Rows) -> u32 {
     if r.phone() {
@@ -330,38 +368,9 @@ impl ChatScene {
     }
     /// A row that ends in a joined pill.
     fn look_pill(&self, r: &mut Rows, copy: &[(&str, Words)], knobs: &[Knob]) {
-        // 12 px at either side of a choice, and 6 on a phone.
-        let pad = if r.phone() { 12 } else { 24 };
-        let wide = |knob: &Knob| choice_run(*knob) + px(pad);
-        let all: i32 = knobs.iter().map(wide).sum();
-        let tall = if r.large() { 50 } else { 32 };
-        let Seat { at, rest } = beside(r, copy, snap(all) as u32 + 6, px(tall));
-        r.decor(Decor::Looks(at, Part::Track));
-        let room = at.width as i32 - 6;
-        let real = if snap(all) > room { px(room) } else { all };
-        // Its own end is the row's, but for a phone, where it begins the line.
-        let start = if r.phone() {
-            px(at.x + 3)
-        } else {
-            px(at.x + 3 + room) - real
-        };
-        let edge = |gone: i32| {
-            let part = i64::from(real) * i64::from(gone) / i64::from(all.max(1));
-            snap(start + part as i32)
-        };
-        let mut gone = 0;
-        for knob in knobs {
-            let from = edge(gone);
-            gone += wide(knob);
-            let cell = Rect::new(
-                from,
-                at.y + 3,
-                (edge(gone) - from).max(0) as u32,
-                at.height.saturating_sub(6),
-            );
-            let cell = Seat { at: cell, rest };
-            r.control(cell, Target::Looks(*knob), choice_name(*knob));
-        }
+        let choice = |knob: &Knob| (choice_run(*knob), Target::Looks(*knob), choice_name(*knob));
+        let choices: Vec<_> = knobs.iter().map(choice).collect();
+        pill_row(r, copy, &choices)
     }
     /// A row that ends in buttons.
     fn look_buttons(&self, r: &mut Rows, copy: &[(&str, Words)], knobs: &[Knob]) {

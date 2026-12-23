@@ -1,5 +1,6 @@
 //! "Język", after the web's `LanguagePane.tsx`: a row for each language the
 //! app speaks. The chosen one shows what it changes, a date written its way.
+//! The translation of messages follows, in `languages/translation.rs`.
 use super::pane::{Decor, Item, Layout, Pane, Target};
 use super::rows::{NAME, Rows, SENTENCE, Seat, Words, px, snap};
 use super::*;
@@ -7,6 +8,10 @@ use crate::controls::State;
 use crate::language::Locale;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
+mod translation;
+pub(super) use translation::{Knob, Part, group, role};
+#[cfg(test)]
+mod tests;
 
 /// `.lang-name span`.
 const UNDER: Words = Words::new(13, 400, 160, DIM);
@@ -55,12 +60,23 @@ impl ChatScene {
         let (x, w) = r.inside();
         let foot = web!("language.interface.description");
         r.words(x + 3, w.saturating_sub(6), foot, SENTENCE.cut());
+        // The choice is the account's.
+        if self.live.is_some() {
+            r.skip(if r.phone() { 24 } else { 30 });
+            let title = web!("language.translation.title");
+            r.group(title, |r| self.translation_rows(r));
+        }
         r.done();
     }
     /// The arrows choose, as among the web's radio buttons.
     pub(super) fn language_event(&mut self, e: &Event) -> bool {
-        let (Some(Target::Language(from)), Event::Key(key)) = (self.appearance.focus, e) else {
+        let (Some(focus), Event::Key(key)) = (self.appearance.focus, e) else {
             return false;
+        };
+        let from = match focus {
+            Target::Language(from) => from,
+            Target::Translation(Knob::Into(from)) => return self.translation_key(from, *key),
+            _ => return false,
         };
         let Some(to) = rove(*key, from, ROWS.len()) else {
             return false;

@@ -86,7 +86,7 @@ impl Page {
             ),
             Self::Language => (
                 web!("settings.language.title"),
-                web!("language.interface.title"),
+                web!("settings.language.detail"),
                 "language",
             ),
             Self::Notifications => (

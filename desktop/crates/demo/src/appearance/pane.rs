@@ -14,6 +14,8 @@ pub(super) enum Target {
     Logout,
     Close,
     Language(usize),
+    /// A control of the translation of messages.
+    Translation(super::languages::Knob),
     /// A control of the appearance pane.
     Looks(super::looks::Knob),
     /// Display name, pronouns or bio on the profile pane.
@@ -88,6 +90,8 @@ pub(super) enum Decor {
     Voice(Rect, super::voice::Part),
     /// The same of the appearance pane.
     Looks(Rect, super::looks::Part),
+    /// And of the translation of messages.
+    Translation(Rect, super::languages::Part),
 }
 /// A part of a pane that stays in view beside the rest as it scrolls.
 pub(super) struct Pinned {
@@ -464,6 +468,10 @@ impl ChatScene {
             Decor::Looks(r, part) => {
                 self.paint_looks_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)
             }
+            Decor::Translation(r, part) => {
+                let r = Rect::new(r.x, r.y - dy, r.width, r.height);
+                self.paint_translation_part(s, r, *part)
+            }
         }
     }
     /// The button an item is, and whether it cannot be used now. What is
@@ -532,6 +540,7 @@ impl ChatScene {
             || self.paint_voice_item(s, item, state)
             || self.paint_looks_item(s, item, state)
             || self.paint_language_item(s, l, item, state)
+            || self.paint_translation_item(s, item, state)
             || self.paint_notification_item(s, item, hot)
         {
             return;

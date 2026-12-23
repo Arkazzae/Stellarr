@@ -56,6 +56,7 @@ fn group(target: Target) -> Option<Group> {
     Some(match target {
         Target::Nav(_) => (Role::Navigation, web!("settings.sections")),
         Target::Language(_) => (Role::RadioGroup, web!("language.interface.title")),
+        Target::Translation(knob) => return super::languages::group(knob),
         Target::Format(_) => (Role::Toolbar, web!("account.formatting")),
         Target::Voice(Voice::Talk(_)) => (Role::RadioGroup, web!("voice.inputMode")),
         Target::Voice(Voice::Noise(_)) => (Role::RadioGroup, web!("voice.noiseReduction")),
@@ -187,6 +188,7 @@ impl ChatScene {
                         }
                     }
                 }
+                Target::Translation(knob) => self.accessible_translation(node, knob),
                 Target::Voice(knob) => self.accessible_knob(node, knob),
                 Target::Looks(knob) => self.accessible_look(node, knob),
                 // Formatting waits while the bio shows as the card will.
@@ -251,6 +253,7 @@ impl ChatScene {
         }
         self.accessible_voice_status(tree, &l);
         self.accessible_looks_status(tree, &l);
+        self.accessible_translation_status(tree, &l);
     }
     /// What a control is to a screen reader, and its name where the sheet
     /// draws an icon or a box instead of words.
@@ -259,6 +262,7 @@ impl ChatScene {
         match target {
             Target::Nav(page) => (Role::Button, named(page.labels().0)),
             Target::Language(_) => (Role::RadioButton, label),
+            Target::Translation(knob) => (super::languages::role(knob), label),
             Target::Switch(_)
             | Target::Giphy
             | Target::Startup

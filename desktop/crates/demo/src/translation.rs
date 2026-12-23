@@ -145,6 +145,15 @@ fn worded(text: &str) -> bool {
 }
 
 impl Translations {
+    pub(crate) fn choice(&self) -> Choice {
+        self.choice
+    }
+    pub(crate) fn automatic(&self) -> bool {
+        self.automatic
+    }
+    pub(crate) fn model(&self) -> Model {
+        self.model
+    }
     fn memory(&self, row: &Row) -> &Memory {
         &self.memory[usize::from(row.private().is_some())]
     }
@@ -379,6 +388,38 @@ impl ChatScene {
         self.forget_private_translations();
     }
 
+    /// The person turns translation on or off, or takes another language.
+    pub(crate) fn choose_translation(&mut self, choice: Choice) {
+        let t = &mut self.translations;
+        // Another language needs a model of its own, so messages are not
+        // translated by themselves until that is turned on again.
+        if !t.adopt(choice, t.automatic && t.choice.into == choice.into) {
+            return;
+        }
+        t.saving = Some(choice);
+        // Turning it on is what asks for the model.
+        if choice.on {
+            t.fetch();
+            t.send();
+        }
+        self.action = Some(Action::Translation(choice, self.translations.automatic));
+        self.read_words_again(None, |_| true);
+        self.refresh();
+    }
+    /// The person has messages translated by themselves, or not.
+    pub(crate) fn translate_by_itself(&mut self, on: bool) {
+        let t = &mut self.translations;
+        if t.adopt(t.choice, on) {
+            self.action = Some(Action::TranslateByItself(t.automatic, t.choice.into));
+            self.read_words_again(None, |_| true);
+            self.refresh();
+        }
+    }
+    /// Asks for the model once more.
+    pub(crate) fn fetch_translation_model(&mut self) {
+        self.translations.fetch();
+        self.translations.send();
+    }
     /// Presses the button under the words of row `i`.
     pub(crate) fn turn_translation(&mut self, list: crate::select::List, i: usize) {
         let Some(row) = self.listed_row(list, i) else {

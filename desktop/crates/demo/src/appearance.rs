@@ -548,6 +548,10 @@ impl ChatScene {
                 self.action = Some(Action::Logout)
             }
             Language(i) => self.pick_locale(languages::ROWS[i]),
+            Translation(knob) => {
+                a.error = None;
+                self.translation_action(knob)
+            }
         }
     }
     /// Whether Tab stops at a control: not at one that is off, and of
@@ -555,6 +559,7 @@ impl ChatScene {
     fn tab_stop(&self, items: &[pane::Item], target: Target) -> bool {
         match target {
             Target::Language(_) => self.setting_active(target),
+            Target::Translation(knob) => self.translation_stop(knob),
             Target::Looks(knob) => self.look_stop(items, knob),
             Target::Voice(knob) => self.voice_stop(knob),
             // The bio's tools wait while it shows as the card will.

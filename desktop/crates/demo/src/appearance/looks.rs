@@ -20,6 +20,7 @@ mod stage;
 #[cfg(test)]
 mod tests;
 pub(super) use access::{group, role};
+pub(super) use layout::pill_row;
 pub(super) use paint::Part;
 use stage::Dress;
 
