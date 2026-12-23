@@ -2,7 +2,7 @@
 
 ## Install a release
 
-Releases are on the [Releases page](https://github.com/Arkazzae/Stellarr/releases) under `desktop-vX.Y.Z` tags, the first being `desktop-v0.1.0`. Each has a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP, a disk image for macOS, the sources of the FFmpeg they carry and of the AppImage's libfuse, and `SHA256SUMS`. The disk image is for Macs with Apple silicon; the other five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/docs/guide.md) covers sign-in, controls and optional plaintext storage.
+Releases are on the [Releases page](https://github.com/Arkazzae/Stellarr/releases) under `desktop-vX.Y.Z` tags, the first being `desktop-v0.1.0`. Each has a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP, a disk image for macOS from `desktop-v0.1.1` on, the sources of the FFmpeg they carry and of the AppImage's libfuse, and `SHA256SUMS`. The disk image is for Macs with Apple silicon; the other five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/docs/guide.md) covers sign-in, controls and optional plaintext storage.
 
 The AppImage, the Windows packages and the disk image are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
 
@@ -46,10 +46,10 @@ If FUSE is unavailable, run `./Stellarr-x86_64.AppImage --appimage-extract-and-r
 The deb and the rpm install Stellarr Desktop for every user of the computer, with a menu entry and the `stellarr-desktop` command. CI installs, starts and removes them on Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora 44 and 45, and openSUSE Tumbleweed and Leap 16.0. Check the file against `SHA256SUMS` as above, then install it with the package manager, which brings the libraries it needs:
 
 ```sh
-sudo apt install ./stellarr-desktop_0.1.0_amd64.deb        # Debian, Ubuntu
+sudo apt install ./stellarr-desktop_0.1.1_amd64.deb        # Debian, Ubuntu
 sudo rpm --import stellarr-packages.asc                     # Fedora, openSUSE, once
-sudo dnf install ./stellarr-desktop-0.1.0-1.x86_64.rpm      # Fedora
-sudo zypper install ./stellarr-desktop-0.1.0-1.x86_64.rpm   # openSUSE
+sudo dnf install ./stellarr-desktop-0.1.1-1.x86_64.rpm      # Fedora
+sudo zypper install ./stellarr-desktop-0.1.1-1.x86_64.rpm   # openSUSE
 ```
 
 A release without `stellarr-packages.asc` has an unsigned rpm. Once its digest matches, install it with `sudo dnf install --nogpgcheck ./…` or `sudo zypper install --allow-unsigned-rpm ./…`.

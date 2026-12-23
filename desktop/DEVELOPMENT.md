@@ -152,4 +152,4 @@ The first two time the scene and its CPU drawing, the third the history of a cha
 
 ## Documents
 
-[releases/](releases/0.1.0.md) and the [client guide](docs/guide.md) are for people who use the app. The rest of [docs](docs/parity.md) is for people who change it. When a change alters what a person sees, correct the guide and, where the web client behaves differently, the [parity table](docs/parity.md) in the same change. Buttons are named in the documents by their Polish labels, in bold. Most subject documents are in English and a few in Polish; keep each in its language.
+[releases/](releases/0.1.1.md) and the [client guide](docs/guide.md) are for people who use the app. The rest of [docs](docs/parity.md) is for people who change it. When a change alters what a person sees, correct the guide and, where the web client behaves differently, the [parity table](docs/parity.md) in the same change. Buttons are named in the documents by their Polish labels, in bold. Most subject documents are in English and a few in Polish; keep each in its language.
