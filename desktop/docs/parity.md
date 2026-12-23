@@ -101,6 +101,7 @@ Known differences:
 - A Vimeo link opens in the browser instead of playing in its card: Vimeo sends its films in H.264, which the engine does not play.
 - A YouTube video kept only in H.264, as some live streams are, shows YouTube's own message in its card.
 - On Ubuntu 24.04 and later the AppImage opens YouTube videos in the browser, as the system refuses it the engine's sandbox; the deb plays them.
+- A YouTube player takes a finger as a mouse. A tap clicks, but a push does not move along the film: over a card it scrolls the messages.
 - Sound over 25 MiB and a video over 100 MiB, or over 64 MiB in an encrypted message, stay files to download. The web plays them at any size.
 - A video's pictures are at most 960 px a side at 30 a second, also over the whole window. The web shows them as they are.
 - HEVC plays only where the system has an FFmpeg that reads it. The web leaves it to the browser, and some play it.
