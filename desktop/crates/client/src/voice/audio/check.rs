@@ -106,7 +106,7 @@ fn open(device: Option<String>, shared: &Shared) -> Result<(Source, Flag), Troub
                         Trouble::Failed
                     });
             }
-            Ok(Answer::Listed(_)) => {}
+            Ok(Answer::Listed(_) | Answer::Unlisted) => {}
             Err(RecvTimeoutError::Timeout) if !shared.stopped() => {}
             Err(_) => {
                 wanted.store(false, Ordering::Release);

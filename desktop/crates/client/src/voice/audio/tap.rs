@@ -310,7 +310,7 @@ fn device(name: Option<&str>, failed: Flag) -> Option<Device> {
     DEVICES.open(ask, &answer);
     match answers.recv().ok()? {
         Answer::Opened { opened, .. } => Some(Box::new(opened?.speaker()?)),
-        Answer::Listed(_) => None,
+        Answer::Listed(_) | Answer::Unlisted => None,
     }
 }
 

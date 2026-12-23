@@ -1,4 +1,5 @@
-//! A microphone or a speaker of the system, found and opened through CPAL.
+//! A microphone or a speaker of the system, found and opened: through the
+//! sound server on Linux where there is one, and through CPAL otherwise.
 use super::{DEVICE, Flag, ResultWire, failing};
 use cpal::{
     Device, FromSample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig,
@@ -20,19 +21,39 @@ pub(in crate::voice) trait Records: Send + 'static {
 }
 
 /// An open stream, which closes when dropped.
-pub(in crate::voice) use cpal::Stream;
+pub(in crate::voice) enum Stream {
+    Cpal {
+        _stream: cpal::Stream,
+    },
+    #[cfg(target_os = "linux")]
+    Server {
+        _stream: super::pulse::Stream,
+    },
+}
 
 /// A device ready to be opened, and the form its sound takes.
 pub(in crate::voice) struct Port {
-    dev: Device,
-    config: SupportedStreamConfig,
+    way: Way,
     pub rate: u32,
     pub channels: usize,
+}
+enum Way {
+    Cpal(Device, SupportedStreamConfig),
+    #[cfg(target_os = "linux")]
+    Server(Option<String>),
 }
 impl Port {
     /// A device by name, or the system's, in its default form. `denied` is
     /// raised when the system keeps it from the app.
     pub fn find(name: Option<&str>, input: bool, denied: &Flag) -> ResultWire<Self> {
+        #[cfg(target_os = "linux")]
+        if super::pulse::reached() {
+            return Ok(Self {
+                way: Way::Server(name.map(str::to_owned)),
+                rate: super::pulse::RATE,
+                channels: super::pulse::CHANNELS,
+            });
+        }
         let host = cpal::default_host();
         let named = |d: &Device| d.name().is_ok_and(|n| Some(n.as_str()) == name);
         let dev = match (name, input) {
@@ -53,8 +74,7 @@ impl Port {
             return Err(DEVICE);
         }
         Ok(Self {
-            dev,
-            config,
+            way: Way::Cpal(dev, config),
             rate,
             channels,
         })
@@ -62,27 +82,49 @@ impl Port {
     /// Starts it as a speaker that plays what `from` fills. `failed` is
     /// raised when the stream breaks off.
     pub fn play(self, from: impl Plays, failed: Flag) -> ResultWire<Stream> {
-        let stream = match self.config.sample_format() {
+        let (dev, config) = match self.way {
+            Way::Cpal(dev, config) => (dev, config),
+            #[cfg(target_os = "linux")]
+            Way::Server(name) => {
+                let mut from = from;
+                let plays = super::pulse::Sound::Plays(Box::new(move |data, latency| {
+                    from.fill(data, latency)
+                }));
+                let _stream = super::pulse::open(name.as_deref(), plays, failed).ok_or(DEVICE)?;
+                return Ok(Stream::Server { _stream });
+            }
+        };
+        let _stream = match config.sample_format() {
             SampleFormat::F32 => playing::<f32, _>,
             SampleFormat::I16 => playing::<i16, _>,
             SampleFormat::U16 => playing::<u16, _>,
             SampleFormat::I32 => playing::<i32, _>,
             _ => return Err(DEVICE),
-        }(&self.dev, &self.config.config(), from, failed)?;
-        stream.play().map_err(|_| DEVICE)?;
-        Ok(stream)
+        }(&dev, &config.config(), from, failed)?;
+        _stream.play().map_err(|_| DEVICE)?;
+        Ok(Stream::Cpal { _stream })
     }
     /// Starts it as a microphone that `to` listens to. `denied` is as above.
     pub fn record(self, to: impl Records, failed: Flag, denied: &Flag) -> ResultWire<Stream> {
-        let stream = match self.config.sample_format() {
+        let (dev, config) = match self.way {
+            Way::Cpal(dev, config) => (dev, config),
+            #[cfg(target_os = "linux")]
+            Way::Server(name) => {
+                let mut to = to;
+                let records = super::pulse::Sound::Records(Box::new(move |data| to.take(data)));
+                let _stream = super::pulse::open(name.as_deref(), records, failed).ok_or(DEVICE)?;
+                return Ok(Stream::Server { _stream });
+            }
+        };
+        let _stream = match config.sample_format() {
             SampleFormat::F32 => recording::<f32, _>,
             SampleFormat::I16 => recording::<i16, _>,
             SampleFormat::U16 => recording::<u16, _>,
             SampleFormat::I32 => recording::<i32, _>,
             _ => return Err(DEVICE),
-        }(&self.dev, &self.config.config(), to, failed, denied)?;
-        stream.play().map_err(failing(denied))?;
-        Ok(stream)
+        }(&dev, &config.config(), to, failed, denied)?;
+        _stream.play().map_err(failing(denied))?;
+        Ok(Stream::Cpal { _stream })
     }
 }
 
@@ -91,7 +133,7 @@ fn playing<T: SizedSample + FromSample<f32>, P: Plays>(
     config: &StreamConfig,
     mut from: P,
     failed: Flag,
-) -> ResultWire<Stream> {
+) -> ResultWire<cpal::Stream> {
     dev.build_output_stream(
         config,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
@@ -109,7 +151,7 @@ fn recording<T: SizedSample, R: Records>(
     mut to: R,
     failed: Flag,
     denied: &Flag,
-) -> ResultWire<Stream>
+) -> ResultWire<cpal::Stream>
 where
     f32: FromSample<T>,
 {

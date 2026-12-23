@@ -125,17 +125,24 @@ impl<S> Side<S> {
         }
         ended
     }
-    /// The devices now plugged in, sorted, and the system's own.
+    /// The devices now plugged in, sorted, and the system's own. `steered`
+    /// where the system itself moves a stream along with its own device, as a
+    /// sound server on Linux does: opening it again would only break it off.
     pub fn inventory(
         &mut self,
         names: Vec<String>,
         system: Option<String>,
+        steered: bool,
         ask: Ask<'_>,
         changes: &mut Vec<Fallback>,
     ) {
-        let moved = self.system.as_ref().is_some_and(|s| *s != system);
+        let moved = !steered && self.system.as_ref().is_some_and(|s| *s != system);
         self.system = Some(system);
-        let mut step = self.route.inventory(names);
+        let mut step = if steered {
+            self.route.steered(names)
+        } else {
+            self.route.inventory(names)
+        };
         if step.open.is_none() && moved && self.stream.is_some() && self.route.chosen().is_none() {
             step = self.route.choose(None);
         }
@@ -200,6 +207,8 @@ mod tests {
         plugged: HashSet<Option<String>>,
         /// The system keeps what is not plugged in from the app.
         refuses: bool,
+        /// The system moves streams along with its own device.
+        steers: bool,
         asked: VecDeque<Request>,
         opened: Vec<(Option<String>, Flag)>,
     }
@@ -443,9 +452,49 @@ mod tests {
         ) {
             let names = names.iter().map(|n| n.to_string()).collect();
             let system = system.map(str::to_string);
-            side.inventory(names, system, &mut |r| self.asked.push_back(r), changes);
+            let mut ask = |r| self.asked.push_back(r);
+            side.inventory(names, system, self.steers, &mut ask, changes);
             self.answer(side, Instant::now(), changes);
         }
+    }
+
+    #[test]
+    fn a_system_that_moves_streams_itself_is_left_to_it() {
+        let t = Instant::now();
+        let mut host = Host::with(&[None, Some("USB")]);
+        host.steers = true;
+        let mut speaker = Side::<()>::new(Route::speaker(None));
+        let mut changes = vec![];
+        host.keep(&mut speaker, true, t, &mut changes);
+        // Neither another device of the system's own nor one plugged in
+        // breaks the stream off, which has gone along by itself.
+        for (names, system) in [
+            (&["Built-in"][..], "Built-in"),
+            (&["Built-in", "Dock"], "Dock"),
+            (&["Dock"], "Dock"),
+        ] {
+            host.inventory(&mut speaker, names, Some(system), &mut changes);
+        }
+        assert_eq!((host.opened.len(), changes.len()), (1, 0));
+        // A chosen one that goes gives way as anywhere.
+        speaker.choose(Some("USB".into()));
+        host.keep(&mut speaker, false, t, &mut changes);
+        host.inventory(&mut speaker, &["Dock", "USB"], Some("Dock"), &mut changes);
+        assert_eq!((host.opened.len(), changes.len()), (2, 0));
+        host.inventory(&mut speaker, &["Dock"], Some("Dock"), &mut changes);
+        assert_eq!(
+            (host.last(), &changes[..]),
+            (Some(None), &[Fallback::Switched][..])
+        );
+        // With nothing open a device plugged in is tried at once.
+        host.unplug(None);
+        let later = t + Duration::from_secs(30);
+        host.keep(&mut speaker, false, later, &mut changes);
+        assert!(speaker.stream.is_none());
+        host.plugged.insert(None);
+        host.inventory(&mut speaker, &["Dock", "USB"], Some("Dock"), &mut changes);
+        assert!(speaker.stream.is_some());
+        assert_eq!(changes[1..], [Fallback::Unavailable, Fallback::Back]);
     }
 
     #[test]
@@ -462,7 +511,8 @@ mod tests {
         // the stream it leaves closes before the next is asked for.
         let mut asked = VecDeque::new();
         let (names, system) = (vec!["Built-in".to_string()], Some("Dock".to_string()));
-        speaker.inventory(names, system, &mut |r| asked.push_back(r), &mut changes);
+        let mut ask = |r| asked.push_back(r);
+        speaker.inventory(names, system, false, &mut ask, &mut changes);
         assert!(speaker.stream.is_none() && asked.len() == 1);
         host.asked = asked;
         host.answer(&mut speaker, t, &mut changes);

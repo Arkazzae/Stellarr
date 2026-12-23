@@ -1,4 +1,4 @@
-//! CPAL streams for negotiated calls and explicit local capture. Audio callbacks
+//! Audio streams for negotiated calls and explicit local capture. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
 #[cfg(target_os = "linux")]
 mod cards;
@@ -10,6 +10,8 @@ pub mod player;
 mod plugged;
 mod port;
 mod processing;
+#[cfg(target_os = "linux")]
+mod pulse;
 mod ring;
 mod share;
 mod side;
@@ -28,6 +30,8 @@ use super::{
     },
 };
 use opener::{Answer, Ask, Opened, Request};
+#[cfg(target_os = "linux")]
+pub(super) use plugged::watched;
 pub(super) use plugged::{Known, Listing, plugged, tidy};
 #[cfg(test)]
 pub(super) use processing::room_then_voice;
@@ -230,15 +234,22 @@ impl Devices {
                 Answer::Listed(Listing {
                     names: [inputs, outputs],
                     defaults: [input, output],
-                    ..
+                    known,
                 }) => {
+                    let steered = known.server;
                     let mut ask = asking(answer, true);
                     self.microphone
-                        .inventory(inputs, input, &mut ask, &mut changes);
+                        .inventory(inputs, input, steered, &mut ask, &mut changes);
                     let mut ask = asking(answer, false);
-                    self.speaker
-                        .inventory(outputs, output, &mut ask, &mut speaker_changes);
+                    self.speaker.inventory(
+                        outputs,
+                        output,
+                        steered,
+                        &mut ask,
+                        &mut speaker_changes,
+                    );
                 }
+                Answer::Unlisted => {}
             }
         }
         self.changes
@@ -298,14 +309,22 @@ fn start(name: Option<&str>, samples: Samples, failed: Flag) -> ResultWire<port:
         return Err(DEVICE);
     }
     let denied = Flag::default();
-    let port = port::Port::find(name, true, &denied)?;
-    let queued = Queued {
-        samples,
-        rate: port.rate,
-        channels: port.channels,
-        phase: 0,
+    let open = |name| {
+        let port = port::Port::find(name, true, &denied)?;
+        let queued = Queued {
+            samples: samples.clone(),
+            rate: port.rate,
+            channels: port.channels,
+            phase: 0,
+        };
+        port.record(queued, failed.clone(), &denied)
     };
-    port.record(queued, failed, &denied)
+    // The first Linux release kept a choice under a name of ALSA's, which is
+    // no device of the sound server's.
+    open(name).or_else(|fault| match name {
+        Some(_) if cfg!(target_os = "linux") => open(None),
+        _ => Err(fault),
+    })
 }
 /// A microphone's first channel on its way into a queue, as many samples as
 /// 48 kHz takes.

@@ -240,6 +240,16 @@ impl Route {
         }
     }
 
+    /// The same where the system itself moves a stream along with its own
+    /// device: one open on that is left alone.
+    pub fn steered(&mut self, names: Vec<String>) -> Step {
+        if matches!(self.state, State::Open { device: None, .. }) {
+            self.known = Some(names);
+            return Step::default();
+        }
+        self.inventory(names)
+    }
+
     /// Tries again once a pause is over.
     pub fn tick(&mut self, now: Instant) -> Step {
         match self.state {

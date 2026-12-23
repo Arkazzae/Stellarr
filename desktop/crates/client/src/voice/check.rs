@@ -56,9 +56,16 @@ const EVERY: Duration = Duration::from_secs(2);
 const CAMERAS: u32 = 5;
 
 /// The hardware's own marks, where listing the devices is dear: ALSA lists
-/// one only by opening it. None where the list itself is asked for.
+/// one only by opening it. A sound server's list is among them, as its
+/// devices also change without the hardware. None where the list itself is
+/// asked for.
+#[cfg(not(target_os = "linux"))]
 fn hardware() -> Option<Vec<String>> {
-    cfg!(target_os = "linux").then(|| {
+    None
+}
+#[cfg(target_os = "linux")]
+fn hardware() -> Option<Vec<String>> {
+    Some({
         let mut marks: Vec<String> = ["/dev", "/dev/snd"]
             .into_iter()
             .filter_map(|dir| std::fs::read_dir(dir).ok())
@@ -68,6 +75,7 @@ fn hardware() -> Option<Vec<String>> {
             .filter(|path| path.starts_with("/dev/video") || path.starts_with("/dev/snd/"))
             .collect();
         marks.sort();
+        marks.extend(audio::watched().map(|listing| format!("{listing:?}")));
         marks
     })
 }
@@ -449,8 +457,8 @@ impl Controller {
             ..Default::default()
         });
     }
-    /// What the devices staged last are shown as, by name, where Linux tells
-    /// the two apart.
+    /// What the devices staged last are shown as, by name, where a sound
+    /// server of Linux tells the two apart.
     #[cfg(feature = "fixtures")]
     pub fn stage_labels(&mut self, kind: DeviceKind, labels: &[(&str, &str)]) {
         let mut choices = self.choices.clone().unwrap_or_default();

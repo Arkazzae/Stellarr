@@ -41,7 +41,8 @@ impl Choices {
         Self::with_cameras(video::cameras())
     }
     /// The audio devices as they are now, beside cameras listed before:
-    /// listing those can take seconds. None where Linux cannot say.
+    /// listing those can take seconds. None while Linux's sound server is on
+    /// its way back.
     pub(super) fn with_cameras(mut cameras: Vec<String>) -> Option<Self> {
         let sound = audio::plugged();
         let audio::Listing {
@@ -86,11 +87,17 @@ impl Controller {
         self.tx.is_closed() || cfg!(any(windows, target_os = "linux", target_os = "macos"))
     }
     /// The devices listed last: the name each is chosen by, and its label.
+    /// One the system knows to have nothing plugged in is left out, unless it
+    /// is the chosen one.
     pub fn devices(&self, kind: DeviceKind) -> Vec<(&str, &str)> {
         let Some(choices) = &self.choices else {
             return vec![];
         };
-        let names = choices.names[kind as usize].iter();
+        let unplugged = choices.known.unplugged.get(kind as usize);
+        let offered = |name: &&String| {
+            unplugged.is_none_or(|u| !u.contains(name)) || self.chosen_device(kind) == Some(name)
+        };
+        let names = choices.names[kind as usize].iter().filter(offered);
         names
             .map(|n| (n.as_str(), choices.label(kind, n)))
             .collect()
@@ -155,6 +162,7 @@ impl Controller {
     /// The devices plugged in now. A chosen one that went away is forgotten
     /// for the system's, as on the web; in a call its own switch says so.
     pub(super) fn listed(&mut self, next: Choices) {
+        let whole = next.known.server;
         let before = self.choices.replace(next);
         let kinds = [
             DeviceKind::Microphone,
@@ -174,8 +182,12 @@ impl Controller {
             };
             let has = |c: &Choices| c.names[kind as usize].contains(&name);
             // ALSA leaves out a device that something else holds, so there
-            // only one that was listed can be said to have gone.
-            let known = !cfg!(target_os = "linux") || before.as_ref().is_some_and(has);
+            // only one that was listed can be said to have gone. A sound
+            // server lists all: a name it does not know, as ALSA's own that
+            // the first release kept, is no device.
+            let known = !cfg!(target_os = "linux")
+                || whole && kind != DeviceKind::Camera
+                || before.as_ref().is_some_and(has);
             if known && !self.choices.as_ref().is_some_and(has) {
                 self.choose_device(kind, None);
             }
@@ -327,14 +339,15 @@ fn menus_choose_listed_parameters_within_range() {
 mod tests {
     use super::*;
 
-    const HEADSET: &str = "sysdefault:CARD=Headset";
-    const SCREEN: &str = "hdmi:CARD=NVidia,DEV=0";
+    const HEADSET: &str = "alsa_output.usb-Headset.analog-stereo";
+    const SCREEN: &str = "alsa_output.pci-0000_0a_00.1.hdmi-stereo";
 
     fn beside_a_call() -> Controller {
         fresh_controller(vec![], HashMap::new()).0
     }
-    /// Two speakers, one shown as `headset`.
-    fn told(headset: &str) -> Choices {
+    /// What a sound server says of two speakers, the screen's own switched
+    /// off or its cable pulled where `dark`.
+    fn served(headset: &str, dark: bool) -> Choices {
         let labels = [(HEADSET, headset), (SCREEN, "Screen (HDMI)")];
         let labels = labels.map(|(name, label)| (name.to_string(), label.to_string()));
         Choices {
@@ -342,30 +355,65 @@ mod tests {
             defaults: [None, Some(HEADSET.into())],
             known: audio::Known {
                 labels: [Default::default(), labels.into()],
+                unplugged: [vec![], dark.then(|| SCREEN.into()).into_iter().collect()],
+                server: true,
             },
         }
     }
 
     #[test]
-    fn the_label_is_kept_with_the_choice_and_follows_the_systems() {
+    fn a_device_is_read_by_its_label_and_chosen_by_its_name() {
         let mut v = beside_a_call();
-        v.listed(told("USB Headset"));
+        v.listed(served("USB Headset", true));
         let speaker = DeviceKind::Speaker;
-        assert_eq!(v.devices(speaker)[0], (HEADSET, "USB Headset"));
+        assert_eq!(v.devices(speaker), [(HEADSET, "USB Headset")]);
         assert_eq!(v.system_device(speaker), Some("USB Headset"));
         assert_eq!(v.chosen_label(speaker), None);
-        v.choose_device(speaker, Some(HEADSET));
+        // The screen's socket is empty, and it is offered once it is not.
+        v.listed(served("USB Headset", false));
+        v.choose_device(speaker, Some(SCREEN));
+        assert_eq!(v.chosen_label(speaker), Some("Screen (HDMI)"));
+        // Chosen, it stays on the list with its cable pulled.
+        v.listed(served("USB Headset", true));
+        assert_eq!(v.chosen_device(speaker), Some(SCREEN));
+        assert_eq!(v.devices(speaker).len(), 2);
+        v.choose_device(speaker, None);
+        assert_eq!(v.devices(speaker).len(), 1);
+        assert_eq!(v.chosen_label(speaker), None);
+    }
+
+    #[test]
+    fn the_label_is_kept_with_the_choice_and_follows_the_systems() {
+        let mut v = beside_a_call();
+        v.listed(served("USB Headset", false));
+        v.choose_device(DeviceKind::Speaker, Some(HEADSET));
         let kept = v.keeper.settings().0;
         assert_eq!(kept.devices[1].as_deref(), Some(HEADSET));
         assert_eq!(kept.labels[1].as_deref(), Some("USB Headset"));
         // At the next start it is read before any device has been listed.
         let mut next = beside_a_call();
         next.adopt(kept);
-        assert_eq!(next.chosen_label(speaker), Some("USB Headset"));
+        assert_eq!(next.chosen_label(DeviceKind::Speaker), Some("USB Headset"));
         // Somebody renames it in the system's own settings.
-        next.listed(told("Office"));
-        assert_eq!(next.chosen_label(speaker), Some("Office"));
+        next.listed(served("Office", false));
+        assert_eq!(next.chosen_label(DeviceKind::Speaker), Some("Office"));
         let kept = next.keeper.settings().0;
         assert_eq!(kept.labels[1].as_deref(), Some("Office"));
+    }
+
+    #[test]
+    fn a_choice_the_sound_server_does_not_know_gives_way_to_the_systems() {
+        for old in ["front:CARD=Generic,DEV=0", "pipewire", "default"] {
+            let mut v = beside_a_call();
+            v.choose_device(DeviceKind::Speaker, Some(old));
+            v.choose_device(DeviceKind::Camera, Some("/dev/video0"));
+            v.listed(served("USB Headset", false));
+            assert_eq!(v.chosen_device(DeviceKind::Speaker), None, "{old}");
+            assert_eq!(v.keeper.settings().0.devices[1], None);
+            // It knows nothing of cameras, which are gone only once they
+            // were there.
+            let camera = v.chosen_device(DeviceKind::Camera);
+            assert_eq!(camera.is_some(), cfg!(target_os = "linux"));
+        }
     }
 }

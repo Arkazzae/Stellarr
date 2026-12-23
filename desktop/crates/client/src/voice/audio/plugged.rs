@@ -1,12 +1,13 @@
 //! The microphones and speakers plugged in, and what a person reads for
 //! each. Windows and macOS name a device as they show it themselves. On
-//! Linux ALSA's list is tidied into real devices.
+//! Linux a sound server tells of its devices by a name that lasts and a
+//! description to read; without one ALSA's list is tidied into real devices.
 use std::collections::BTreeMap;
 
 /// The most devices of a kind taken from the system.
-const MOST: usize = 128;
+pub(super) const MOST: usize = 128;
 /// A device's name is shorter than this.
-const NAME: usize = 512;
+pub(super) const NAME: usize = 512;
 
 /// The devices plugged in, microphones then speakers, by the name each is
 /// opened by, and the system's own of each.
@@ -21,11 +22,20 @@ pub(in crate::voice) struct Listing {
 pub(in crate::voice) struct Known {
     /// What a device is shown as, where that is not its name.
     pub labels: [BTreeMap<String, String>; 2],
+    /// Devices whose sockets are all empty, by the system's own word.
+    pub unplugged: [Vec<String>; 2],
+    /// A sound server told all this. It leaves no device out for being busy,
+    /// and moves a stream on the system's route to another device by itself.
+    pub server: bool,
 }
 
 /// Lists the devices, or none when the system cannot say just now, which is
 /// not the same as having none.
 pub(in crate::voice) fn plugged() -> Option<Listing> {
+    #[cfg(target_os = "linux")]
+    if super::pulse::reached() {
+        return super::pulse::list();
+    }
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
     let name = |device: Option<cpal::Device>| device.and_then(|d| d.name().ok());
@@ -43,6 +53,16 @@ pub(in crate::voice) fn plugged() -> Option<Listing> {
     #[cfg(target_os = "linux")]
     let listing = super::cards::tidied(listing);
     Some(listing)
+}
+/// The same as often as every other second, and so only where listing is
+/// cheap: ALSA lists a device by opening it, which can take it from whoever
+/// plays on it for a moment.
+pub(in crate::voice) fn watched() -> Option<Listing> {
+    #[cfg(target_os = "linux")]
+    if !super::pulse::reached() {
+        return None;
+    }
+    plugged()
 }
 
 /// The names of `devices` as CPAL gives them.

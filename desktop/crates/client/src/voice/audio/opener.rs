@@ -8,7 +8,7 @@
 //! call in turn, so one call's devices close before the next call's open.
 use super::{
     Flag,
-    plugged::{Listing, plugged, tidy},
+    plugged::{Listing, tidy, watched},
     port::{Port, Stream},
     sink::Sink,
     source::Source,
@@ -26,15 +26,8 @@ use std::{
 };
 
 /// How often the devices are listed while a call watches them, to follow
-/// devices plugged in or out. Not on Linux: ALSA lists a device only by
-/// opening it, which can take it from the sound server for a moment, and
-/// the sound server moves a stream on the system's route to a new device
-/// itself; a device unplugged there shows as its stream's error.
-const EVERY: Option<Duration> = if cfg!(target_os = "linux") {
-    None
-} else {
-    Some(Duration::from_secs(2))
-};
+/// devices plugged in or out.
+const EVERY: Duration = Duration::from_secs(2);
 
 /// An open a call asks for.
 pub(in crate::voice) struct Request {
@@ -68,6 +61,9 @@ pub(in crate::voice) enum Answer<O> {
         opened: Option<O>,
     },
     Listed(Listing),
+    /// The system could not list them just now. Said so that a call that is
+    /// gone is noticed.
+    Unlisted,
 }
 
 /// What a call is handed for an open device.
@@ -139,8 +135,8 @@ pub(in crate::voice) struct Opener<O, M> {
     jobs: Mutex<Option<Sender<Job<O>>>>,
     /// Makes the backend, on the thread itself.
     make: M,
-    /// How often devices are listed for a call that watches them, if at all.
-    every: Option<Duration>,
+    /// How often devices are listed for a call that watches them.
+    every: Duration,
     ids: AtomicU64,
 }
 
@@ -199,7 +195,7 @@ fn with_leave<O: Send + 'static>(
 }
 
 impl<O, M> Opener<O, M> {
-    pub const fn new(make: M, every: Option<Duration>) -> Self {
+    pub const fn new(make: M, every: Duration) -> Self {
         Self {
             jobs: Mutex::new(None),
             make,
@@ -251,9 +247,7 @@ where
     /// Lists the devices on `answer` every little while, for as long as it
     /// is answered. The first list is sent at once.
     pub fn watch(&self, answer: &Sender<Answer<O>>) {
-        if self.every.is_some()
-            && let Some(jobs) = self.jobs()
-        {
+        if let Some(jobs) = self.jobs() {
             let _ = jobs.send(Job::Watch(answer.clone()));
         }
     }
@@ -285,42 +279,43 @@ struct Holding<S> {
 
 /// Opens and closes in the order asked, and lists the devices for the
 /// calls that watch them while nothing waits, until nothing can ask any more.
-fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>, every: Option<Duration>) {
+fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>, every: Duration) {
     let mut held: Vec<Holding<B::Stream>> = Vec::new();
     let mut watchers: Vec<Sender<Answer<B::Opened>>> = Vec::new();
     let mut due = Instant::now();
     loop {
-        let job = match every {
-            Some(every) if !watchers.is_empty() => {
-                match jobs.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                    Ok(job) => job,
-                    Err(RecvTimeoutError::Timeout) => {
-                        due = Instant::now() + every;
-                        let Ok(Some(mut listing)) =
-                            catch_unwind(AssertUnwindSafe(|| backend.list()))
-                        else {
-                            continue;
-                        };
-                        // A device held open is plugged in, though a busy one
-                        // may not be listed.
+        let job = if watchers.is_empty() {
+            match jobs.recv() {
+                Ok(job) => job,
+                Err(_) => break,
+            }
+        } else {
+            match jobs.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(job) => job,
+                Err(RecvTimeoutError::Timeout) => {
+                    due = Instant::now() + every;
+                    let Ok(Some(mut listing)) = catch_unwind(AssertUnwindSafe(|| backend.list()))
+                    else {
+                        watchers.retain(|w| w.send(Answer::Unlisted).is_ok());
+                        continue;
+                    };
+                    // A device held open is plugged in, though a busy one may
+                    // not be listed. A sound server lists the busy ones too.
+                    if !listing.known.server {
                         for Holding { input, device, .. } in &held {
                             if let Some(name) = device {
                                 listing.names[usize::from(!*input)].push(name.clone());
                             }
                         }
-                        listing.names.iter_mut().for_each(tidy);
-                        // Sent every time, so a call that is gone is noticed
-                        // and the listing stops with the last one.
-                        watchers.retain(|w| w.send(Answer::Listed(listing.clone())).is_ok());
-                        continue;
                     }
-                    Err(RecvTimeoutError::Disconnected) => break,
+                    listing.names.iter_mut().for_each(tidy);
+                    // Sent every time, so a call that is gone is noticed and
+                    // the listing stops with the last one.
+                    watchers.retain(|w| w.send(Answer::Listed(listing.clone())).is_ok());
+                    continue;
                 }
+                Err(RecvTimeoutError::Disconnected) => break,
             }
-            _ => match jobs.recv() {
-                Ok(job) => job,
-                Err(_) => break,
-            },
         };
         match job {
             Job::Open {
@@ -387,7 +382,7 @@ impl Backend for Hardware {
         }
     }
     fn list(&mut self) -> Option<Listing> {
-        plugged()
+        watched()
     }
 }
 
@@ -462,7 +457,7 @@ mod tests {
     }
 
     fn opener(world: World) -> Opener<(String, Held), impl Fn() -> Fake + Clone + Send> {
-        Opener::new(move || Fake(world.clone()), Some(Duration::from_millis(5)))
+        Opener::new(move || Fake(world.clone()), Duration::from_millis(5))
     }
 
     fn ask(device: Option<&str>, ticket: u64) -> Ask {
@@ -482,7 +477,7 @@ mod tests {
     fn opened(answer: Answer<(String, Held)>) -> (u64, Option<(String, Held)>) {
         match answer {
             Answer::Opened { ticket, opened, .. } => (ticket, opened),
-            Answer::Listed(_) => panic!("listed unasked"),
+            Answer::Listed(_) | Answer::Unlisted => panic!("listed unasked"),
         }
     }
 
@@ -612,6 +607,7 @@ mod tests {
             match answers.recv_timeout(Duration::from_secs(10)).unwrap() {
                 Answer::Listed(listing) => return listing,
                 Answer::Opened { opened, .. } => kept.extend(opened),
+                Answer::Unlisted => {}
             }
         }
     }
@@ -641,7 +637,7 @@ mod tests {
         };
         assert_eq!(with_usb.names[0], names(&["Built-in", "USB"]));
         assert_eq!(with_usb.names[1], names(&["Speakers"]));
-        // A list the system could not give is skipped, not sent as empty.
+        // A list the system could not give is told as that, not as empty.
         *world.listing.lock().unwrap() = None;
         let lists = |n| {
             let at = world.lists.load(Ordering::Relaxed) + n;
@@ -651,14 +647,35 @@ mod tests {
         lists(2);
         while answers.try_recv().is_ok() {}
         lists(2);
-        assert!(answers.try_recv().is_err());
-        // A call that is gone stops the listing once it is noticed.
-        *world.listing.lock().unwrap() = Some(system);
+        let mut told = answers.try_iter().peekable();
+        assert!(told.peek().is_some() && told.all(|a| matches!(a, Answer::Unlisted)));
+        // A call that is gone stops the listing once it is noticed, also
+        // while there is nothing to list.
         drop(answers);
         lists(1);
         let after = world.lists.load(Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(60));
         assert!(world.lists.load(Ordering::Relaxed) <= after + 1);
+    }
+
+    #[test]
+    fn a_servers_list_is_whole_and_a_held_device_it_leaves_out_is_gone() {
+        let world = World::default();
+        let mut server = Listing {
+            names: [names(&["Built-in"]), names(&["Speakers"])],
+            ..Listing::default()
+        };
+        server.known.server = true;
+        *world.listing.lock().unwrap() = Some(server.clone());
+        let devices = opener(world.clone());
+        let (answer, answers) = channel();
+        let mut kept = vec![];
+        devices.open(ask(Some("USB"), 1), &answer);
+        devices.watch(&answer);
+        while kept.is_empty() {
+            listed(&answers, &mut kept);
+        }
+        assert_eq!(listed(&answers, &mut kept), server);
     }
 }
 
