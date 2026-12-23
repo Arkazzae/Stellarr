@@ -1,8 +1,9 @@
+use serde::{Deserialize, Serialize};
 use std::{fmt, io};
 
 /// Why a new version did not come, in the terms a person can do something
 /// about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reason {
     /// The release's server cannot be reached, or the download broke off.
     Network,

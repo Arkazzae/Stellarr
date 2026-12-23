@@ -4941,6 +4941,7 @@ dependencies = [
  "data-encoding",
  "reqwest",
  "ring",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "tokio",
