@@ -39,11 +39,16 @@ const LOOK: Duration = Duration::from_millis(50);
 /// How long a device may take to open. It is given up on then.
 pub(in crate::voice) const SLOW: Duration = Duration::from_secs(5);
 
+/// How long a microphone that takes the place of another may stay quiet.
+const QUIET: Duration = Duration::from_secs(2);
+
 /// An open a call asks for.
 pub(in crate::voice) struct Request {
     /// A device by name, or the system's for none.
     pub device: Option<String>,
     pub ticket: u64,
+    /// Another is in use until this one is open.
+    pub beside: bool,
     pub signs: Signs,
 }
 impl Request {
@@ -51,6 +56,7 @@ impl Request {
         Self {
             device,
             ticket,
+            beside: false,
             signs: Signs::default(),
         }
     }
@@ -439,6 +445,21 @@ where
     }
 }
 
+/// Waits for the first of a microphone's sound, as the one in use is heard
+/// until then: a Bluetooth one takes a while to give any after it is open. One
+/// that stays quiet is taken all the same, but not one that breaks off.
+fn sounds(source: &mut Source, signs: &Signs) -> bool {
+    let until = Instant::now() + QUIET;
+    let given_up = || signs.given_up.load(Ordering::Relaxed);
+    while source.frames().available() == 0 && Instant::now() < until && !given_up() {
+        if signs.failed.load(Ordering::Relaxed) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
 /// The system's own devices.
 pub(in crate::voice) struct Hardware;
 
@@ -455,7 +476,10 @@ impl Backend for Hardware {
         let port = Port::find(request.device.as_deref(), ask.input, denied).ok()?;
         let failed = failed.clone();
         if ask.input {
-            let (stream, source) = Source::open(port, failed, denied, held).ok()?;
+            let (stream, mut source) = Source::open(port, failed, denied, held).ok()?;
+            if request.beside && !sounds(&mut source, &request.signs) {
+                return None;
+            }
             Some((stream, Opened::Microphone(source)))
         } else {
             let (stream, sink) = Sink::open(port, failed, held, ask.everywhere).ok()?;
@@ -702,6 +726,33 @@ mod tests {
         let asked = Instant::now();
         let _fourth = open(5);
         assert!(asked.elapsed() < CLOSING);
+    }
+
+    #[test]
+    fn a_microphone_takes_over_with_its_first_sound() {
+        let signs = Signs::default();
+        let (mut into, ring) = super::super::ring(48);
+        let mut source = Source::spoken(ring);
+        let begun = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(60));
+                into.write(&[0.5]);
+            });
+            assert!(sounds(&mut source, &signs));
+        });
+        assert!((60..1_000).contains(&begun.elapsed().as_millis()));
+        // One that breaks off instead does not, and nobody waits for a quiet
+        // one for good, or once it is given up on.
+        source.frames().read(1, |_| ());
+        signs.failed.store(true, Ordering::Relaxed);
+        assert!(!sounds(&mut source, &signs));
+        let begun = Instant::now();
+        assert!(sounds(&mut source, &Signs::default()));
+        assert!(begun.elapsed() >= QUIET);
+        let begun = Instant::now();
+        signs.given_up.store(true, Ordering::Relaxed);
+        assert!(sounds(&mut source, &signs) && begun.elapsed() < QUIET);
     }
 
     #[test]

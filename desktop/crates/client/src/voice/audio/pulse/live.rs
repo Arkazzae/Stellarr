@@ -343,18 +343,20 @@ fn the_chosen_microphone_is_the_one_recorded() {
     ];
     make_default("quiet");
     let mut call = Call::on(Some("near"), Some("loud"));
-    let near = call.hears();
+    assert!(call.hears() > LOUD);
+    // The other takes over at its first sound, which an idle one of
+    // PulseAudio's may give only after a second or two.
     call.choose(DeviceKind::Microphone, "far");
-    let far = call.hears();
-    println!("near: {near}, far: {far}");
-    assert!(near > LOUD && far < SILENT);
+    let chosen = Instant::now();
+    call.goes_on("the other", |call| call.hears() < SILENT);
+    println!("on the other within {:?}", chosen.elapsed());
     // The monitor of what plays is offered to nobody, and is no microphone.
     let listing = plugged().unwrap();
     assert!(!listing.names[0].iter().any(|n| n == "loud.monitor"));
     assert_eq!(call.changes, []);
     // One that will not open leaves the call where it was.
     call.choose(DeviceKind::Microphone, "near");
-    assert!(call.hears() > LOUD);
+    call.goes_on("the first again", |call| call.hears() > LOUD);
     call.choose(DeviceKind::Microphone, "gone");
     call.goes_on("the way back", |call| !call.changes.is_empty());
     assert_eq!(call.changes, [kept("gone", "near")]);

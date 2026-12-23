@@ -197,7 +197,8 @@ impl<S> Side<S> {
             }
             self.give_up();
             let chosen = open.device.is_some();
-            let request = Request::new(open.device, open.ticket);
+            let mut request = Request::new(open.device, open.ticket);
+            request.beside = open.beside;
             self.asked = Some(Asked {
                 ticket: open.ticket,
                 chosen,
