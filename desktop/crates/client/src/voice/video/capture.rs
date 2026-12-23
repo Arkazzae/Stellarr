@@ -707,6 +707,12 @@ struct Encoder {
     due: Instant,
 }
 
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        self.slot.close();
+    }
+}
+
 /// A camera that opened beside the one in use, with its first picture;
 /// nothing when it is the one in use.
 type Opened = Option<(Frames, Arc<[u8]>)>;
@@ -1294,8 +1300,10 @@ impl Job {
 
     fn retire(&self, encoder: &mut Option<Encoder>) {
         if let Some(e) = encoder.take() {
-            e.slot.close();
-            self.permit.retire(e.id);
+            // Its writer ends first.
+            let id = e.id;
+            drop(e);
+            self.permit.retire(id);
         }
     }
 }
