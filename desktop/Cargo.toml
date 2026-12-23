@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ui", "crates/demo", "crates/app", "crates/cache", "crates/client", "crates/monitor", "crates/engine", "crates/engine-helper", "crates/denoise", "crates/downloads"]
+members = ["crates/ui", "crates/demo", "crates/app", "crates/cache", "crates/client", "crates/monitor", "crates/engine", "crates/engine-helper", "crates/denoise", "crates/downloads", "crates/updater"]
 resolver = "3"
 
 # macOS's CPAL, which the client asks for in its own version there. The other

@@ -4935,6 +4935,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stellarr-updater"
+version = "0.1.1"
+dependencies = [
+ "data-encoding",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "str0m"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

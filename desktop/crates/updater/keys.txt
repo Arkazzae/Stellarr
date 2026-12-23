@@ -1,0 +1,7 @@
+# Who may sign a version of Stellarr Desktop: one public key a line, as
+# `name key`, the key being the 32 bytes of an Ed25519 key in base64. They
+# are compiled into the app. A build without a key never looks for a version.
+#
+# tools/update-key.mjs makes them: the release's own key, and a spare whose
+# secret half never leaves its owner. packaging/README.md tells when a line
+# may go.
