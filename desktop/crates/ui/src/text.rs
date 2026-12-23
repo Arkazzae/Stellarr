@@ -314,6 +314,8 @@ enum Laid {
         y: i32,
         below: i32,
         ruled: bool,
+        /// Whether it stands on whole pixels of ours at 200 % too.
+        whole: bool,
     },
 }
 impl From<i32> for LineBox {
@@ -342,28 +344,23 @@ impl LineBox {
             y,
             below: 100 * height as i32 - line as i32 - 100,
             ruled: true,
+            whole: false,
         })
     }
     /// The same line in a box that begins `rest` 64ths of a pixel lower.
-    pub const fn lowered(self, rest: i32) -> Self {
-        let Laid::Web {
-            half,
-            line,
-            y,
-            below,
-            ruled,
-        } = self.0
-        else {
-            return self;
-        };
-        let below = below + rest * 25 / 8;
-        Self(Laid::Web {
-            half,
-            line,
-            y,
-            below,
-            ruled,
-        })
+    pub const fn lowered(mut self, rest: i32) -> Self {
+        if let Laid::Web { below, .. } = &mut self.0 {
+            *below += rest * 25 / 8;
+        }
+        self
+    }
+    /// The same line, whose text stays where [centred] puts it wherever a
+    /// pixel is a whole number of the display's: at 200 % as at 100.
+    pub const fn on_pixels(mut self) -> Self {
+        if let Laid::Web { whole, .. } = &mut self.0 {
+            *whole = true;
+        }
+        self
     }
     /// A line whose top is `below` hundredths of a pixel under `y`: one of
     /// several in a column, whose heights above it add up to a fraction.
@@ -377,31 +374,38 @@ impl LineBox {
             y,
             below,
             ruled: false,
+            whole: false,
         })
     }
     /// The top of the box size + 4 px tall that stands nearest to text of
     /// `size` px on this line at `scale`, for what is drawn in whole logical
     /// pixels beside it: a highlight, a selection or a caret.
     pub fn top(self, size: u32, scale: f32) -> i32 {
-        let Stand { y, nudge } = self.stand(size, scale);
+        let Stand { y, nudge } = self.stand(size, scale, 0.);
         (f64::from(y) + f64::from(nudge) / f64::from(scale)).round() as i32
     }
-    /// Where text of `size` px stands at `scale`.
-    fn stand(self, size: u32, scale: f32) -> Stand {
-        let (half, line, top, below, ruled) = match self.0 {
-            Laid::Whole(y) => return Stand { y, nudge: 0 },
+    /// Where text of `size` px stands at `scale` on a surface nudged `by`
+    /// device pixels down.
+    fn stand(self, size: u32, scale: f32, by: f64) -> Stand {
+        let (half, line, top, below, ruled, whole) = match self.0 {
+            Laid::Whole(y) => {
+                let nudge = device::row(y, size, scale.into(), by);
+                let nudge = (nudge - device::row(y, size, scale.into(), 0.)) as i32;
+                return Stand { y, nudge };
+            }
             Laid::Web {
                 half,
                 line,
                 y,
                 below,
                 ruled,
-            } => (half, line, y, below, ruled),
+                whole,
+            } => (half, line, y, below, ruled, whole),
         };
         let over = (line as i32 - 100 * (ascent_of(half) + descent_of(half))).div_euclid(200);
         let row = top + (below + 100).div_euclid(200) + over + ascent_of(half);
         let y = row - baseline(size);
-        if scale == 1. {
+        if scale == 1. || whole && scale.fract() == 0. {
             return Stand { y, nudge: 0 };
         }
         // Chrome rounds the ascent of 1 em and the descent of 0.26 em at the
@@ -409,16 +413,16 @@ impl LineBox {
         let scale = f64::from(scale);
         let em = f64::from(half) / 2. * scale;
         let (ascent, descent) = ((em + 0.5).floor(), (0.26 * em + 0.5 - 1e-6).floor());
-        let row = device_row((line, top, below, ruled), scale, ascent, descent);
+        let row = device_row((line, top, below, ruled), scale, by, ascent, descent);
         Stand {
             y,
-            nudge: (row - device::row(y, size, scale)) as i32,
+            nudge: (row - device::row(y, size, scale, 0.)) as i32,
         }
     }
     /// Where the system's fixed-width face stands at `scale` in a line of its
     /// own: by its own `ascent` and `descent`, in ems, which the browser
     /// rounds to whole device pixels one by one.
-    fn stand_fixed(self, size: u32, scale: f32, (ascent, descent): (f64, f64)) -> Stand {
+    fn stand_fixed(self, size: u32, scale: f32, by: f64, (ascent, descent): (f64, f64)) -> Stand {
         let line = match self.0 {
             Laid::Whole(y) => (100 * (size + 4), y, 0, false),
             Laid::Web {
@@ -429,34 +433,36 @@ impl LineBox {
                 ..
             } => (line, y, below, ruled),
         };
-        let row = |scale: f64| {
+        let row = |scale: f64, by: f64| {
             let round = |em: f64| (em * f64::from(size) * scale + 0.5).floor();
-            device_row(line, scale, round(ascent), round(descent))
+            device_row(line, scale, by, round(ascent), round(descent))
         };
-        let y = row(1.) as i32 - baseline(size);
+        let y = row(1., 0.) as i32 - baseline(size);
         if scale == 1. {
             return Stand { y, nudge: 0 };
         }
         let scale = f64::from(scale);
         Stand {
             y,
-            nudge: (row(scale) - device::row(y, size, scale)) as i32,
+            nudge: (row(scale, by) - device::row(y, size, scale, 0.)) as i32,
         }
     }
 }
 
 /// The device row of the baseline of text with an `ascent` and a `descent`
 /// in whole device pixels, on a line of [Laid::Web]'s height, top, distance
-/// below it and rule. The browser rounds the leading over the text down and
-/// the top of the whole to the nearest row.
+/// below it and rule, all of it `by` device pixels lower. The browser rounds
+/// the leading over the text down and the top of the whole to the nearest
+/// row.
 fn device_row(
     (line, top, below, ruled): (u32, i32, i32, bool),
     scale: f64,
+    by: f64,
     ascent: f64,
     descent: f64,
 ) -> i64 {
     let over = ((f64::from(line) / 100. * scale - ascent - descent) / 2.).floor();
-    let mut start = (f64::from(top) + f64::from(below) / 200.) * scale;
+    let mut start = (f64::from(top) + f64::from(below) / 200.) * scale + by;
     if ruled {
         start += (scale - scale.floor().max(1.)) / 2.;
     }
@@ -474,7 +480,7 @@ struct Stand {
 impl Stand {
     /// The device row under the baseline of text of `size` px.
     fn row(self, size: u32, scale: f32) -> i64 {
-        device::row(self.y, size, scale.into()) + i64::from(self.nudge)
+        device::row(self.y, size, scale.into(), 0.) + i64::from(self.nudge)
     }
 }
 
@@ -1310,8 +1316,9 @@ pub fn draw_run(
 /// follows the advances instead of whole-pixel rounding.
 fn draw_with(surface: &mut Surface, x: i64, line: LineBox, value: &str, font: Font, color: Color) {
     let color = surface.resolve(color);
-    let at = line.stand(font.size, surface.scale());
+    let at = line.stand(font.size, surface.scale(), surface.text_nudge().1);
     let cut = font.cut;
+    let x = nudged_pen(surface, x);
     let mut pen = x;
     let mut kern = Kerning::default();
     // Takes the pen before the glyph and returns it after.
@@ -1368,6 +1375,14 @@ fn draw_with(surface: &mut Surface, x: i64, line: LineBox, value: &str, font: Fo
                 pen += fallback::render(unit, font.size, target) as i64 + kern.space(font);
             }
         }
+    }
+}
+
+/// The pen `x`, in 1/64 pixels, as far right as `surface` is nudged.
+fn nudged_pen(surface: &Surface, x: i64) -> i64 {
+    match surface.text_nudge().0 {
+        0. => x,
+        by => x.saturating_add((64. * by / f64::from(surface.scale())).round() as i64),
     }
 }
 
@@ -1714,7 +1729,7 @@ mod tests {
             .chain([(18, LineBox::in_head(18, 2250, 0, 52), [31, 40, 48, 56, 65])]);
         for (size, at, rows) in boxes {
             let ours =
-                [1f32, 1.25, 1.5, 1.75, 2.].map(|scale| at.stand(size, scale).row(size, scale));
+                [1f32, 1.25, 1.5, 1.75, 2.].map(|scale| at.stand(size, scale, 0.).row(size, scale));
             assert_eq!(ours, rows, "{size} px in {at:?}");
         }
     }
@@ -1737,12 +1752,12 @@ mod tests {
         for (size, line, height, rows) in measured {
             let at = LineBox::centred_in(size, line, 0, height);
             let ours = [1f32, 1.25, 1.5, 1.75, 2.]
-                .map(|scale| at.stand_fixed(size, scale, menlo).row(size, scale));
+                .map(|scale| at.stand_fixed(size, scale, 0., menlo).row(size, scale));
             assert_eq!(ours, rows, "{size} px, {line} in {height}");
         }
         // A whole offset is the top of a line size + 4 px tall.
         let line = LineBox::below(13, 1700, 5, 0);
-        let row = |at: LineBox| at.stand_fixed(13, 1.5, menlo).row(13, 1.5);
+        let row = |at: LineBox| at.stand_fixed(13, 1.5, 0., menlo).row(13, 1.5);
         assert_eq!(row(5.into()), row(line));
     }
 

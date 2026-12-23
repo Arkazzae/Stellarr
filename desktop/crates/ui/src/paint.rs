@@ -123,8 +123,9 @@ pub struct Surface {
     scale: f32,
     /// The size the view lays out at, in logical pixels.
     logical: (u32, u32),
-    /// How far right and down of its place a box lands, in device pixels.
-    nudge: (i32, i32),
+    /// How far right and down of its place everything lands, in device
+    /// pixels and parts of one.
+    nudge: (f64, f64),
     pixels: Vec<u8>,
     recording: Option<Box<record::Recorder>>,
     /// In device pixels.
@@ -153,21 +154,28 @@ fn usable(scale: f32) -> f32 {
 /// to a logical one. Each edge goes to the nearest device pixel, as the
 /// browser snaps a box, so boxes that touch still touch and never overlap.
 pub fn device_rect(r: Rect, scale: f32) -> Rect {
-    let scale = usable(scale);
-    if scale == 1. {
+    nudged_rect(r, usable(scale), (0., 0.))
+}
+
+/// [device_rect] with every edge `by` device pixels further before it goes to
+/// the nearest one.
+fn nudged_rect(r: Rect, scale: f32, by: (f64, f64)) -> Rect {
+    if scale == 1. && by == (0., 0.) {
         return r;
     }
     let scale = f64::from(scale);
-    let edge =
-        |v: i64| ((v as f64 * scale + 0.5).floor() as i64).clamp(i32::MIN.into(), i32::MAX.into());
-    let (x, y) = (edge(r.x.into()), edge(r.y.into()));
-    // A line drawn smaller than it is keeps a pixel, as a browser's border.
-    let end = |from: i64, at: i32, long: u32| {
-        let end = edge(i64::from(at) + i64::from(long));
-        (end - from).max(i64::from(long > 0)) as u32
+    let edge = |v: i64, by: f64| {
+        ((v as f64 * scale + by + 0.5).floor() as i64).clamp(i32::MIN.into(), i32::MAX.into())
     };
-    let (width, height) = (end(x, r.x, r.width), end(y, r.y, r.height));
-    Rect::new(x as i32, y as i32, width, height)
+    let side = |at: i32, long: u32, by: f64| {
+        let from = edge(at.into(), by);
+        let end = edge(i64::from(at) + i64::from(long), by);
+        // A line drawn smaller than it is keeps a pixel, as a browser's
+        // border.
+        (from as i32, (end - from).max(i64::from(long > 0)) as u32)
+    };
+    let ((x, width), (y, height)) = (side(r.x, r.width, by.0), side(r.y, r.height, by.1));
+    Rect::new(x, y, width, height)
 }
 
 /// A logical length in whole device pixels, the nearest.
@@ -200,7 +208,7 @@ impl Surface {
             height: dh,
             scale,
             logical: (width, height),
-            nudge: (0, 0),
+            nudge: (0., 0.),
             pixels: vec![0; size],
             recording: None,
             palette: None,
@@ -229,25 +237,32 @@ impl Surface {
     /// Where a logical rectangle lands in device pixels: [device_rect] at
     /// this surface's scale, and [Surface::nudged] from there.
     pub fn device(&self, r: Rect) -> Rect {
-        let (r, (x, y)) = (device_rect(r, self.scale), self.nudge);
-        Rect::new(
-            r.x.saturating_add(x),
-            r.y.saturating_add(y),
-            r.width,
-            r.height,
-        )
+        nudged_rect(r, self.scale, self.nudge)
     }
 
-    /// Draws every box, picture and clip `by` device pixels right and down
-    /// of its place, for what a browser lays out on a fraction no logical
-    /// rectangle can say. Text has a rule of its own and stays, see
-    /// [LineBox](crate::text::LineBox).
-    pub fn nudged<T>(&mut self, by: (i32, i32), draw: impl FnOnce(&mut Self) -> T) -> T {
+    /// Draws everything `by` device pixels right and down of its place, for
+    /// what a browser lays out on a fraction no logical rectangle can say.
+    /// The parts of a pixel are added before anything goes to the nearest
+    /// one: the edges of boxes, pictures and clips, and lines of text by the
+    /// rule of their [LineBox](crate::text::LineBox). At scale 1 nothing
+    /// lies on a fraction, and `by` has to be zero.
+    pub fn nudged<T>(&mut self, by: (f64, f64), draw: impl FnOnce(&mut Self) -> T) -> T {
+        debug_assert!(self.scale != 1. || by == (0., 0.));
         let outer = self.nudge;
         self.nudge = (outer.0 + by.0, outer.1 + by.1);
         let out = draw(self);
         self.nudge = outer;
         out
+    }
+
+    /// How far [Surface::nudged] moves the text that is drawn now. At 200 %
+    /// it stays on whole pixels of ours.
+    pub(crate) fn text_nudge(&self) -> (f64, f64) {
+        if self.scale.fract() == 0. {
+            (0., 0.)
+        } else {
+            self.nudge
+        }
     }
 
     /// A logical length, such as a radius or a blur, in device pixels.

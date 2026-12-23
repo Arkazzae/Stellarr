@@ -90,9 +90,10 @@ pub(super) fn glyph(
 
 /// The device row under the baseline of `size` px text whose box size + 4 px
 /// tall is at `y`: the bake's row, scaled, so that runs of two sizes that
-/// share a baseline at scale 1 share it at every scale.
-pub(super) fn row(y: i32, size: u32, scale: f64) -> i64 {
-    ((f64::from(y) + f64::from(super::baseline(size))) * scale).round() as i64
+/// share a baseline at scale 1 share it at every scale. On a surface nudged
+/// `by` device pixels down, the row nearest to that much lower.
+pub(super) fn row(y: i32, size: u32, scale: f64, by: f64) -> i64 {
+    ((f64::from(y) + f64::from(super::baseline(size))) * scale + by).round() as i64
 }
 
 /// The rasterized glyph `key` names, made once per thread.
@@ -365,8 +366,8 @@ mod tests {
         for scale in [1., 1.25, 1.5, 1.75, 2.] {
             for y in 3..7 {
                 let line = LineBox::centred_in(11, 1430, y, 18);
-                let Stand { y: top, nudge } = line.stand(11, scale);
-                let stands = row(top, 11, scale.into()) as i32 + nudge;
+                let Stand { y: top, nudge } = line.stand(11, scale, 0.);
+                let stands = row(top, 11, scale.into(), 0.) as i32 + nudge;
                 for (source, font) in every_font() {
                     let mut s = Surface::scaled(48, 64, scale);
                     super::super::draw_with(&mut s, 128, line, "H", font, white);
@@ -403,7 +404,7 @@ mod tests {
                 let outfit = foot(&|s| draw(s, 8, line, "H", size, white));
                 assert_eq!(system, outfit, "{size} px at {scale}");
                 let face = fallback::fixed();
-                let at = line.stand_fixed(size, scale, (face.ascent, face.descent));
+                let at = line.stand_fixed(size, scale, 0., (face.ascent, face.descent));
                 let code = foot(&|s| mono::draw(s, 8, line, "H", size, white));
                 assert_eq!(i64::from(code), at.row(size, scale), "{size} px at {scale}");
                 // In a sentence code is on the baseline of the words.

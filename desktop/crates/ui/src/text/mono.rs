@@ -2,7 +2,7 @@
 //! cells. One grid, of the face's own advance as on the page, drives the
 //! caret, selection, wrapping and ink.
 use super::fallback::{self, Cut};
-use super::{Color, LineBox, Stand, Surface, baseline, units};
+use super::{Color, LineBox, Stand, Surface, baseline, nudged_pen, units};
 use unicode_width::UnicodeWidthStr;
 
 /// How wide a cell is, in 1/64 px.
@@ -65,7 +65,7 @@ pub fn caret_at(text: &str, size: u32, x: u32) -> usize {
 /// `line` at `scale`: from the face's ascent to its descent.
 pub fn caret(line: LineBox, size: u32, scale: f32) -> (i32, u32) {
     let face = fallback::fixed();
-    let Stand { y, nudge } = line.stand_fixed(size, scale, (face.ascent, face.descent));
+    let Stand { y, nudge } = line.stand_fixed(size, scale, 0., (face.ascent, face.descent));
     let round = |em: f64| (em * f64::from(size) + 0.5).floor() as i32;
     let (up, down) = (round(face.ascent), round(face.descent));
     let nudge = (nudge as f32 / scale).round() as i32;
@@ -124,8 +124,12 @@ pub fn draw_name(
 /// Where the face stands on the line `y`.
 fn stand(surface: &Surface, y: impl Into<LineBox>, size: u32) -> Stand {
     let face = fallback::fixed();
-    y.into()
-        .stand_fixed(size, surface.scale(), (face.ascent, face.descent))
+    y.into().stand_fixed(
+        size,
+        surface.scale(),
+        surface.text_nudge().1,
+        (face.ascent, face.descent),
+    )
 }
 /// [draw] from a pen position in 1/64 px, see [run_advance].
 pub fn draw_run(
@@ -149,7 +153,9 @@ pub fn draw_beside(
     size: u32,
     color: Color,
 ) {
-    let at = y.into().stand(size, surface.scale());
+    let at = y
+        .into()
+        .stand(size, surface.scale(), surface.text_nudge().1);
     ink(surface, x, at, text, (size, 0, Cut::Code), color)
 }
 fn ink(
@@ -161,6 +167,7 @@ fn ink(
     color: Color,
 ) {
     let color = surface.resolve(color);
+    x = nudged_pen(surface, x);
     let (cell, end) = (cell(size), i64::from(surface.width()) << 6);
     for (_, g) in units(text) {
         let step = (cells(g) * cell) as i64 + gap;

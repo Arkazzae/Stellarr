@@ -339,7 +339,7 @@ impl Surface {
             height: dh,
             scale,
             logical: (width, height),
-            nudge: (0, 0),
+            nudge: (0., 0.),
             pixels: Vec::new(),
             clip: Rect::new(0, 0, dw, dh),
             bounds: Rect::new(0, 0, dw, dh),

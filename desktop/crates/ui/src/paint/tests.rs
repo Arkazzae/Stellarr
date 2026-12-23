@@ -778,10 +778,10 @@ fn what_is_nudged_is_the_same_picture_some_device_pixels_away() {
         });
     };
     let by = (-1i32, 2i32);
-    let paint = |by| {
+    let paint = |(x, y): (i32, i32)| {
         let mut s = Surface::scaled(50, 50, 1.5);
         s.clear(back);
-        s.nudged(by, draw);
+        s.nudged((x.into(), y.into()), draw);
         // Only what was drawn in there.
         assert_eq!(s.device(Rect::new(2, 2, 2, 2)), Rect::new(3, 3, 3, 3));
         s
@@ -803,6 +803,15 @@ fn what_is_nudged_is_the_same_picture_some_device_pixels_away() {
             "({x}, {y}): {a:?} for {b:?}"
         );
     }
+}
+
+#[test]
+fn a_part_of_a_pixel_counts_before_an_edge_goes_to_the_nearest_one() {
+    let mut s = Surface::scaled(50, 50, 1.5);
+    // From 4.5 to 12 device pixels both ways.
+    let mut at = |x, y| s.nudged((x, y), |s| s.device(Rect::new(3, 3, 5, 5)));
+    assert_eq!(at(0., 0.), Rect::new(5, 5, 7, 7));
+    assert_eq!(at(0.5, -0.25), Rect::new(5, 4, 8, 8));
 }
 
 #[test]
