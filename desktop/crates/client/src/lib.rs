@@ -26,6 +26,7 @@ pub mod images;
 pub mod journal;
 mod kept;
 pub use kept::{keeps_session, last_instance};
+pub mod keyboard;
 pub mod language;
 pub mod layout;
 pub mod live;

@@ -4800,6 +4800,7 @@ dependencies = [
  "webpki-roots 1.0.12",
  "windows 0.58.0",
  "windows-sys 0.61.2",
+ "x11rb",
  "zeroize",
 ]
 
