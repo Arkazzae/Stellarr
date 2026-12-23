@@ -123,7 +123,7 @@ impl ChatScene {
         let inside = at.is_some_and(|(x, y)| place.rect.contains(x, y));
         match e {
             Event::Move(x, y) => {
-                self.emoji.event(e, place);
+                self.emoji.input(e, place, &mut self.clicks);
                 if !place.rect.contains(*x, *y) {
                     return false;
                 }
@@ -138,7 +138,7 @@ impl ChatScene {
                 return true;
             }
             Event::Leave | Event::Blur => {
-                self.emoji.event(e, place);
+                self.emoji.input(e, place, &mut self.clicks);
                 return false;
             }
             Event::Down | Event::Secondary if !inside => {
@@ -167,7 +167,8 @@ impl ChatScene {
             Event::Down => {
                 // It may have opened under a pointer that has not moved.
                 if let Some((x, y)) = at {
-                    self.emoji.event(&Event::Move(x, y), place);
+                    let there = Event::Move(x, y);
+                    self.emoji.input(&there, place, &mut self.clicks);
                 }
             }
             Event::Scroll(_) => {}
@@ -180,7 +181,7 @@ impl ChatScene {
             | Event::Preedit(_) => {}
             _ => return false,
         }
-        if let Some(value) = self.emoji.event(e, place) {
+        if let Some(value) = self.emoji.input(e, place, &mut self.clicks) {
             self.pick_emoji(&value);
         }
         if let Some(source) = self.emoji.take_preview() {

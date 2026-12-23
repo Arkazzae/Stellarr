@@ -2,6 +2,7 @@
 //! under "GIPHY BROWSER" in `composer.css`.
 use super::*;
 use crate::composer::POP_IN;
+use crate::editor::Clicks;
 use crate::shell::ellipsize_face;
 use crate::suggestions::people::{pen_amid, scroll_mark};
 use stellarr_ui::icons::draw as icon;
@@ -195,6 +196,16 @@ impl Grid {
 fn words(g: &Grid) -> Face {
     Face::new(if g.button == 44 { 16 } else { 14 }, 400)
 }
+impl Picker {
+    /// The button goes down in the search, or is held on from there.
+    fn point(&mut self, clicks: &mut Clicks, g: &Grid, x: i32, drag: bool) {
+        let (query, face) = (&mut self.query, words(g));
+        let shift = (face.caret_x(&query.body, query.caret) + 2)
+            .saturating_sub(g.input.width.saturating_sub(45));
+        let into = x - g.input.x - 34 + shift as i32;
+        query.point_along(clicks, face, into, drag)
+    }
+}
 impl ChatScene {
     /// Where the open picker is drawn.
     pub(crate) fn gif_panel(&self) -> Option<Rect> {
@@ -335,7 +346,12 @@ impl ChatScene {
         let mut copied = None;
         let mut fire = None;
         match event {
-            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Move(x, y) => {
+                self.pointer = Some((*x, *y));
+                if p.pressed == Some(Target::Search) {
+                    p.point(&mut self.clicks, &g, *x, true)
+                }
+            }
             Event::Leave => self.pointer = None,
             Event::Scroll(d) => {
                 p.scroll =
@@ -344,6 +360,10 @@ impl ChatScene {
             Event::Down => {
                 p.pressed = self.pointer.and_then(|xy| g.hit(p, xy));
                 p.ring = false;
+                if let (Some(Target::Search), Some((x, _))) = (p.pressed, self.pointer) {
+                    p.focus = Target::Search;
+                    p.point(&mut self.clicks, &g, x, false)
+                }
             }
             // Another window took the keys; the panel waits for them.
             Event::Blur => {
@@ -466,16 +486,7 @@ impl ChatScene {
                     self.action = Some(Action::OpenWeb(url))
                 }
             }
-            Some(Target::Search) => {
-                p.focus = Target::Search;
-                if let Some((x, _)) = self.pointer {
-                    let (left, face) = (g.input.x + 34, words(&g));
-                    let shift = (face.caret_x(&p.query.body, p.query.caret) + 2)
-                        .saturating_sub(g.input.width.saturating_sub(45));
-                    p.query.caret = face.caret_at(&p.query.body, (x - left).max(0) as u32 + shift);
-                    p.query.anchor = None;
-                }
-            }
+            Some(Target::Search) => p.focus = Target::Search,
             Some(Target::Again) if !p.loading => {
                 p.focus = Target::Search;
                 p.failed = false;
@@ -1007,6 +1018,27 @@ fn another_window_leaves_the_panel_open() {
     c.gif_visibility(true);
     c.tick_gifs(400);
     assert!(c.gifs.serial > asked && c.gifs.picker.as_ref().unwrap().loading);
+}
+
+#[test]
+fn a_second_press_in_the_search_takes_a_word_and_goes_on_by_words() {
+    let mut c = opened(1280, 800);
+    c.event(Event::Text("raz dwa trzy".into()), 0);
+    let g = c.gif_grid();
+    let to = |s| Event::Move(g.input.x + 34 + words(&g).width(s) as i32, g.input.y + 8);
+    let picked = |c: &ChatScene| c.gifs.picker.as_ref().unwrap().query.selection();
+    for e in [to("raz d"), Event::Down] {
+        c.event(e, 1000);
+    }
+    assert!(picked(&c).is_empty());
+    for e in [Event::Up, Event::Down] {
+        c.event(e, 1000);
+    }
+    assert_eq!(picked(&c), 4..7);
+    for e in [to("raz dwa tr"), Event::Up] {
+        c.event(e, 1000);
+    }
+    assert_eq!(picked(&c), 4..12);
 }
 
 #[test]

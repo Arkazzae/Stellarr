@@ -564,7 +564,8 @@ impl ChatScene {
             self.close_bio_emoji();
             return false;
         };
-        if let Some(value) = self.emoji.event(e, self.emoji_place(area, false)) {
+        let place = self.emoji_place(area, false);
+        if let Some(value) = self.emoji.input(e, place, &mut self.clicks) {
             self.remember_emoji(&value);
             self.insert_bio(&value)
         }

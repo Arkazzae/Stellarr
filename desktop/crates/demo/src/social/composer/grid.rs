@@ -527,7 +527,14 @@ impl Grid {
         p.extra.cursor = 0;
         self.scroll(p, 0);
     }
-    pub(super) fn event(&self, p: &mut Panel, e: &Event) -> Option<Button> {
+    /// The button goes down in the search, or is held on from there.
+    fn point_words(&self, p: &mut Panel, clicks: &mut Clicks, drag: bool) {
+        let (x, _) = p.extra.at.unwrap_or_default();
+        let (left, start) = self.words(p);
+        let (words, face) = (&mut p.extra.text, self.place.field());
+        words.point_along(clicks, face, x - left + start, drag)
+    }
+    pub(super) fn event(&self, p: &mut Panel, e: &Event, clicks: &mut Clicks) -> Option<Button> {
         let search = p.home.focus.is_none() && !p.extra.away;
         if search || !matches!(e, Event::Preedit(_)) {
             let before = p.extra.ime.clone();
@@ -543,19 +550,16 @@ impl Grid {
             Event::Move(x, y) => {
                 p.extra.at = Some((*x, *y));
                 self.point(p);
+                if p.pressed == Some(Button::Input) {
+                    self.point_words(p, clicks, true)
+                }
             }
             Event::Down => {
                 p.extra.keys = false;
                 p.pressed = p.hover.clone();
                 match &p.hover {
                     Some(Button::Input) => {
-                        let (x, _) = p.extra.at.unwrap_or_default();
-                        let (left, start) = self.words(p);
-                        p.extra.text.caret = self
-                            .place
-                            .field()
-                            .caret_at(&p.extra.text.body, (x - left + start).max(0) as u32);
-                        p.extra.text.anchor = None;
+                        self.point_words(p, clicks, false);
                         p.home.focus = None;
                         p.extra.away = false;
                     }

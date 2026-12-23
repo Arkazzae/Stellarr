@@ -634,7 +634,12 @@ impl ChatScene {
             }
             _ => {}
         }
-        if let Some(value) = sheet.picker.event(e, place) {
+        let mut clicks = std::mem::take(&mut self.clicks);
+        let sheet = self.poll_sheet_mut().unwrap();
+        let value = sheet.picker.input(e, place, &mut clicks);
+        self.clicks = clicks;
+        if let Some(value) = value {
+            let sheet = self.poll_sheet_mut().unwrap();
             sheet.answers[i].emoji = Some(value.clone());
             sheet.changed(Part::Emoji(i));
             self.tools.nonce = new_message_id();
@@ -671,11 +676,18 @@ impl ChatScene {
         }
         true
     }
-    /// Where in a field's words a press at `x` lands.
-    fn poll_caret(&self, paper: &Paper<Part>, part: Part, x: i32) -> Option<usize> {
-        let r = poll_words(part, paper.rect(part)?);
-        let draft = self.poll_sheet()?.draft(part)?;
-        Some(typed(draft, "").at(r, x))
+    /// The button goes down in the field of `part`, or is held on from there.
+    /// False where `part` is no field.
+    fn point_poll(&mut self, paper: &Paper<Part>, part: Part, x: i32, drag: bool) -> bool {
+        let mut clicks = std::mem::take(&mut self.clicks);
+        let field = paper.rect(part).map(|r| poll_words(part, r));
+        let draft = self.poll_sheet_mut().and_then(|s| s.draft_mut(part));
+        let done = field.zip(draft).map(|(r, draft)| {
+            let to = clicks.point(&typed(draft, "").under(r, x), drag);
+            draft.pick(to)
+        });
+        self.clicks = clicks;
+        done.is_some()
     }
     /// Pointer, keyboard and text for the open sheet, also while the poll is
     /// on its way.
@@ -698,21 +710,15 @@ impl ChatScene {
             None if paper.card.contains(x, y) => Under::Card,
             None => Under::Beside,
         });
-        let caret = match (hit, at) {
-            (Some(part), Some((x, _))) => self.poll_caret(&paper, part, x),
-            _ => None,
-        };
         let ready = self.poll_order(&paper).contains(&Part::Send);
         let focus = self.poll_sheet().unwrap().focus;
         let composing = !self.preedit.is_empty();
         match e {
             Event::Move(x, _) => {
-                let marking = self.poll_sheet().unwrap().marking;
-                let to = self.poll_caret(&paper, focus, *x).filter(|_| marking);
-                let sheet = self.poll_sheet_mut().unwrap();
-                if let (Some(to), Some(d)) = (to, sheet.draft_mut(focus)) {
-                    d.jump(to, true);
+                if self.poll_sheet().unwrap().marking {
+                    self.point_poll(&paper, focus, *x, true);
                 }
+                let sheet = self.poll_sheet_mut().unwrap();
                 if let (Some(from), Some(to)) = (sheet.carried, hit.and_then(Part::row))
                     && from != to
                 {
@@ -738,13 +744,11 @@ impl ChatScene {
                     return true;
                 }
                 sheet.focus = part;
-                if let (Some(to), Some(d)) = (caret, sheet.draft_mut(part)) {
-                    d.jump(to, false);
-                    sheet.marking = true;
-                }
                 if let Part::Grip(i) = part {
                     sheet.carried = Some(i);
                 }
+                let marking = at.is_some_and(|(x, _)| self.point_poll(&paper, part, x, false));
+                self.poll_sheet_mut().unwrap().marking = marking;
             }
             // A press has to end where it began, beside the card too.
             Event::Up => {
@@ -1138,6 +1142,21 @@ mod tests {
         c
     }
 
+    #[test]
+    fn a_second_press_takes_a_word_and_goes_on_by_words() {
+        let mut c = filled(1280, 900, &["raz dwa trzy"]);
+        let r = c.poll_paper().unwrap().rect(Part::Answer(0)).unwrap();
+        let r = poll_words(Part::Answer(0), r);
+        let to = |s| Event::Move(r.x + TEXT.width(s) as i32, r.y + 9);
+        for e in [to("raz d"), Event::Down, Event::Up, Event::Down] {
+            c.event(e, 0);
+        }
+        assert_eq!(sheet(&c).answers[0].words.selection(), 4..7);
+        for e in [to("ra"), Event::Up, to("raz dwa tr")] {
+            c.event(e, 0);
+        }
+        assert_eq!(sheet(&c).answers[0].words.selection(), 0..7);
+    }
     #[test]
     fn a_poll_is_written_from_the_keyboard_and_sent() {
         let mut c = scene(1280, 900);

@@ -689,7 +689,8 @@ impl ChatScene {
             }
             return false;
         };
-        if let Some(value) = self.emoji.event(e, self.emoji_place(area, false))
+        let place = self.emoji_place(area, false);
+        if let Some(value) = self.emoji.input(e, place, &mut self.clicks)
             && let Some(d) = &mut self.sheet.sound
         {
             // Server emoji are pictures; a sound's symbol is a character.

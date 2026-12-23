@@ -148,6 +148,16 @@ impl Draft {
         let past = hand.reach(line, at) > past;
         Under::new(&self.body, from, from + at, past).held(self.held())
     }
+    /// The button goes down `into` pixels past where the words begin in a
+    /// field of one line written in `face`, or is held on there from the last
+    /// press.
+    pub(crate) fn point_along(&mut self, clicks: &mut Clicks, face: Face, into: i32, drag: bool) {
+        let at = face.caret_at(&self.body, into.max(0) as u32);
+        let past = face.caret_x(&self.body, at) as i32 > into;
+        let under = Under::new(&self.body, 0, at, past).held(self.held());
+        let to = clicks.point(&under, drag);
+        self.pick(to)
+    }
     /// Where what is selected begins, which is the caret when nothing is, and
     /// the caret.
     pub(crate) fn held(&self) -> (usize, usize) {

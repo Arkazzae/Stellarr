@@ -252,6 +252,28 @@ fn the_stages_window_types_in_the_boards_search() {
 }
 
 #[test]
+fn a_second_press_in_the_search_takes_a_word_in_either_window() {
+    let type_and_press = |s: &mut ChatScene, tell: fn(&mut ChatScene, Event)| {
+        tell(s, Event::Text("raz dwa".into()));
+        let r = s.with_popout(|s| part(s, Part::Find));
+        let r = input(r.unwrap_or_else(|| part(s, Part::Find)));
+        let x = r.x + TYPED.width("ra") as i32;
+        tell(s, Event::Move(x, r.y + r.height as i32 / 2));
+        for e in [Event::Down, Event::Up, Event::Down, Event::Up] {
+            tell(s, e);
+        }
+        assert_eq!(s.shell.board.panel.search.selection(), 0..3);
+    };
+    let mut s = stage(1600, 900, board(13));
+    open(&mut s, BAR);
+    type_and_press(&mut s, |s, e| _ = s.event(e, 0));
+    let mut s = stage(1280, 800, board(13));
+    s.media_action(Control::PopOut);
+    s.with_popout(|s| s.open_board());
+    type_and_press(&mut s, |s, e| _ = s.popout_event(e, 0));
+}
+
+#[test]
 fn a_long_board_is_searched_and_played_by_keyboard() {
     let mut s = call(1280, 800, board(12));
     open(&mut s, DOCK);

@@ -497,6 +497,26 @@ fn the_search_field_is_one_for_the_cursor_and_the_menu() {
 }
 
 #[test]
+fn a_second_press_in_the_search_takes_a_word_and_goes_on_by_words() {
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(0);
+    click(&mut c, Target::Query);
+    c.event(Event::Text("raz dwa trzy".into()), 0);
+    let r = c.panel_target_rect(Target::Query).unwrap();
+    let to = |words| r.x + 34 + stellarr_ui::text::Face::new(13, 400).width(words) as i32;
+    c.event(Event::Move(to("ra"), r.y + 10), 1000);
+    for e in [Event::Down, Event::Up, Event::Down] {
+        c.event(e, 1000);
+    }
+    assert_eq!(c.panel.query.selection(), 0..3);
+    // It goes on past the field's edge as well.
+    c.event(Event::Move(to("raz dw"), r.y - 60), 1000);
+    c.event(Event::Up, 1000);
+    c.event(Event::Move(to("raz dwa tr"), r.y + 10), 1000);
+    assert_eq!(c.panel.query.selection(), 0..7);
+}
+
+#[test]
 fn media_and_links_include_the_loaded_transcript() {
     let mut c = scene(1280, 720);
     let mut picture = hit("loaded", "zdjęcie https://example.org/a");

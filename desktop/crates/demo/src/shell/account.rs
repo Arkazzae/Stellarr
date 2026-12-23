@@ -1005,7 +1005,7 @@ impl ChatScene {
             Event::Up | Event::Secondary | Event::Scroll(_) if !inside => return None,
             _ => {}
         }
-        if let Some(value) = p.picker.event(&e, place) {
+        if let Some(value) = p.picker.input(&e, place, &mut self.clicks) {
             // Picked again, it comes off.
             let words = p.words.body.clone();
             let line = if p.emoji.as_ref() == Some(&value) {

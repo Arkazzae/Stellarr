@@ -352,8 +352,12 @@ impl ChatScene {
     pub fn popout_event(&mut self, event: Event, now: u64) -> bool {
         self.with_popout(|c| {
             let event = c.far_in_words(event);
+            c.clicks.hear(&event, now);
             match c.field_menu_event(&event, now) {
-                Some(redraw) => redraw,
+                Some(redraw) => {
+                    c.clicks.forget();
+                    redraw
+                }
                 None => c.popout_input(event, now),
             }
         })

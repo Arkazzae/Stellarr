@@ -990,29 +990,31 @@ impl ChatScene {
         self.preedit.clear();
         self.tools = Tools::default();
     }
-    /// Where in the words of a field of one line a press lands.
-    fn event_caret(&self, l: &Layout, field: Field, x: i32) -> Option<usize> {
-        let draft = self.event_sheet()?.draft(field)?;
-        let r = l.paper.rect(field).filter(|_| field != Field::About)?;
-        Some(typed(draft, "").at(event_words(field, r), x))
+    /// The button goes down at `at` in `field`, or is held on from there.
+    /// False where there are no words to type.
+    fn point_event(&mut self, l: &Layout, field: Field, at: (i32, i32), drag: bool) -> bool {
+        let mut clicks = std::mem::take(&mut self.clicks);
+        let found = l.paper.rect(field).zip(self.event_sheet_mut());
+        let done = found.and_then(|(r, sheet)| {
+            if field == Field::About {
+                let field = (inside(r, 1, 1), ABOUT_HAND);
+                sheet.about.point(&mut clicks, field, at, drag);
+                return Some(());
+            }
+            let draft = sheet.input(field)?;
+            let under = typed(draft, "").under(event_words(field, r), at.0);
+            let to = clicks.point(&under, drag);
+            draft.pick(to);
+            Some(())
+        });
+        self.clicks = clicks;
+        done.is_some()
     }
     /// The description, in its field inside the line round it.
     pub(super) fn event_about(&self) -> Option<Written<'_>> {
         let draft = &self.event_sheet()?.about;
         let r = self.event_layout()?.paper.rect(Field::About)?;
         Some((inside(r, 1, 1), ABOUT_HAND, draft, self.pointer))
-    }
-    /// The button goes down at `at` in it, or is held on there.
-    fn point_about(&mut self, l: &Layout, at: (i32, i32), drag: bool) {
-        let Some(r) = l.paper.rect(Field::About) else {
-            return;
-        };
-        let mut clicks = std::mem::take(&mut self.clicks);
-        if let Some(sheet) = self.event_sheet_mut() {
-            let field = (inside(r, 1, 1), ABOUT_HAND);
-            sheet.about.point(&mut clicks, field, at, drag);
-        }
-        self.clicks = clicks;
     }
     /// Pointer, keyboard and text for the open event sheet, also while it is
     /// being saved.
@@ -1037,22 +1039,13 @@ impl ChatScene {
             Some(Under::Field(field)) => Some(field),
             _ => None,
         };
-        // What is marked goes on from the field the press began in.
-        let marked = if marking { Some(focus) } else { pressed };
-        let caret = marked
-            .zip(at)
-            .and_then(|(f, (x, _))| self.event_caret(&l, f, x));
         let composing = !self.preedit.is_empty();
         match e {
-            Event::Move(x, y) if marking && focus == Field::About => {
-                self.point_about(&l, (*x, *y), true)
+            // What is marked goes on from the field the press began in.
+            Event::Move(x, y) if marking => {
+                self.point_event(&l, focus, (*x, *y), true);
             }
-            Event::Move(..) => {
-                let sheet = self.event_sheet_mut().unwrap();
-                if let (true, Some(to), Some(d)) = (marking, caret, sheet.input(focus)) {
-                    d.jump(to, true);
-                }
-            }
+            Event::Move(..) => {}
             Event::Leave | Event::Blur => {
                 self.preedit.clear();
                 let sheet = self.event_sheet_mut().unwrap();
@@ -1081,14 +1074,8 @@ impl ChatScene {
                     return true;
                 };
                 sheet.focus = field;
-                if let (Some(to), Some(d)) = (caret, sheet.input(field)) {
-                    d.jump(to, false);
-                    sheet.marking = true;
-                }
-                if let (Field::About, Some(at)) = (field, at) {
-                    sheet.marking = true;
-                    self.point_about(&l, at, false)
-                }
+                let marking = at.is_some_and(|at| self.point_event(&l, field, at, false));
+                self.event_sheet_mut().unwrap().marking = marking;
             }
             // A press has to end where it began, beside the card too.
             Event::Up => {

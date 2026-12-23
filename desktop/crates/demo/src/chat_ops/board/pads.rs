@@ -556,20 +556,18 @@ impl ChatScene {
             v.set_board_volume(to.clamp(0, 100) as u8)
         }
     }
-    /// The place in the search's text under `x`.
-    fn board_caret(&self, l: &Laid, x: i32) -> usize {
-        let search = &self.shell.board.panel.search;
-        l.rect(Part::Find).map_or(search.caret, |r| {
-            let from = text_from(input(r), search);
-            TYPED.caret_at(&search.body, (x - from).max(0) as u32)
-        })
+    /// The button goes down in the search, or is held on from there.
+    fn board_point(&mut self, l: &Laid, x: i32, drag: bool) {
+        let Some(r) = l.rect(Part::Find) else { return };
+        let search = &mut self.shell.board.panel.search;
+        let into = x - text_from(input(r), search);
+        search.point_along(&mut self.clicks, TYPED, into, drag)
     }
     fn board_pressed(&mut self, l: &Laid) {
         let Some((x, y)) = self.pointer else { return };
         self.board_take_keys();
         let bar = l.bar.filter(|b| b.track().contains(x, y));
         let part = l.part_at(self.pointer).filter(|_| bar.is_none());
-        let caret = self.board_caret(l, x);
         let p = &mut self.shell.board.panel;
         p.focus = part;
         p.scroll = l.scroll;
@@ -584,7 +582,7 @@ impl ChatScene {
         }
         match part {
             Some(Part::Volume) => self.board_slid(l, x),
-            Some(Part::Find) => (p.search.caret, p.search.anchor) = (caret, None),
+            Some(Part::Find) => self.board_point(l, x, false),
             _ => {}
         }
     }
@@ -596,14 +594,10 @@ impl ChatScene {
     /// The pointer moved with something held. Nothing held leaves the move
     /// to what lights up under it, the panel's own ground included.
     fn board_moved(&mut self, l: &Laid, x: i32, y: i32) -> bool {
-        let caret = self.board_caret(l, x);
         let p = &mut self.shell.board.panel;
         match p.held {
             Some(Held::On(Some(Part::Volume))) => self.board_slid(l, x),
-            Some(Held::On(Some(Part::Find))) => {
-                p.search.anchor = Some(p.search.anchor.unwrap_or(p.search.caret));
-                p.search.caret = caret;
-            }
+            Some(Held::On(Some(Part::Find))) => self.board_point(l, x, true),
             Some(Held::Thumb(grab)) => {
                 if let Some(bar) = &l.bar {
                     p.scroll = bar.under(y - grab);

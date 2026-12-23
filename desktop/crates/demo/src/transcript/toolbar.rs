@@ -475,7 +475,7 @@ impl ChatScene {
                 self.panel.point(*x, *y);
                 if !rect.contains(*x, *y) {
                     // What lies beside the panel answers the pointer.
-                    self.entries.picker.event(e, place);
+                    self.entries.picker.input(e, place, &mut self.clicks);
                     return false;
                 }
                 self.focus.hovered = None;
@@ -495,7 +495,7 @@ impl ChatScene {
             Event::Up if !inside(self.pointer) => return false,
             _ => {}
         }
-        if let Some(value) = self.entries.picker.event(e, place) {
+        if let Some(value) = self.entries.picker.input(e, place, &mut self.clicks) {
             // One reaction is one emoji: the panel closes behind it.
             self.close_reaction_picker(false);
             match source {

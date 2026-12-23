@@ -2,6 +2,7 @@ mod grid;
 use super::emoji::EMOJI;
 use super::*;
 use crate::composer::chips;
+use crate::editor::Clicks;
 pub(crate) use grid::{EmojiStop, Place as EmojiPlace};
 use grid::{Grid, Ink};
 const GROUPS: [&str; 10] = ["🧩", "😀", "👋", "🐾", "🍔", "⚽", "✈️", "💡", "💠", "🏳️"];
@@ -611,13 +612,23 @@ impl EmojiPicker {
     pub(crate) fn caret(&self, place: EmojiPlace) -> (i32, i32) {
         Grid::new(&self.panel, place).caret(&self.panel)
     }
-    pub fn event(&mut self, e: &Event, place: EmojiPlace) -> Option<String> {
+    /// One where no press counts on from another.
+    #[cfg(test)]
+    pub(crate) fn event(&mut self, e: &Event, place: EmojiPlace) -> Option<String> {
+        self.input(e, place, &mut Clicks::default())
+    }
+    pub(crate) fn input(
+        &mut self,
+        e: &Event,
+        place: EmojiPlace,
+        clicks: &mut Clicks,
+    ) -> Option<String> {
         if !self.is_open() {
             return None;
         }
         let p = &mut self.panel;
         let grid = Grid::new(p, place);
-        match grid.event(p, e)? {
+        match grid.event(p, e, clicks)? {
             Button::Preview(code) => self.preview = Some(code),
             Button::Back => self.close(),
             Button::Item(i) => {

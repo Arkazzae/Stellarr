@@ -305,6 +305,13 @@ impl ChatScene {
         let size = if self.geometry.w < 768 { 16 } else { 13 };
         Face::new(size, 400)
     }
+    /// The button goes down in the search, or is held on from there.
+    fn point_query(&mut self, x: i32, drag: bool) {
+        let (field, face) = (self.query_rect(), self.query_face());
+        let query = &mut self.panel.query;
+        let into = x - query_left(field) + query_shift(query, field, face);
+        query.point_along(&mut self.clicks, face, into, drag)
+    }
     pub(crate) fn query_rect(&self) -> Rect {
         let r = self.panel_inner();
         Rect::new(
@@ -1138,6 +1145,11 @@ impl ChatScene {
                 self.panel.down = None;
                 return false;
             }
+            // What is selected in the search goes on wherever the pointer is.
+            Event::Move(x, _) if self.panel.down == Some(Target::Query) => {
+                self.point_query(*x, true);
+                return true;
+            }
             Event::Move(..) if !inside => return false,
             Event::Move(..) => {
                 self.pointer = None;
@@ -1155,15 +1167,9 @@ impl ChatScene {
                 p.keyboard = false;
                 p.down = at;
                 self.focus = Focus::default();
-                if at == Some(Target::Query) {
-                    let (field, face) = (self.query_rect(), self.query_face());
-                    let p = &mut self.panel;
-                    p.focus = Some(Target::Query);
-                    let (x, _) = pointer.unwrap();
-                    let shift = query_shift(&p.query, field, face);
-                    p.query.anchor = None;
-                    let x = (x - query_left(field) + shift).max(0) as u32;
-                    p.query.caret = face.caret_at(&p.query.body, x);
+                if let (Some(Target::Query), Some((x, _))) = (at, pointer) {
+                    self.panel.focus = at;
+                    self.point_query(x, false);
                 } else if let Some(t) = at {
                     self.panel.focus = Some(t)
                 }

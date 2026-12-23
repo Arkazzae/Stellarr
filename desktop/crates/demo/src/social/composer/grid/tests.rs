@@ -289,6 +289,28 @@ fn recents_come_first_in_two_rows_and_lead_to_their_own_emoji() {
 }
 
 #[test]
+fn a_second_press_in_the_search_takes_a_word_and_goes_on_by_words() {
+    let at = place(1280);
+    let mut picker = open(&[]);
+    picker.event(&Event::Text("raz dwa trzy".into()), at);
+    let r = rect(&grid(&picker, at), &Button::Input).unwrap();
+    let to = |s| Event::Move(r.x + 34 + at.field().width(s) as i32, r.y + 9);
+    let mut clicks = crate::editor::Clicks::default();
+    let mut tell = |e: Event| {
+        clicks.hear(&e, 0);
+        picker.input(&e, at, &mut clicks);
+        picker.panel.extra.text.selection()
+    };
+    for e in [to("raz d"), Event::Down, Event::Up] {
+        assert!(tell(e).is_empty());
+    }
+    assert_eq!(tell(Event::Down), 4..7);
+    assert_eq!(tell(to("ra")), 0..7);
+    tell(Event::Up);
+    assert_eq!(tell(to("raz dwa tr")), 0..7);
+}
+
+#[test]
 fn a_pick_over_a_field_leads_the_recents_and_moves_nothing_in_sight() {
     let at = place(1280);
     let mut picker = open(&[]);
