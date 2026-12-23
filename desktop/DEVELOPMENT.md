@@ -136,6 +136,7 @@ The app carries its labels, fonts, icons and art as generated files, so neither 
 | `node tools/bake-icons.mjs` | The app's icon for Windows and the Linux packages | Node.js |
 | `node tools/bake-emoji.mjs` | The emoji of direct messages and their search terms, from the web's table | Node.js |
 | `node tools/bake-denoise.mjs` | The sources of the noise suppressors, from the commits and models the web's recipes pin | git, a C compiler, the network, and for GTCRN uv, CMake and protobuf |
+| `node tools/bake-translate.mjs` | What the web client makes of the messages in `crates/translate/tests/messages`, for the test that compares the app with it; `--models DIR` only lays out the models for that test | Node.js, tar, the network, Chrome |
 | `node tools/bake-cef.mjs` | The activity helper's bindings to CEF | Headers of the pinned CEF, bindgen, libclang |
 
 - **Labels:** a text the web client has comes from its catalog: `web!("room.tabLinks")`, or `web_form!("key")` for one with `{parameters}`, which `language::filled` puts the values into. Write `tr!` and `tr_fmt!`, with Polish, English and German side by side, only for what the web client does not say. Keep names and identifiers in the arguments. Errors from the worker are translated by a [table](crates/demo/src/language/errors.rs), and one that is missing there appears in Polish.

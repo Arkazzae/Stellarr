@@ -1,0 +1,300 @@
+Cześć!
+Hej
+siema
+Dzień dobry wszystkim
+Dobranoc
+Dzięki!
+Dzięki wielkie
+Tak.
+Nie.
+Tak!
+No
+no nie
+Ok
+okej
+Spoko
+Jasne!
+Super!
+Serio?
+Co?
+Gdzie jesteś?
+Kiedy gramy?
+Już wracam
+Zaraz będę
+Daj znać
+Nie wiem
+Może jutro
+Zobaczymy
+Pewnie że tak
+Nie ma sprawy
+Przepraszam
+Sorki za spóźnienie
+Gratulacje!!!
+Wszystkiego najlepszego!
+xD
+haha
+hahaha dobre
+Uff, udało się.
+Do jutra
+Miłego dnia!
+O której jutro gramy?
+Będę po dwudziestej, bo najpierw muszę zrobić zakupy.
+Kto idzie dzisiaj na siłownię?
+Możesz mówić trochę głośniej? Ledwo cię słychać.
+Wyłącz mikrofon, słychać u ciebie odkurzacz.
+Nie słyszę was, chyba mi się słuchawki rozłączyły.
+Mam nową myszkę i w końcu mogę normalnie celować.
+Wczoraj siedzieliśmy do trzeciej w nocy i dzisiaj ledwo żyję.
+Kto wziął moje miejsce przy oknie?
+Wrzuć zdjęcie, bo nie uwierzę.
+Podeślij linka, jak będziesz przy komputerze.
+Ktoś ma ładowarkę do telefonu?
+Nie zdążę na siódmą, zacznijcie beze mnie.
+Czy ktoś pamięta hasło do serwera?
+Hasło jest w przypiętej wiadomości.
+Przypiąłem wiadomość z adresem.
+Jutro mam egzamin, trzymajcie kciuki!
+I jak poszło?
+Chyba dobrze, wyniki będą w przyszłym tygodniu.
+Zdałam! Cztery i pół!
+Brawo, należało ci się.
+Idę spać, bo jutro wstaję o szóstej.
+Kolacja gotowa, wracam za pół godziny.
+Pies zjadł mi buta i patrzy na mnie, jakby to była moja wina.
+Kot znowu usiadł na klawiaturze.
+Pada od rana, więc chyba zostajemy w domu.
+W Krakowie świeci słońce, a u was?
+U nas śnieg po kolana.
+Pociąg ma czterdzieści minut opóźnienia, jak zawsze.
+Autobus uciekł mi sprzed nosa.
+Kupiłem bilety na koncert, dwa miejsca w trzecim rzędzie.
+Ile za nie dałeś?
+Sto osiemdziesiąt złotych za sztukę, więc nie najgorzej.
+Oddam ci w piątek, jak dostanę wypłatę.
+Nie musisz się spieszyć.
+Możemy się spotkać przed wejściem o 19:30?
+Pasuje mi, będę chwilę wcześniej.
+Weź kurtkę, wieczorem ma być zimno.
+Znalazłam fajną knajpę niedaleko dworca.
+Mają tam pierogi z jagodami, musimy iść.
+Jestem uczulony na orzechy, więc sprawdź proszę skład.
+Kto robi sałatkę na sobotę?
+Ja mogę zrobić sałatkę, ale ktoś musi przynieść chleb.
+Przyniosę chleb i coś do picia.
+Impreza zaczyna się o osiemnastej, adres wyślę w prywatnej wiadomości.
+Zostaniesz na noc czy wracasz taksówką?
+Mama pyta, czy wpadniesz na obiad w niedzielę.
+Powiedz jej, że bardzo chętnie.
+Nie krzycz na mnie, to nie ja zepsułem.
+To kto zepsuł?
+Samo się zepsuło, przysięgam.
+Zresetuj router i spróbuj jeszcze raz.
+Dalej nie działa, a restartowałem już dwa razy.
+Masz aktualne sterowniki do karty graficznej?
+Po aktualizacji gra działa dużo płynniej.
+U mnie po aktualizacji w ogóle się nie uruchamia.
+Wyślij logi, zobaczę, co da się zrobić.
+Znalazłem błąd, brakowało jednego przecinka.
+Kto by pomyślał, że trzy godziny pójdą na jeden przecinek.
+Wrzuciłem poprawkę, sprawdźcie, czy teraz działa.
+Działa, dzięki!
+U mnie też już jest dobrze.
+Trzeba dopisać testy, zanim to wydamy.
+Zrobię to jutro rano, dzisiaj już nie myślę.
+Serwer będzie wyłączony od 22:00 do 23:00.
+Ile to potrwa?
+Najwyżej godzinę, a jeśli coś pójdzie nie tak, dam znać tutaj.
+Zapisałem kopię, więc niczego nie stracimy.
+Ktoś zajął mi nazwę użytkownika.
+Możesz ją zmienić w ustawieniach, zakładka „Moje konto”.
+Nie widzę tej zakładki na telefonie.
+Na telefonie trzeba najpierw kliknąć w swój awatar.
+Ach, teraz widzę. Dziękuję!
+Czy można tu wysyłać pliki większe niż 100 MB?
+Nie, limit wynosi 100 MB, ale możesz wrzucić link.
+Usunąłem przypadkiem cały kanał, da się go przywrócić?
+Niestety nie, ale mam eksport z zeszłego tygodnia.
+Uratowałeś mi życie.
+Drobiazg.
+Dodałem cię do znajomych.
+Zaproszenie wygasło, wyślij nowe.
+Proszę, to działa przez siedem dni.
+Kto jest adminem na tym serwerze?
+Zapytaj na kanale pomocy, tam szybciej odpowiadają.
+Proszę nie spamować, następnym razem będzie ban.
+Przepraszam, kot nadepnął na enter.
+Gramy w coś spokojnego czy znowu horrory?
+Tylko nie horrory, potem nie mogę spać.
+Boisz się?
+Nie boję się, po prostu nie lubię.
+Jasne, jasne.
+Został nam ostatni boss i kończymy.
+Zginęliśmy przez ciebie, bo pobiegłeś sam.
+Następnym razem poczekam na leczenie.
+Mam jeszcze trzy życia i ani jednego naboju.
+Schowaj się za skrzynią i czekaj na mój sygnał.
+Uważaj, jest za tobą!
+Wygraliśmy! Pierwszy raz w tym tygodniu!
+Ten mecz był najgorszym, jaki w życiu widziałem.
+Sędzia chyba oglądał inne spotkanie.
+Trzy zero do przerwy, wyłączam telewizor.
+Widziałeś ostatni odcinek? Nie mów, jak się skończył!
+Końcówka mnie zaskoczyła, ale nic nie powiem.
+Książka jest dużo lepsza niż film.
+Polecam, chociaż początek trochę się dłuży.
+Słucham tej piosenki od wczoraj i nie mogę przestać.
+Kto ustawił tak głośno muzykę o siódmej rano?
+Sąsiad znowu wierci w ścianie.
+Szukam mieszkania do wynajęcia, najlepiej blisko metra.
+Cena jest dobra, ale nie ma windy, a to czwarte piętro.
+Przeprowadzamy się w marcu, więc przyda się każda para rąk.
+Chętnie pomogę, o ile będzie pizza.
+Pizza będzie, obiecuję.
+Rozmowa kwalifikacyjna poszła świetnie, zaczynam od poniedziałku.
+To teraz ty stawiasz kawę.
+Szef zwołał spotkanie na ósmą rano. W poniedziałek.
+Kto w ogóle umawia spotkania w poniedziałek o ósmej?
+Wezmę urlop w lipcu i pojedziemy nad morze.
+Wolę góry, nad morzem zawsze pada.
+W zeszłym roku lało przez całe dwa tygodnie.
+Lecimy do Portugalii w drugim tygodniu września.
+Samolot ląduje o 14:20 czasu lokalnego.
+Odebrać was z lotniska?
+Byłoby cudownie, mamy trzy walizki.
+Zgubiłem paszport dzień przed wyjazdem.
+Znalazł się w kieszeni drugiej kurtki.
+Lekarz powiedział, że to nic poważnego, mam odpoczywać.
+Zdrowiej szybko, brakuje nam ciebie na czacie.
+Boli mnie gardło, więc dzisiaj tylko piszę.
+Napij się herbaty z miodem.
+Moja babcia mówi to samo.
+Babcie zawsze mają rację.
+Urodziła się nam córka, wszyscy zdrowi!
+Ale wspaniała wiadomość, gratuluję wam obojgu!
+Nie śpię od trzech dni, ale warto było.
+wiem ze to dziwne pytanie ale czy ktos umie szyc
+moge pomoc ale dopiero po weekendzie
+nie dziala mi mikrofon co robic
+sprawdz czy nie masz wyciszonego
+a no tak, dzieki xd
+kurde zapomnialem ze dzis sroda
+bede za 10 min
+gdzie wy jestescie??? czekam od godziny
+sory telefon mi padl
+nwm czy zdaze, ale sprobuje
+tak btw widzial ktos moj portfel
+NIE WIERZĘ, ŻE TO SIĘ UDAŁO
+KTO ZJADŁ MÓJ JOGURT
+Heeeej, jest tu kto?
+Taaaak!!! W końcu piątek
+Hmm... może i masz rację.
+No dobra... niech ci będzie.
+Ej, a może by tak pojechać tam rowerami?
+Jak się masz? 😊
+Zrobione ✅
+Kocham to 😍😍😍
+Tort wyszedł świetnie 🎂🎉
+🎮 Gramy dziś o 20:00?
+Pogoda na jutro: ☀️ i 27 stopni
+😂😂😂 nie mogę
+No i koniec 🤷‍♀️
+👍
+Zajrzyj na https://example.com, tam wszystko jest opisane.
+Instrukcja jest tutaj: https://example.org/pomoc?temat=glos#mikrofon
+Mój adres to jan.przyklad@example.org, pisz śmiało.
+Uruchom `npm install`, a potem `npm start`.
+Plik nazywa się config.json i leży w folderze głównym.
+@Ola widziałaś, co napisał Tomek?
+@wszyscy głosowanie kończy się o północy!
+Zobacz na #ogłoszenia, tam jest cały plan.
+**Uwaga:** jutro nie ma zajęć.
+To jest *bardzo* ważne.
+Spotkanie: 14.03.2026, godz. 17:15, sala 204.
+Wersja 2.4.1 naprawia błąd z dźwiękiem.
+Potrzebujemy 3 osób do drużyny (najlepiej z mikrofonem).
+Temperatura spadła do -12°C.
+Razem wyszło 1 249,99 zł, czyli po 312,50 na głowę.
+Zostało nam 15% baterii i 2 km do domu.
+Odległość to ok. 350 km, tj. jakieś cztery godziny jazdy.
+Prof. Nowak odwołał wykład.
+Nie wiem, czy 5 > 3 && 2 < 4 to „prawda”.
+Powiedziała: „Nigdy więcej tam nie pójdę” i wyszła.
+Pytanie za sto punktów: kto zostawił otwarte okno?
+Do kupienia: mleko, jajka, masło, papier toaletowy.
+Lista zadań:\n- posprzątać kuchnię\n- wynieść śmieci\n- zadzwonić do babci
+1. Pobierz plik.\n2. Rozpakuj go.\n3. Uruchom program.
+Hej!\n\nPiszę w sprawie ogłoszenia o rowerze. Czy jest jeszcze dostępny?\n\nPozdrawiam\nMarek
+Pierwsza rzecz: nie panikuj.\nDruga rzecz: możesz trochę spanikować.
+Zgadzam się. Tak będzie najlepiej.
+Nie wiem. Nie wiem.
+Nie, nie, nie. To nie tak.
+Byłem tam wczoraj. Było zamknięte. Wrócę jutro.
+Masz rację, ale nie do końca. Trzeba jeszcze sprawdzić drugi przypadek, bo tam wynik wychodzi inny.
+Kto pierwszy, ten lepszy.
+Nie chwal dnia przed zachodem słońca.
+Gdzie kucharek sześć, tam nie ma co jeść.
+Co ma piernik do wiatraka?
+Robi się z tego niezła afera.
+Mam to w nosie, serio.
+Ale jaja, nie spodziewałem się tego.
+Głupio wyszło, nie miałem nic złego na myśli.
+Spokojnie, każdemu się zdarza.
+Trzymaj się, wszystko się ułoży.
+Jeśli będziesz potrzebować rozmowy, to jestem.
+Dziękuję, to dla mnie dużo znaczy.
+Tęsknię za tymi czasami, kiedy graliśmy codziennie po szkole.
+Pamiętacie, jak Bartek wpadł do fontanny?
+Do dziś mam nagranie.
+Proszę, nigdy tego nie publikuj.
+Za dziesięć lat będziemy się z tego śmiać.
+Ja się śmieję już teraz.
+Zadzwoń do mnie, jak skończysz pracę.
+Nie mogę teraz rozmawiać, jestem na zebraniu.
+Odpiszę później.
+Przeczytałem wszystko i nadal nic nie rozumiem.
+Wytłumacz mi to, jakbym miał pięć lat.
+Wyobraź sobie, że masz pudełko, a w pudełku mniejsze pudełko.
+Aha, teraz rozumiem jeszcze mniej.
+Wasz kanał jest świetny, oglądam od samego początku.
+Transmisja zacznie się za kwadrans.
+Obraz się zacina, ale dźwięk jest w porządku.
+Udostępnij ekran, to ci pokażę, gdzie kliknąć.
+Widzicie mój ekran?
+Widzimy tylko czarny prostokąt.
+A teraz?
+Teraz widać wszystko, nawet te otwarte karty z przepisami.
+Miałem je zamknąć.
+Zmieniłem opis kanału, bo stary był nieaktualny.
+Czy ktoś mógłby przetłumaczyć to na angielski?
+Moim zdaniem powinniśmy zagłosować jeszcze raz.
+Większość była za, więc idziemy w sobotę.
+Jestem przeciw, ale się dostosuję.
+Nie zapomnijcie przestawić zegarków w nocy z soboty na niedzielę.
+Straciłem godzinę snu i cały humor.
+Piekarnia na rogu ma najlepsze pączki w całym mieście.
+Wziąłem ostatniego, przepraszam.
+Nigdy ci tego nie wybaczę.
+Gdybym wiedział, że przyjdziesz, kupiłbym więcej.
+Chciałabym, żeby ten tydzień już się skończył.
+Zanim wyjdziesz, zgaś światło i zamknij okna, bo ma być burza.
+Dziewczyna, która siedziała obok mnie w pociągu, okazała się kuzynką mojego najlepszego przyjaciela.
+Od kiedy zacząłem biegać, śpię lepiej, mam więcej energii i przestało mnie boleć kolano, chociaż wszyscy mówili, że będzie odwrotnie.
+Jeżeli nie dostaniemy odpowiedzi do środy, to zamówimy części gdzie indziej, bo nie możemy dłużej czekać.
+Zepsuła mi się pralka i woda zalała pół łazienki, więc dzisiaj raczej się nie pojawię, ale jutro powinnam już być normalnie.
+Po długim namyśle doszedłem do wniosku, że najprościej będzie zacząć od nowa, niż poprawiać to, co jest.
+Wczoraj wieczorem padał deszcz, więc zostaliśmy w domu. Było bardzo miło.
+Słuchajcie, sprawa wygląda tak: mamy dwa tygodnie, trzy osoby i budżet, który wystarczy najwyżej na połowę tego, co planowaliśmy. Możemy albo poprosić o więcej czasu, albo wyrzucić z planu wszystko, co nie jest konieczne. Ja jestem za tym drugim, bo wolę oddać coś małego, co działa, niż coś dużego, co się rozpada. Co o tym myślicie?
+Dobra, opowiem wam, co się dzisiaj stało. Wychodzę z domu, zamykam drzwi, schodzę na dół i orientuję się, że mam na nogach dwa różne buty. Wracam na górę, a klucze zostały w środku. Sąsiadka miała zapasowe, ale akurat wyjechała na weekend. Skończyło się na tym, że ślusarz otwierał mi drzwi przez czterdzieści minut, a ja siedziałem na schodach i jadłem kanapkę, którą miałem zjeść w pracy. Buty zmieniłem.
+Przepis jest prosty: weź pół kilo mąki, dwa jajka, szklankę ciepłego mleka, łyżkę cukru i paczkę suchych drożdży. Wymieszaj, odstaw na godzinę w ciepłe miejsce, a potem uformuj bułki. Piecz dwadzieścia minut w 180 stopniach. Najlepsze są jeszcze ciepłe, z masłem i odrobiną soli.
+Chciałem tylko powiedzieć, że od pół roku jestem na tym serwerze i poznałem tu więcej fajnych ludzi niż przez pięć lat studiów, że pomogliście mi, kiedy szukałem pracy, kiedy rozstałem się z dziewczyną i kiedy nie wiedziałem, jaką kupić kartę graficzną, że nikt się ze mnie nie śmiał, gdy zadawałem głupie pytania o drugiej w nocy, i że jeśli ktoś z was będzie kiedyś w Gdańsku, to ma u mnie nocleg, śniadanie i spacer po plaży, nawet jeśli będzie padać, a pewnie będzie, bo u nas pada prawie zawsze, zwłaszcza wtedy, gdy przyjeżdżają goście, którym obiecałem słońce.
+Jeśli ktoś ma ochotę pograć po północy, to siedzę na kanale głosowym i nudzę się okropnie.
+Zapomniałam wziąć z domu ładowarkę, więc jeśli przestanę odpisywać, to znaczy, że padł mi telefon.
+Myślę, że powinniśmy przełożyć spotkanie na czwartek, bo we wtorek połowa z nas i tak nie może.
+Nowa mapa wygląda pięknie, tylko strasznie łatwo się na niej zgubić, szczególnie w tych jaskiniach.
+Kupiłem używany fotel za dwieście złotych i to była najlepsza decyzja, jaką podjąłem w tym roku.
+Mój brat twierdzi, że umie gotować, a wczoraj przypalił wodę na makaron i jeszcze był dumny.
+Nie chodzi o pieniądze, tylko o to, że obiecałeś mi powiedzieć, zanim podejmiesz decyzję.
+Ktoś zostawił na korytarzu rower i teraz nie da się normalnie przejść z wózkiem.
+Przez cały film zastanawiałam się, skąd znam tego aktora, i dopiero w napisach mi się przypomniało.
+Sprawdziłem trzy sklepy i nigdzie nie mają tego kabla, więc zamówię go przez internet.
+Jak będziesz przejeżdżać obok poczty, to odbierz proszę moją paczkę, numer ci wyślę.

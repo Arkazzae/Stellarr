@@ -59,6 +59,14 @@ jobs:
       - name: Test the tools the app's updates are signed with
         if: runner.os == 'Linux'
         run: node --test tools/update.test.mjs
+      # On the models the servers give out, from the package that
+      # package-lock.json pins. Optimised, as the time it prints is the app's.
+      - name: Compare the translations with the web client's
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          node tools/bake-translate.mjs --models "$RUNNER_TEMP/models"
+          STELLARR_TRANSLATION=$RUNNER_TEMP/models cargo test --locked --release -p stellarr-translate --test web -- --ignored --nocapture
       - name: Check libfido2 ABI without opening any security keys
         if: runner.os == 'Linux'
         run: cargo test --locked -p stellarr-client --lib linux_passkey_symbols -- --ignored

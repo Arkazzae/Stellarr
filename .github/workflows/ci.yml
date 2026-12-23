@@ -100,7 +100,7 @@ jobs:
           check web '^(locales/|web/|sdk/(dev/|host/|package\.json$)|artifacts/|packages/|package(-lock)?\.json$|website/src/images/logo/mono\.svg$|infra/(nginx\.conf|entrypoint\.sh)$|Dockerfile$|docker-bake\.hcl$|\.github/workflows/ci\.yml$)'
           check media '^(media/|\.github/workflows/ci\.yml$)'
           # The activity engine's helper embeds the SDK's host scripts.
-          check desktop '^(desktop/|media/|sdk/host/|sdk/media\.js$|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/(ci|desktop-(check|packages|release|ffmpeg))\.yml$)'
+          check desktop '^(desktop/|media/|sdk/host/|sdk/media\.js$|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/(pwa/icon-512\.png|bergamot-worker\.js)$|LICENSE$|\.github/workflows/(ci|desktop-(check|packages|release|ffmpeg))\.yml$)'
           # Run the client against changes to the HTTP and WebSocket protocols
           # without rebuilding the desktop packages for server-only edits.
           check chat_api '^(locales/|desktop/(tools/bake-labels\.mjs$|crates/demo/src/)|web/src/stellarr/lib/(e2ee/|voice/e2ee/|media/placeholderText\.ts$)|desktop/tools/(e2ee-fixture|sframe)\.mjs$|media/|desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
