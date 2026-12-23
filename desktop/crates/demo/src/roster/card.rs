@@ -909,6 +909,7 @@ impl ChatScene {
             | Event::Paste(_)
             | Event::Wheel(_)
             | Event::WheelAside(_)
+            | Event::WheelPage(_)
             | Event::Fling { .. } => return false,
             Event::Key(Key::Escape) => {
                 self.drop_card();

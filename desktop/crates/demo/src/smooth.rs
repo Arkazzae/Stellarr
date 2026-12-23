@@ -303,6 +303,28 @@ impl ChatScene {
         true
     }
 
+    /// A notch of the wheel where one is a screen: so many `pages` of what is
+    /// under the pointer, as Chrome counts them. A small list that does not
+    /// say how high it is goes by the usual three lines.
+    pub(crate) fn wheel_page(&mut self, pages: f64, now: u64) -> bool {
+        let view = if self.in_popout() {
+            self.pointed_view()
+        } else if self.tools.is_open() {
+            // A dialog of the room's, over whatever else is open.
+            None
+        } else {
+            let side = || self.side_pointed().filter(|_| self.social.open);
+            (self.settings_view())
+                .or_else(|| self.sheet_view())
+                .or_else(|| self.pick_view())
+                .or_else(|| side().map(|(_, bar)| bar.view))
+                .or_else(|| self.over_people().then(|| self.roster_view()))
+                .or_else(|| self.pointed_view())
+        };
+        let page = view.map_or(100, |view| page_step(view.height));
+        self.wheel((pages * page as f64).round() as i64, false, now)
+    }
+
     /// What a finger scrolled runs on after it let go at `velocity` pixels a
     /// second. As in Chrome less motion does not stop it: the hand sent it.
     pub(crate) fn fling(&mut self, at: (i32, i32), velocity: f64, now: u64) -> bool {
@@ -570,6 +592,20 @@ mod tests {
         scene.images.reduce = false;
         scene.event(Event::Wheel(-120), 0);
         assert_eq!(start - offset(&scene), 290);
+    }
+
+    #[test]
+    fn a_notch_of_one_screen_is_a_page_of_what_is_under_it() {
+        let mut scene = eased_scene();
+        smooth_scrolling(false);
+        let start = offset(&scene);
+        let page = page_step(scene.geometry.viewport.height);
+        scene.event(Event::WheelPage(-1.0), 0);
+        assert_eq!((start - offset(&scene)) as i64, page);
+        // Over the servers it leaves the messages where they are.
+        scene.event(Event::Move(20, 200), 0);
+        scene.event(Event::WheelPage(-1.0), 0);
+        assert_eq!((start - offset(&scene)) as i64, page);
     }
 
     #[test]

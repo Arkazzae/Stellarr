@@ -1,6 +1,9 @@
 use crate::zoom::{Turned, Zoom};
 use std::time::{Duration, Instant};
-use stellarr_client::voice::keys::{Bindings, Chord, TALK};
+use stellarr_client::{
+    system::wheel_notch,
+    voice::keys::{Bindings, Chord, TALK},
+};
 use stellarr_demo::{ChatScene, Event, Far, Key};
 use stellarr_ui::input::{RawKey, System, modifiers};
 use winit::{
@@ -544,11 +547,25 @@ impl Input {
     }
     /// A wheel's notches ease, a touchpad's pixels scroll at once. What goes
     /// to the side more than along goes there alone, as a wheel does while
-    /// Shift is held; macOS turns that one itself.
-    fn wheel(&mut self, delta: MouseScrollDelta, scale: f64) -> Option<Event> {
+    /// Shift is held; macOS turns that one itself. A notch goes as far as
+    /// `wheel_notch` in the client says.
+    fn wheel(
+        &mut self,
+        delta: MouseScrollDelta,
+        scale: f64,
+        (lines, characters): (Option<u32>, u32),
+    ) -> Option<Event> {
         let notch = matches!(delta, MouseScrollDelta::LineDelta(..));
-        let (x, y) = across(delta, scale);
+        let (mut x, mut y) = across(delta, scale);
+        if notch {
+            x *= f64::from(characters) / 3.;
+            y *= f64::from(lines.unwrap_or(3)) / 3.;
+        }
         let aside = x.abs() > y.abs() || self.modifiers.shift_key() && x == 0.;
+        if notch && !aside && lines.is_none() {
+            // Only the scene knows how high its lists are.
+            return (y != 0.).then_some(Event::WheelPage(-y / PIXELS_PER_LINE));
+        }
         let (left, by) = match (aside, notch) {
             (true, _) => (&mut self.aside, if x == 0. { y } else { x }),
             (_, true) => (&mut self.notches, y),
@@ -593,7 +610,9 @@ impl Input {
                 state,
                 ..
             } if state.is_pressed() => Event::Secondary,
-            WindowEvent::MouseWheel { delta, .. } => return self.wheel(delta, scale),
+            WindowEvent::MouseWheel { delta, .. } => {
+                return self.wheel(delta, scale, wheel_notch());
+            }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
                 return None;
@@ -767,6 +786,23 @@ mod tests {
                 assert_eq!(got, want, "{key:?} with {held:?} on {system:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_notch_goes_as_far_as_windows_is_set_to() {
+        let mut input = Input::default();
+        let mut turn = |x, y, set| input.wheel(MouseScrollDelta::LineDelta(x, y), 1., set);
+        let usual = PIXELS_PER_LINE as i64;
+        let six = turn(0., -1., (Some(6), 3));
+        assert!(matches!(six, Some(Event::Wheel(by)) if by == 2 * usual));
+        let one = turn(0., -1., (Some(1), 3));
+        assert!(matches!(one, Some(Event::Wheel(by)) if by == usual / 3));
+        assert!(turn(0., -1., (Some(0), 3)).is_none());
+        // One screen at a time, but to the side by characters.
+        let half = turn(0., 0.5, (None, 3));
+        assert!(matches!(half, Some(Event::WheelPage(by)) if by == -0.5));
+        let aside = turn(-1., 0., (None, 6));
+        assert!(matches!(aside, Some(Event::WheelAside(by)) if by == 2 * usual));
     }
 
     #[test]

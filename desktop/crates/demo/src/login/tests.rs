@@ -2105,6 +2105,10 @@ fn the_wheel_eases_a_page_and_less_motion_does_not() {
     login.set_calm(true);
     login.event(Event::Wheel(-40));
     assert_eq!(login.scrolled(), limit - 50);
+    // Set to one screen at a time, a notch is a page.
+    login.event(Event::WheelPage(-1.));
+    let page = crate::smooth::page_step(520) as i32;
+    assert_eq!(login.scrolled(), (limit - 50 - page).max(0));
     smooth_scrolling(false);
 }
 

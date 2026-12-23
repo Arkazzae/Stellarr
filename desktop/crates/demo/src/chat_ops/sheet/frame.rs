@@ -850,15 +850,21 @@ impl ChatScene {
         self.flush_sheet();
         true
     }
+    /// What scrolls in the open sheet, its pane or a dialog's list, and how
+    /// far it does.
+    fn sheet_pane(&self) -> (Rect, i32) {
+        if let Some(card) = self.dialog_card() {
+            return (card.view, card.max);
+        }
+        let f = self.sheet_frame();
+        (f.body, f.max)
+    }
+    pub(crate) fn sheet_view(&self) -> Option<Rect> {
+        self.sheet.open.then(|| self.sheet_pane().0)
+    }
     /// Moves the pane, or the list of a dialog, by a key.
     fn page_sheet(&mut self, by: i64, now_ms: u64) {
-        let (view, max) = match self.dialog_card() {
-            Some(card) => (card.view, card.max),
-            None => {
-                let f = self.sheet_frame();
-                (f.body, f.max)
-            }
-        };
+        let (view, max) = self.sheet_pane();
         // At its edge, where no textarea takes the wheel.
         let over = (view.x + 1, view.y + view.height as i32 / 2);
         let at = self.sheet.scroll.min(max);

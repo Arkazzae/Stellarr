@@ -212,6 +212,11 @@ impl ChatScene {
                     .then(|| (what, bar.thumb().contains(x, y)))
             })
     }
+    /// The box under the pointer that has a bar.
+    pub(crate) fn pointed_view(&self) -> Option<Rect> {
+        let (what, _) = self.pointed_bar()?;
+        self.scroll_bar(what).map(|bar| bar.view)
+    }
     /// After a move of the pointer: whether a bar looks different now.
     pub(crate) fn bars_changed(&mut self) -> bool {
         let (seen, field) = (self.pointed_bar(), self.lit_field_bar(self.cursor_over()));

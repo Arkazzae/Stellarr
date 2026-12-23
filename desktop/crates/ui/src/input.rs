@@ -17,6 +17,9 @@ pub enum Event {
     Wheel(i64),
     /// The same to the right.
     WheelAside(i64),
+    /// The same in pages of what is under the pointer, where Windows is set
+    /// to scroll one screen at a time.
+    WheelPage(f64),
     /// A finger has held still for a moment: a row under the pointer that can
     /// be dragged comes along with it from now on, until `Up`.
     Lift,

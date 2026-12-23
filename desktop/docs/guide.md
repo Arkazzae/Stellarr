@@ -91,7 +91,7 @@ An empty instance opens the owner setup in three steps.
 
 ### Read
 
-- Scroll with the wheel, a touchpad, a finger, Page Up and Page Down, or drag the bar at the right edge. Older pages load as you approach the top, and **Wczytaj starsze wiadomości** over the first message requests one directly. The words on screen stay put as messages arrive or older pages load.
+- Scroll with the wheel, a touchpad, a finger, Page Up and Page Down, or drag the bar at the right edge. On Windows a notch of the wheel goes as far as the system's mouse settings say, one screen at a time included. Older pages load as you approach the top, and **Wczytaj starsze wiadomości** over the first message requests one directly. The words on screen stay put as messages arrive or older pages load.
 - Away from the end, a round arrow at the bottom returns to the newest message. It changes to **Nowe wiadomości** once something arrives below.
 - A search result, a pinned message or the line above a reply moves the list to that message and highlights it briefly. Up to five older pages load first if needed.
 - A link opens in the browser at once. Only a link whose words are a different address asks first, before that address is contacted, and then opens in the browser. An invite link to this instance opens its join card in the app. One to another Stellarr instance opens the address page with that address filled in: **Dalej** disconnects from this instance and shows where the invite leads, and **Wróć do …** goes back. A call goes on until then. If the connection here ends meanwhile, the page says so and stays. You stay signed in here if this device keeps the session.

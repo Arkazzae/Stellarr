@@ -159,6 +159,36 @@ pub fn watch_motion(told: impl Fn(bool) + 'static) {
     }
 }
 
+/// How far a notch of the wheel goes as the person set it: so many lines, or
+/// none for one screen at a time, and so many characters to the side. Asked
+/// with every notch, as Chrome does, so a change holds from the next one on.
+#[cfg(windows)]
+pub fn wheel_notch() -> (Option<u32>, u32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    };
+    /// `WHEEL_PAGESCROLL` in winuser.h.
+    const SCREEN: u32 = u32::MAX;
+    let ask = |what| {
+        let mut told = 3u32;
+        // SAFETY: each of the two writes one UINT to the place it is given.
+        unsafe { SystemParametersInfoW(what, 0, (&raw mut told).cast(), 0) };
+        told
+    };
+    let lines = ask(SPI_GETWHEELSCROLLLINES);
+    (
+        (lines != SCREEN).then_some(lines),
+        ask(SPI_GETWHEELSCROLLCHARS),
+    )
+}
+
+/// How far a notch of the wheel goes, which only Windows lets a person set
+/// for every app: here it is always the usual three.
+#[cfg(not(windows))]
+pub fn wheel_notch() -> (Option<u32>, u32) {
+    (Some(3), 3)
+}
+
 /// Whether a finger is the computer's main pointer, which browsers tell
 /// pages as `pointer: coarse`. As Chromium decides it: a mouse or a touchpad
 /// goes before a touch screen, except on a tablet without its keyboard.

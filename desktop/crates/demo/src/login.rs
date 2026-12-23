@@ -1049,6 +1049,13 @@ impl Login {
     }
 
     pub fn event(&mut self, event: Event) -> Option<LoginAction> {
+        let event = match event {
+            Event::WheelPage(pages) => {
+                let page = smooth::page_step(self.h) as f64;
+                Event::Wheel((pages * page).round() as i64)
+            }
+            event => event,
+        };
         self.fresh = false;
         let now = self.clock();
         self.clicks.hear(&event, now);

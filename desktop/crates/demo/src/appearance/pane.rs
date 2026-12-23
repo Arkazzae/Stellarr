@@ -279,6 +279,10 @@ impl ChatScene {
             Color::rgba(255, 255, 255, alpha)
         }
     }
+    /// What the open settings' pane scrolls in.
+    pub(crate) fn settings_view(&self) -> Option<Rect> {
+        (self.appearance.open).then(|| self.settings_layout().view)
+    }
     pub(super) fn settings_layout(&self) -> Layout {
         use Target::*;
         let g = &self.geometry;

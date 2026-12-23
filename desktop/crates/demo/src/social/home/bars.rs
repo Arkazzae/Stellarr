@@ -48,7 +48,7 @@ impl ChatScene {
         self.settle()
     }
     /// The bar whose list is under the pointer.
-    fn side_pointed(&self) -> Option<(List, Bar)> {
+    pub(crate) fn side_pointed(&self) -> Option<(List, Bar)> {
         let bars = [Servers, Rail, Page, Nearby, Talk].into_iter();
         bars.filter_map(|list| Some((list, self.side_bar(list)?)))
             .find(|(list, bar)| self.over_list(*list, bar.view))

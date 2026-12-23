@@ -128,7 +128,7 @@ impl ChatScene {
         (tall.ceil() as i32 + self.roster_top() - h).max(0)
     }
     /// The part of the list that scrolls, under its header.
-    fn roster_view(&self) -> Rect {
+    pub(crate) fn roster_view(&self) -> Rect {
         let (r, top) = (self.geometry.roster, self.roster_top());
         Rect::new(r.x, top, r.width, r.height.saturating_sub(top as u32))
     }

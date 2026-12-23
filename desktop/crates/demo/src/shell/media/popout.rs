@@ -380,6 +380,7 @@ impl ChatScene {
     pub(crate) fn popout_input(&mut self, event: Event, now: u64) -> bool {
         match event {
             Event::Wheel(delta) => return self.wheel(delta, false, now),
+            Event::WheelPage(pages) => return self.wheel_page(pages, now),
             Event::Fling { at, velocity } => return self.fling(at, velocity, now),
             _ => {}
         }

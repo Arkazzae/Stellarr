@@ -858,6 +858,7 @@ impl ChatScene {
         match event {
             Event::Wheel(delta) => return self.wheel(delta, false, now_ms),
             Event::WheelAside(delta) => return self.wheel(delta, true, now_ms),
+            Event::WheelPage(pages) => return self.wheel_page(pages, now_ms),
             Event::Fling { at, velocity } => return self.fling(at, velocity, now_ms),
             _ => {}
         }

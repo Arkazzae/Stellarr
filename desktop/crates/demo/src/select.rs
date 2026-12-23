@@ -406,6 +406,15 @@ impl ChatScene {
             list => self.pick_words(list).map(Page::List),
         }
     }
+    /// The thread's messages or the card's words, when they are under the
+    /// pointer.
+    pub(crate) fn pick_view(&self) -> Option<Rect> {
+        [List::Card, List::Thread].into_iter().find_map(|list| {
+            let (x, y) = self.pick_pointer(list)?;
+            let view = self.pick_page(list)?.view();
+            view.contains(x, y).then_some(view)
+        })
+    }
     pub(crate) fn pick_pointer(&self, list: List) -> Option<(i32, i32)> {
         match list {
             List::Front | List::Card => self.pointer,
