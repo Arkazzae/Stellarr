@@ -7,6 +7,7 @@
 //! it has no decoder for, such as HEVC, is tried with the system's FFmpeg
 //! when there is one, and is otherwise offered as a file to download.
 pub(crate) mod still;
+pub(crate) mod webp;
 
 use super::{command, command_at, input::Input, programs};
 use crate::{

@@ -114,7 +114,7 @@ Files wait as chips over the field, upload as they are added, and can be reorder
 
 Known differences:
 
-- A photo's smaller copy is a JPEG and any other picture's a WebP without loss, which saves less often than the web's lossy one.
+- The smaller copy of a drawing or a screenshot keeps every pixel where that takes less than the web's lossy WebP would. Where no FFmpeg can make the lossy one, a photo's copy is a JPEG and any other picture's a WebP without loss.
 - As the box grows with a second line, the newest message stays at its edge. The web's slips under it.
 - A file read back from a kept draft is uploaded again only after **Przygotuj plik**.
 - A press on the send button, and in a thread one beside the message field, leaves the caret in the field.
@@ -214,7 +214,7 @@ Known differences:
 - Linking a provider, and confirming a change on an account without a password, go through the system browser: the app signs in again at the provider and goes on with the session it is given, where the web uses a ticket bound to its own session. A browser already signed in to the instance skips the page that links, and the app says that nothing was linked. An account without a password cannot link another provider this way.
 - The interface draws 17 of a theme's 18 colours. The last, `backgrounds.dark`, shows only in the palette and the file.
 - **Motyw z BetterDiscord** asks the theme's site directly, over HTTPS and public addresses only, where the web reads it through the server. That site sees the person's address, and a system proxy is not used.
-- A wallpaper is sent as JPEG, where the web sends WebP. It is hidden while the screen is shared.
+- A wallpaper is hidden while the screen is shared.
 - The app does not enrol in Web Push, so nothing arrives once it is closed. While it runs, it shows system notices itself.
 - The language pane says in words of its own where messages are translated and what is stored, as the web's speak of the browser. Where the server does not have the model of this version of the app, it says so under **Ta para języków jest niedostępna.**
 - **Zaawansowane** also says the app's version and where its log is.

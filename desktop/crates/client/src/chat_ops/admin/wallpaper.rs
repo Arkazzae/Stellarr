@@ -5,12 +5,18 @@
 //! carried besides its pixels, a phone photo's location included.
 use super::super::appearance::Theme;
 use super::*;
-use crate::{images::measured, voice::clip::still};
+use crate::{
+    images::measured,
+    voice::clip::{still, webp},
+};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use std::{io::Cursor, sync::Arc};
 
 /// Sharp on a 1440p screen.
 const EDGE: u32 = 2560;
+/// As the web's quality of 0.86, as libvpx counts it, and that of a JPEG
+/// where no WebP can be made.
+const COARSE: u8 = 11;
 const QUALITY: u8 = 86;
 /// What is read at all; a larger file is refused before it is decoded.
 const BYTES: u64 = 25 * 1024 * 1024;
@@ -108,8 +114,10 @@ fn decoded(data: &[u8]) -> ResultWire<(DynamicImage, bool)> {
 }
 /// The picture as it goes up.
 struct Prepared {
-    /// Upright, inside the longest edge and as a JPEG.
+    /// Upright and inside the longest edge.
     file: Vec<u8>,
+    /// Its name and type.
+    kind: (&'static str, &'static str),
     /// For the theme, to be drawn wherever the picture is not here yet.
     stand_in: Option<Arc<str>>,
     /// It was an animation and only its first frame is left.
@@ -133,12 +141,19 @@ fn prepare(source: Source) -> ResultWire<Prepared> {
     if picture.width().max(picture.height()) > EDGE {
         picture = picture.thumbnail(EDGE, EDGE);
     }
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, QUALITY)
-        .encode_image(&picture.to_rgb8())
-        .map_err(|_| UNDECODABLE)?;
+    let (file, kind) = match webp::write(&picture.to_rgba8(), COARSE) {
+        Some(file) => (file, ("wallpaper.webp", "image/webp")),
+        None => {
+            let mut file = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, QUALITY)
+                .encode_image(&picture.to_rgb8())
+                .map_err(|_| UNDECODABLE)?;
+            (file, ("wallpaper.jpg", "image/jpeg"))
+        }
+    };
     Ok(Prepared {
-        file: out,
+        file,
+        kind,
         stand_in: measured::stand_in(&picture).map(Into::into),
         first_frame,
     })
@@ -159,9 +174,10 @@ pub(super) async fn change(
             let new = tokio::task::spawn_blocking(move || prepare(source))
                 .await
                 .map_err(|_| failed)??;
+            let (name, kind) = new.kind;
             let part = Part::bytes(new.file)
-                .file_name("wallpaper.jpg")
-                .mime_str("image/jpeg")
+                .file_name(name)
+                .mime_str(kind)
                 .map_err(|_| failed)?;
             let form = Form::new().part("file", part);
             let request = api.client.post(url).multipart(form);
@@ -211,7 +227,8 @@ fn a_wallpaper_is_fitted_and_encoded_again_and_others_are_told_apart() {
     };
     let bytes = |data: Vec<u8>| prepare(Source::Bytes(data.into()));
     let new = bytes(encoded(3000, 30, ImageFormat::Png)).unwrap();
-    assert_eq!(image::guess_format(&new.file).unwrap(), ImageFormat::Jpeg);
+    let format = image::guess_format(&new.file).unwrap();
+    assert_eq!(format.to_mime_type(), new.kind.1);
     let fitted = image::load_from_memory(&new.file).unwrap();
     assert_eq!((fitted.width(), new.first_frame), (EDGE, false));
     let small = crate::images::placeholder::decode(&new.stand_in.unwrap()).unwrap();

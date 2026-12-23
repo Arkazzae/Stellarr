@@ -3,7 +3,8 @@
 //! smaller copy for the places that show it small. A file nothing here
 //! reads goes out without them.
 use super::{gallery, placeholder};
-use image::{DynamicImage, ImageFormat, Limits, codecs, imageops::FilterType};
+use crate::voice::clip::webp;
+use image::{DynamicImage, ImageFormat, Limits, RgbaImage, codecs, imageops::FilterType};
 use std::io::Cursor;
 
 /// The smaller copy's longer side, its most bytes, and the most of the
@@ -11,6 +12,9 @@ use std::io::Cursor;
 const EDGE: u32 = 1280;
 const MOST: usize = 1024 * 1024;
 const SHARE: f64 = 0.6;
+/// How coarse a WebP's colours are: what the web's quality of 0.8 comes to
+/// in libwebp, as libvpx counts it.
+const COARSE: u8 = 15;
 const QUALITY: u8 = 82;
 /// The longest side the server records.
 const SIDE: u32 = 32_768;
@@ -65,28 +69,25 @@ pub(crate) fn jpeg(image: DynamicImage) -> Option<Vec<u8>> {
 }
 
 /// The smaller copy as a file, if it saves enough of the original's `size`.
+/// `lossy` is it as a lossy WebP, where that could be made.
 fn worth_sending(
-    small: DynamicImage,
+    small: &RgbaImage,
+    lossy: Option<Vec<u8>>,
     format: ImageFormat,
     size: usize,
 ) -> Option<(Vec<u8>, &'static str)> {
-    let (copy, kind) = if format == ImageFormat::Jpeg {
-        (jpeg(small)?, "image/jpeg")
-    } else {
-        // The encoder here keeps every pixel, so this pays only where the
-        // shrinking saves enough by itself. A picture that may be
-        // see-through never becomes a JPEG.
-        let small = small.into_rgba8();
-        let mut out = vec![];
-        codecs::webp::WebPEncoder::new_lossless(&mut out)
-            .encode(
-                small.as_raw(),
-                small.width(),
-                small.height(),
-                image::ExtendedColorType::Rgba8,
-            )
-            .ok()?;
-        (out, "image/webp")
+    const WEBP: &str = "image/webp";
+    let (copy, kind) = match lossy {
+        Some(copy) if format == ImageFormat::Jpeg => (copy, WEBP),
+        None if format == ImageFormat::Jpeg => (jpeg(small.clone().into())?, "image/jpeg"),
+        // A picture that may be see-through never becomes a JPEG. One that
+        // was drawn may take less with every pixel kept.
+        lossy => {
+            let mut exact = vec![];
+            let encoder = codecs::webp::WebPEncoder::new_lossless(&mut exact);
+            let exact = small.write_with_encoder(encoder).ok().map(|()| exact);
+            (lossy.into_iter().chain(exact).min_by_key(Vec::len)?, WEBP)
+        }
     };
     (copy.len() <= MOST && copy.len() as f64 <= size as f64 * SHARE).then_some((copy, kind))
 }
@@ -125,7 +126,9 @@ pub(crate) fn measure(data: &[u8]) -> Option<Measured> {
         preview: if moves(data, format) {
             None
         } else {
-            worth_sending(small, format, data.len())
+            let small = small.into_rgba8();
+            let lossy = webp::write(&small, COARSE);
+            worth_sending(&small, lossy, format, data.len())
         },
     })
 }
@@ -153,8 +156,7 @@ mod tests {
     fn a_photo_is_measured_upright_with_a_smaller_copy() {
         let m = measure(&photo(2000, 1000, 6)).unwrap();
         assert_eq!((m.width, m.height), (1000, 2000));
-        let (copy, kind) = m.preview.unwrap();
-        assert_eq!(kind, "image/jpeg");
+        let (copy, _) = m.preview.unwrap();
         let copy = image::load_from_memory(&copy).unwrap();
         assert_eq!((copy.width(), copy.height()), (640, 1280));
         let blur = placeholder::decode(&m.placeholder.unwrap()).unwrap();
@@ -203,6 +205,28 @@ mod tests {
         assert_eq!((gif.width, gif.height), (40, 20));
         assert!(gif.preview.is_none());
         assert!(measure(b"\x89PNG\r\n\x1a\nnothing").is_none());
+    }
+
+    #[test]
+    fn a_copy_is_the_smallest_file_that_holds_the_picture() {
+        use ImageFormat::{Jpeg, Png};
+        let small = RgbaImage::from_pixel(400, 300, image::Rgba([9, 90, 200, 255]));
+        let sent = |lossy, format| worth_sending(&small, lossy, format, MOST).unwrap();
+        let lossy = |long| Some(vec![7; long]);
+        let kind = |sent: (Vec<u8>, &'static str)| {
+            let format = image::guess_format(&sent.0).ok();
+            (format, sent.1)
+        };
+        // Without an FFmpeg a photo is a JPEG and the rest keeps every pixel.
+        assert_eq!(kind(sent(None, Jpeg)), (Some(Jpeg), "image/jpeg"));
+        let exact = sent(None, Png);
+        let long = exact.0.len();
+        assert_eq!(kind(exact), (Some(ImageFormat::WebP), "image/webp"));
+        assert_eq!(sent(lossy(9000), Jpeg), (vec![7; 9000], "image/webp"));
+        assert_eq!(sent(lossy(long - 1), Png).0, vec![7; long - 1]);
+        assert_eq!(sent(lossy(long + 1), Png).0.len(), long);
+        assert!(worth_sending(&small, lossy(9000), Jpeg, 14_000).is_none());
+        assert!(worth_sending(&small, lossy(MOST + 1), Jpeg, 8 * MOST).is_none());
     }
 
     #[test]
