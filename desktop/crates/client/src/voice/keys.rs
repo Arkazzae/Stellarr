@@ -135,6 +135,26 @@ impl Chord {
     pub fn single(&self) -> bool {
         !self.ctrl && !self.alt && !self.meta
     }
+    /// A key that writes in other programs: held there to talk, it would
+    /// fill what the person has open with its letter.
+    pub fn writes(&self) -> bool {
+        const SIGNS: [&str; 11] = [
+            "Backquote",
+            "Backslash",
+            "BracketLeft",
+            "BracketRight",
+            "Comma",
+            "Equal",
+            "Minus",
+            "Period",
+            "Quote",
+            "Semicolon",
+            "Slash",
+        ];
+        let kind = ["Key", "Digit", "Numpad", "Intl"];
+        let code = self.code.as_str();
+        self.single() && (SIGNS.contains(&code) || kind.iter().any(|k| code.starts_with(k)))
+    }
     /// A chord that types: a single key that is not a function key.
     fn plain(&self) -> bool {
         self.single() && !function_key(&self.code)
@@ -366,4 +386,18 @@ fn chords_read_and_release_as_on_the_web() {
     let talk = chord("KeyV", false, true, false, false);
     assert!(talk.held_with("AltRight") && !talk.held_with("ShiftLeft"));
     assert!(!talk.single() && chord("F8", false, false, true, false).single());
+    let single = |code| chord(code, false, false, false, false);
+    assert!(
+        ["KeyV", "Numpad4", "Slash", "IntlBackslash"]
+            .map(single)
+            .iter()
+            .all(Chord::writes)
+    );
+    assert!(
+        !talk.writes()
+            && !["F8", "Pause", "Insert"]
+                .map(single)
+                .iter()
+                .any(Chord::writes)
+    );
 }

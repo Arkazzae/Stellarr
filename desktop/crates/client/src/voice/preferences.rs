@@ -1,7 +1,8 @@
 //! The voice settings, kept as the web keeps them (its lib/voice/settings.ts
 //! and ClientSettingsSync.tsx): every change at once on this computer, in a
 //! file of the signed-in account, and a moment later on the account itself.
-//! The devices, the sensitivity and push to talk stay with the computer;
+//! The devices, the sensitivity, push to talk and which keys work outside
+//! the app's windows stay with the computer;
 //! the sensitivity has a preference of its own on the account. Capture
 //! permissions, checks, active devices, window titles, call IDs and keys
 //! are never kept.
@@ -34,6 +35,9 @@ pub(super) struct Settings {
     /// What those are shown as, where that is not their name.
     #[serde(default)]
     pub labels: [Option<String>; 3],
+    /// Which keys work outside the app's windows.
+    #[serde(default)]
+    pub outside: outside::Choice,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -45,6 +49,7 @@ impl Default for Settings {
             soundboard_volume: 100,
             devices: Default::default(),
             labels: Default::default(),
+            outside: Default::default(),
         }
     }
 }
@@ -461,6 +466,7 @@ impl Controller {
         (r.quality, r.screen_quality) = (settings.camera_quality, settings.screen_quality);
         self.board_level = settings.soundboard_volume;
         self.board.volume = settings.soundboard_volume;
+        self.outside.choice = settings.outside;
     }
     /// Notes the settings as they are now, on every way out to the call.
     pub(super) fn note_settings(&self) {
@@ -473,6 +479,7 @@ impl Controller {
             soundboard_volume: self.board_level,
             devices: r.selected.clone(),
             labels: self.labels.clone(),
+            outside: self.outside.choice.clone(),
         });
     }
     /// Writes a change still waiting to be written, as when the settings
@@ -532,6 +539,7 @@ mod tests {
         (s.camera_quality, s.screen_quality, s.soundboard_volume) = (2, 3, 35);
         s.push_to_talk = true;
         s.devices = [Some("USB".into()), None, None];
+        (s.outside.talk, s.outside.mutes) = (Some(false), true);
         s
     }
 
@@ -563,6 +571,7 @@ mod tests {
             (false, 60)
         );
         assert_eq!(other.devices, [None, None, None]);
+        assert_eq!(other.outside, Default::default());
         // A value nobody can read costs its own default, no other.
         let mut torn = wire.clone();
         torn["noiseSuppression"] = json!("krisp");
@@ -587,6 +596,7 @@ mod tests {
         assert_eq!(taken.tuning.vad_sensitivity, 45);
         // What belongs to the computer stays.
         assert!(taken.push_to_talk && taken.devices[0].is_some());
+        assert_eq!(taken.outside, own().outside);
         assert!(keeper.unsent().is_none());
         // Changed after that and never sent, it is there at the next start,
         // and the account's older value does not come back over it.
@@ -598,6 +608,24 @@ mod tests {
         let taken = next.arrived(&account(Some(theirs), None));
         assert_eq!(taken.wire(), own().wire());
         assert!(next.unsent().is_some());
+        fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn a_file_from_before_the_keys_outside_the_window_still_counts() {
+        let path = file();
+        let kept = File {
+            version: VERSION,
+            pending: false,
+            settings: own(),
+        };
+        let mut old = serde_json::to_value(kept).unwrap();
+        assert!(old.as_object_mut().unwrap().remove("outside").is_some());
+        replace(&path, &serde_json::to_vec(&old).unwrap()).unwrap();
+        let now = Settings {
+            outside: Default::default(),
+            ..own()
+        };
+        assert_eq!(load(&path), Some((now, false)));
         fs::remove_file(path).unwrap();
     }
     #[test]

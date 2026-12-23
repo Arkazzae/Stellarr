@@ -404,6 +404,34 @@ mod tests {
         assert!(v.muted);
     }
     #[test]
+    fn voice_keys_outside_the_window_talk_and_mute_a_call_alone() {
+        use stellarr_client::voice::keys::TALK;
+        let mut scene = call(320, 300);
+        let v = |scene: &ChatScene| {
+            let v = scene.voice.as_ref().unwrap();
+            (v.held, v.muted, v.deaf)
+        };
+        scene.voice.as_mut().unwrap().toggle_talk_mode();
+        assert!(scene.key_outside(TALK, true));
+        assert_eq!(v(&scene), (true, false, false));
+        // Heard outside as well, it outlives the window losing the keyboard.
+        scene.voice.as_mut().unwrap().hear_outside(true);
+        scene.event(Event::Blur, 1);
+        assert_eq!(v(&scene), (true, false, false));
+        assert!(scene.key_outside(TALK, false));
+        for (action, down) in [(0, true), (0, false), (1, true), (1, false)] {
+            assert_eq!(scene.key_outside(action, down), down);
+        }
+        assert_eq!(v(&scene), (false, true, true));
+        // The camera and leaving are the window's alone.
+        assert!(!scene.key_outside(2, true) && !scene.key_outside(3, true));
+        assert!(scene.voice.as_ref().unwrap().current.is_some());
+        scene.voice.as_mut().unwrap().select(None);
+        scene.key_outside(TALK, true);
+        scene.key_outside(0, true);
+        assert_eq!(v(&scene), (false, false, false));
+    }
+    #[test]
     fn voice_single_talk_key_leaves_text_fields_alone() {
         let mut scene = call(1280, 800);
         scene.focus.focused = None;

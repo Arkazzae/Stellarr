@@ -1670,12 +1670,24 @@ impl ChatScene {
             Event::Key(Key::Talk(down)) => v.talk(*down),
             Event::Key(Key::VoiceLeave) => self.call_press(Hangup),
             Event::Blur => {
-                v.stop_talking();
+                v.leave_window();
                 return false;
             }
             _ => return false,
         }
         true
+    }
+    /// One of the call's shortcuts, by its place, heard while another window
+    /// has the keyboard: the talk key or one of the two mutes. False when it
+    /// means nothing.
+    pub fn key_outside(&mut self, action: usize, down: bool) -> bool {
+        use stellarr_client::voice::outside::Which;
+        let key = match Which::of(action) {
+            Some(Which::Talk) => Key::Talk(down),
+            Some(Which::Mutes) if down => Key::VoiceCommand(action as u8),
+            _ => return false,
+        };
+        self.call_key(&Event::Key(key))
     }
     /// The call's other keys, and the question before a share, which lies
     /// over the window. The stage in its room has `call_view_event`.

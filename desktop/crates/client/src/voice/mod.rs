@@ -6,6 +6,7 @@ mod devices;
 mod fx;
 pub mod keys;
 mod link;
+pub mod outside;
 mod people;
 mod preferences;
 pub mod problem;
@@ -250,6 +251,8 @@ pub struct Controller {
     /// The talk key is down.
     pub held: bool,
     cut: bool,
+    /// The keys outside the app's windows.
+    outside: outside::Outside,
     board: board::Controls,
     /// The soundboard's level as set; `board` starts silent until it is known.
     board_level: u8,
@@ -342,6 +345,7 @@ fn fresh_controller(
             unheard: false,
             held: false,
             cut: false,
+            outside: Default::default(),
             activity: None,
             board: Default::default(),
             board_level: 100,
