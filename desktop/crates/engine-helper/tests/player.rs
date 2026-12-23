@@ -214,6 +214,8 @@ fn the_app_hears_what_became_of_a_players_sound_its_requests_and_its_process() {
                  await fetch('/gone?sig=planted');
                  await play(tone(1));
                  await play(new Blob(['planted'], {{ type: 'audio/wav' }}));
+                 window.worker = new Worker(URL.createObjectURL(new Blob(['postMessage(0)'])));
+                 await new Promise((come) => worker.onmessage = come);
                  say('ready');
              }})();"
         ),
@@ -252,31 +254,32 @@ fn the_app_hears_what_became_of_a_players_sound_its_requests_and_its_process() {
     assert!(missed.contains(&(gone, 404, 0)), "{missed:?}");
     let words = format!("{:?}", run.said.iter().filter(told).collect::<Vec<_>>());
     assert!(!words.contains("planted"), "{words}");
-    // The newest process is the player's frame's, or a spare one; the page
-    // around it came first.
-    #[cfg(unix)]
+    // The player's frame has a process of its own, which is the one with a
+    // worker: the page around it has none, and a spare process no page.
+    #[cfg(target_os = "linux")]
     {
         let helper = run.engine.pid().unwrap();
-        let mut renderers: Vec<u32> = support::family(helper)
-            .into_iter()
-            .filter(|p| p.kind == "renderer")
-            .map(|p| p.pid)
-            .collect();
-        renderers.sort_unstable();
-        let lost = |e: &FromHelper| match e {
-            FromHelper::Lost { url } => url.starts_with("https://player.test/embed/film"),
-            _ => false,
+        let works = |pid: &u32| {
+            support::threads(*pid)
+                .iter()
+                .any(|t| t == "DedicatedWorker")
         };
-        let heard = renderers[1..].iter().rev().any(|pid| {
-            let pid = pid.to_string();
-            let killed = std::process::Command::new("kill")
-                .args(["-9", &pid])
-                .status();
-            assert!(killed.unwrap().success());
-            run.hears(Duration::from_secs(5), lost)
-        });
+        let family = support::family(helper);
+        let players: Vec<u32> = family.iter().map(|p| p.pid).filter(works).collect();
+        assert_eq!(players.len(), 1, "{family:?}");
+        let killed = std::process::Command::new("kill")
+            .args(["-9", &players[0].to_string()])
+            .status();
+        assert!(killed.unwrap().success());
+        let film = "https://player.test/embed/film";
+        let heard = run.hears(
+            PATIENCE,
+            |e| matches!(e, FromHelper::Lost { url } if url == film),
+        );
         let words: Vec<_> = run.said.iter().filter(told).collect();
-        assert!(heard, "{renderers:?} {words:?}");
+        assert!(heard, "{players:?} of {family:?}: {words:?}");
+        let crashed = |e: &FromHelper| matches!(e, FromHelper::Crashed { .. });
+        assert!(!run.said.iter().any(crashed), "the page around it went too");
     }
 }
 

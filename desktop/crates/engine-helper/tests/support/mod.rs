@@ -397,13 +397,7 @@ pub fn family(root: u32) -> Vec<Process> {
                 .unwrap_or_default();
             // Processes the zygote forks keep its command line; their
             // threads tell them apart.
-            let threads: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/task"))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok())
-                .map(|c| c.trim().to_owned())
-                .collect();
+            let threads = threads(pid);
             let has = |name: &str| threads.iter().any(|t| t == name);
             let kind = if pid == root {
                 kind
@@ -418,6 +412,18 @@ pub fn family(root: u32) -> Vec<Process> {
             };
             Process { pid, kind }
         })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+/// The names of a process's threads, of which the system keeps 15 letters.
+pub fn threads(pid: u32) -> Vec<String> {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok())
+        .map(|c| c.trim().to_owned())
         .collect()
 }
 
