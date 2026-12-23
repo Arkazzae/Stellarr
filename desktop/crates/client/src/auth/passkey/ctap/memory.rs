@@ -635,9 +635,10 @@ impl Wire for Memory {
         let blinks = key.waits.is_some();
         drop(key);
         std::thread::sleep(wait.min(Duration::from_millis(5)));
+        let mut key = self.key();
         if blinks {
-            self.key().say(NUMBER, 0x3b, &[2]);
+            key.say(NUMBER, 0x3b, &[2]);
         }
-        Ok(None)
+        Ok(key.out.pop_front())
     }
 }

@@ -17,10 +17,12 @@ fn options(make: bool, ids: &[Vec<u8>]) -> Options {
         timeout: 20_000,
     }
 }
+/// Longer than anything here takes, on however busy a machine.
+const LONG: Duration = Duration::from_secs(120);
 fn watch() -> Watch {
     Watch {
         stop: Arc::default(),
-        until: Instant::now() + Duration::from_secs(20),
+        until: Instant::now() + LONG,
     }
 }
 fn with(
@@ -317,83 +319,112 @@ fn only_the_touched_of_two_keys_gets_the_pin() {
     assert_eq!(right.key().asked(11), 3);
 }
 
+fn blinking(reader: bool) -> Memory {
+    Memory::new(Key {
+        touch: Touch::Never,
+        reader: reader.then_some(0),
+        ..Key::new()
+    })
+}
+/// Waits until all the keys wait for a touch, or the ceremony is over.
+fn blink<T>(all: &[Memory], run: &thread::ScopedJoinHandle<T>) -> bool {
+    loop {
+        if all.iter().all(|key| key.key().waits.is_some()) {
+            return true;
+        }
+        if run.is_finished() {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn a_key_is_let_go_when_it_is_no_longer_wanted() {
     let make = options(true, &[]);
-    for keys in [1, 2] {
-        for in_time in [true, false] {
-            let blinking = || {
-                Memory::new(Key {
-                    touch: Touch::Never,
-                    ..Key::new()
-                })
-            };
-            let all: Vec<_> = (0..keys).map(|_| blinking()).collect();
-            let mut watch = watch();
-            if !in_time {
-                watch.until = Instant::now() + Duration::from_millis(300);
-            }
-            let ended = thread::scope(|scope| {
-                let run = scope.spawn(|| {
-                    let wire = |key: &Memory| Box::new(key.clone()) as Box<dyn Wire>;
-                    let wires = all.iter().map(wire).collect();
-                    run(wires, &make, &Secret::new("2580".into()), None, &watch)
-                });
-                if in_time {
-                    let command = if keys == 1 { 1 } else { 11 };
-                    while all.iter().any(|key| key.key().asked(command) == 0) {
-                        thread::sleep(Duration::from_millis(1));
+    // The last waits for a finger before it gives out a token.
+    for (keys, reader) in [(1, false), (2, false), (1, true)] {
+        let pin = if reader { "" } else { "2580" };
+        for stopped in [true, false] {
+            // How soon the time runs out. A machine may take longer than that
+            // to get as far as the touch, so the time grows until it does not.
+            let mut time = if stopped { LONG } else { Duration::ZERO };
+            loop {
+                let all: Vec<_> = (0..keys).map(|_| blinking(reader)).collect();
+                let watch = Watch {
+                    until: Instant::now() + time,
+                    ..watch()
+                };
+                let (blinked, ended) = thread::scope(|scope| {
+                    let run = scope.spawn(|| {
+                        let wire = |key: &Memory| Box::new(key.clone()) as Box<dyn Wire>;
+                        let wires = all.iter().map(wire).collect();
+                        run(wires, &make, &Secret::new(pin.into()), None, &watch)
+                    });
+                    let blinked = blink(&all, &run) && !watch.over();
+                    if stopped {
+                        watch.stop.store(true, Ordering::Relaxed);
                     }
-                    watch.stop.store(true, Ordering::Relaxed);
+                    (blinked, run.join().unwrap())
+                });
+                assert_eq!(ended, Err(Fail::End(CLOSED)));
+                for key in &all {
+                    // Wherever it was, it is left with nothing to do, so a
+                    // touch now means nothing.
+                    assert!(key.key().waits.is_none());
+                    assert!(!blinked || key.key().cancelled == 1);
+                    key.key().touch = Touch::After(0);
+                    let mut wire = key.clone();
+                    while let Ok(Some(_)) = wire.take(Duration::ZERO) {}
+                    assert!(key.key().ids().is_empty());
                 }
-                run.join().unwrap()
-            });
-            assert_eq!(ended, Err(Fail::End(CLOSED)));
-            for key in &all {
-                // It answered the last of what it was asked, so a touch now
-                // means nothing.
-                assert_eq!(key.key().cancelled, 1);
-                assert!(key.key().ids().is_empty());
-                key.key().touch = Touch::After(0);
-                let mut wire = key.clone();
-                while let Ok(Some(_)) = wire.take(Duration::ZERO) {}
-                assert!(key.key().ids().is_empty());
+                if blinked {
+                    break;
+                }
+                time = (2 * time).max(Duration::from_millis(1));
             }
         }
     }
+    // Given up while the key has another request, the PIN's among them: it is
+    // told so, and asked for nothing more.
+    for (before, tasks) in [&[][..], &[1], &[1, 2], &[1, 2, 9]].iter().enumerate() {
+        let (key, watch) = (blinking(false), watch());
+        let stop = watch.stop.clone();
+        let mut heard = 0;
+        key.key().twist = Some(Box::new(move |_, _| {
+            stop.fetch_or(heard == before, Ordering::Relaxed);
+            heard += 1;
+        }));
+        let wires: Vec<Box<dyn Wire>> = vec![Box::new(key.clone())];
+        let ended = run(wires, &make, &Secret::new("2580".into()), None, &watch);
+        assert_eq!(ended, Err(Fail::End(CLOSED)));
+        let key = key.key();
+        assert_eq!(key.tasks(), *tasks);
+        assert_eq!((key.heard.len(), key.cancelled), (before + 1, 1));
+    }
     // The app ends: it waits for the key, and no longer than that.
-    let key = Memory::new(Key {
-        touch: Touch::Never,
-        ..Key::new()
-    });
+    let key = [blinking(false)];
     let started = Instant::now();
     thread::scope(|scope| {
-        scope.spawn(|| {
+        let run = scope.spawn(|| {
             let watch = watch();
             let _work = at_work::AtWork::new(&watch);
-            let wires: Vec<Box<dyn Wire>> = vec![Box::new(key.clone())];
+            let wires: Vec<Box<dyn Wire>> = vec![Box::new(key[0].clone())];
             let ended = run(wires, &make, &Secret::new("2580".into()), None, &watch);
             assert_eq!(ended, Err(Fail::End(CLOSED)));
         });
-        while key.key().asked(1) == 0 {
-            thread::sleep(Duration::from_millis(1));
-        }
-        at_work::let_security_keys_go(Duration::from_secs(15));
-        assert_eq!(key.key().cancelled, 1);
-        at_work::let_security_keys_go(Duration::from_secs(15));
+        assert!(blink(&key, &run));
+        at_work::let_security_keys_go(LONG);
+        assert_eq!(key[0].key().cancelled, 1);
+        at_work::let_security_keys_go(LONG);
     });
-    assert!(started.elapsed() < Duration::from_secs(15));
+    assert!(started.elapsed() < LONG);
     // Pulled out while it blinks.
-    let key = Memory::new(Key {
-        touch: Touch::Never,
-        ..Key::new()
-    });
+    let key = [blinking(false)];
     let gone = thread::scope(|scope| {
-        let run = scope.spawn(|| go(&key, &make, "2580"));
-        while key.key().asked(1) == 0 {
-            thread::sleep(Duration::from_millis(1));
-        }
-        key.key().gone = true;
+        let run = scope.spawn(|| go(&key[0], &make, "2580"));
+        assert!(blink(&key, &run));
+        key[0].key().gone = true;
         run.join().unwrap()
     });
     assert_eq!(gone, Err(Fail::Mend(UNPLUGGED)));
