@@ -195,7 +195,6 @@ Known differences:
 - A VP9 stream that changes size between key frames is scaled until the next one.
 - A screen shared through the Linux portal keeps the size it started with as its largest until the share starts again.
 - The soundboard's arrow keys move between its pads, and its volume moves by 5 % a key.
-- At 351 px and below the web wraps the call bar into two lines. The app narrows its buttons instead.
 
 ## Noise reduction
 
