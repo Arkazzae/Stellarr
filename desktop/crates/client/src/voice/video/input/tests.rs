@@ -15,7 +15,7 @@ use std::{
 fn a_file_in_memory_is_named_by_the_pipe_alone() {
     let words = |input: &Input, from| {
         let mut cmd = Command::new("ffmpeg");
-        input.open(from).name(&mut cmd);
+        input.open(from).unwrap().name(&mut cmd);
         let words = cmd.get_args().map(|a| a.to_str().unwrap().to_owned());
         words.collect::<Vec<_>>().join(" ")
     };

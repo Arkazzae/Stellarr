@@ -1,7 +1,7 @@
 //! Short room sounds only. Decode off the RTC loop and retain only the
 //! requested window on the 48 kHz call timeline, left and right.
 use super::*;
-use crate::voice::audio::sound::{self, Pair};
+use crate::voice::audio::sound::{self, Bytes, Pair};
 
 const HZ: usize = 48_000;
 pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -65,7 +65,7 @@ pub(super) fn decode(bytes: Vec<u8>) -> ResultWire<Pcm> {
         return Err(BAD);
     }
     let mut frames = Vec::new();
-    sound::read(&bytes, 0., |block| {
+    sound::read(Bytes::Here(&bytes), 0., |block| {
         if frames.len() + block.len() > MAX_FRAMES {
             return Err(BAD);
         }

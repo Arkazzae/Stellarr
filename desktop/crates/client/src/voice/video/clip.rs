@@ -49,11 +49,12 @@ pub struct Picture {
 /// removed when the last player reading it goes.
 pub struct Spool(PathBuf);
 impl Spool {
-    /// A new empty file in the temporary directory, open for writing.
+    /// A new empty file in the temporary directory, open for writing and
+    /// reading back.
     pub fn create() -> std::io::Result<(Self, std::fs::File)> {
         let path = std::env::temp_dir().join(format!("stellarr-clip-{}", crate::new_message_id()));
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
+        options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -159,7 +160,7 @@ impl Player {
         level: f32,
         programs: Vec<PathBuf>,
     ) -> ResultWire<Self> {
-        let opened = file.open(Some(from));
+        let opened = file.open(Some(from))?;
         let mut cmd = command_at(programs.first().ok_or(super::ERROR)?);
         cmd.stderr(Stdio::piped()).args([
             // Info for the length line, which the error level leaves out.
@@ -536,18 +537,17 @@ fn picture_size(line: &str) -> Option<(u32, u32)> {
     })
 }
 
-/// The sound of a file in memory, or an error when it holds none that an
-/// FFmpeg here decodes. It stays in memory, as a sound out of an encrypted
+/// The sound of a file, or an error when it holds none that an FFmpeg here
+/// decodes. One in memory stays there, as a sound out of an encrypted
 /// message must. It always starts at the beginning: some of what
 /// makes HE-AAC whole may come once, there, and FFmpeg misses it when it is
 /// told to start anywhere, the beginning included.
-pub(in crate::voice) fn read_sound(bytes: &[u8], each: Each) -> ResultWire<()> {
+pub(in crate::voice) fn read_sound(file: &Input, each: Each) -> ResultWire<()> {
     let programs = programs();
     if programs.is_empty() {
         return Err(UNREADABLE);
     }
-    let file = Input::Memory(bytes.into());
-    let heard = sound(&programs, &file, 0., &mut |pairs| each(pairs, 48_000))?;
+    let heard = sound(&programs, file, 0., &mut |pairs| each(pairs, 48_000))?;
     if heard { Ok(()) } else { Err(UNREADABLE) }
 }
 
@@ -568,7 +568,7 @@ const SIDES: &str = "aresample=48000:lfe_mix_level=1,\
 /// none, which is not an error.
 fn sound(programs: &[PathBuf], file: &Input, from: f64, feed: Take) -> ResultWire<bool> {
     for program in programs {
-        let opened = file.open((from > 0.).then_some(from));
+        let opened = file.open((from > 0.).then_some(from))?;
         let mut cmd = command_at(program);
         cmd.stderr(Stdio::piped()).args(["-threads", "1"]);
         opened.name(&mut cmd);
@@ -994,7 +994,7 @@ mod tests {
         };
         let through = |bytes: &[u8]| {
             let mut out = Vec::new();
-            let read = read_sound(bytes, &mut |pairs, hz| {
+            let read = read_sound(&Input::Memory(bytes.into()), &mut |pairs, hz| {
                 assert_eq!(hz, 48_000);
                 out.extend_from_slice(pairs);
                 Ok(())
@@ -1017,7 +1017,7 @@ mod tests {
         // and version 2 of HE-AAC, which makes both sides out of one channel.
         let read = |bytes: &[u8], from: f64| {
             let mut out = Vec::new();
-            sound::read(bytes, from, |pairs| {
+            sound::read(sound::Bytes::Here(bytes), from, |pairs| {
                 out.extend_from_slice(pairs);
                 Ok(())
             })

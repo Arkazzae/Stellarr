@@ -1,15 +1,18 @@
-//! What FFmpeg plays: a file on this disk, or one that is in memory alone.
-//! What comes out of an encrypted conversation is the second: it is handed
-//! to FFmpeg over its standard input and never becomes a file. It is laid
-//! out so that FFmpeg only has to read on: what says how the file is made
-//! first, and then what plays.
+//! What FFmpeg plays: a file on this disk, one that is in memory alone, or
+//! one still on its way. What comes out of an encrypted conversation is the
+//! second and never becomes a file. It and the third are handed to FFmpeg
+//! over its standard input, laid out so that it only has to read on: what
+//! says how the file is made first, and then what plays.
 use super::clip::Spool;
-use crate::media::layout::{Laid, Piece, mp4, webm};
+use crate::media::{
+    Reading,
+    layout::{Laid, Piece, mp4, webm},
+};
 use std::{
     io::{Cursor, Read, Seek, Write},
     path::PathBuf,
     process::{ChildStdin, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
     thread,
 };
 
@@ -19,6 +22,7 @@ type ResultWire<T> = Result<T, &'static str>;
 pub enum Input {
     File(Arc<Spool>),
     Memory(Arc<[u8]>),
+    Coming(Reading),
 }
 
 /// From a pipe FFmpeg reads on from where it is and has decoded what lies
@@ -26,20 +30,37 @@ pub enum Input {
 /// asked to skip there by its index instead, which it cannot do for a
 /// second it has already read by then.
 const SKIP: f64 = 30.;
+/// How much of a file still on its way FFmpeg may look at to know what is in
+/// it. What it asks for by itself is five times that, and as many seconds.
+const PROBED: u64 = 1_000_000;
 
 impl Input {
-    /// Finds out how to play it from `from` seconds on.
-    pub(super) fn open(&self, from: Option<f64>) -> Opened {
+    /// Finds out how to play it from `from` seconds on. For a file still on
+    /// its way that waits for the part of it that says so.
+    pub(super) fn open(&self, from: Option<f64>) -> ResultWire<Opened> {
+        let file = |spool: &Spool| Opened {
+            given: Given::File(spool.path().into()),
+            from,
+            skips: true,
+            probed: None,
+        };
         match self {
-            Self::File(spool) => Opened {
-                given: Given::File(spool.path().into()),
-                from,
-                skips: true,
-                probed: None,
-            },
+            Self::File(spool) => Ok(file(spool)),
             Self::Memory(bytes) => {
                 let all = Cursor::new(bytes.clone());
-                Opened::pipe(all, bytes.len() as u64, from)
+                Ok(Opened::pipe(all, bytes.len() as u64, from, |_| u64::MAX))
+            }
+            Self::Coming(coming) => {
+                if let Some(spool) = coming.spool() {
+                    return Ok(file(&spool));
+                }
+                let bytes = coming.reader(Arc::new(AtomicBool::new(true)));
+                let mut opened = Opened::pipe(bytes, coming.size(), from, |at| coming.here(at));
+                opened.probed = Some(opened.probed.map_or(PROBED, |n| n.min(PROBED)));
+                if coming.stopped() {
+                    return Err(super::ERROR);
+                }
+                coming.broke().map_or(Ok(opened), Err)
             }
         }
     }
@@ -60,13 +81,18 @@ enum Given {
     Pipe(Box<dyn Read + Send>),
 }
 impl Opened {
-    fn pipe(mut file: impl Read + Seek + Send + 'static, size: u64, from: Option<f64>) -> Self {
+    fn pipe(
+        mut file: impl Read + Seek + Send + 'static,
+        size: u64,
+        from: Option<f64>,
+        here: impl Fn(u64) -> u64,
+    ) -> Self {
         let from = from.filter(|from| *from > 0.);
         let at = from.unwrap_or(0.);
         let film = mp4::is(&mut file).unwrap_or(false);
         let far = film && at >= SKIP;
         let (pieces, from, skips, probed) =
-            if film && let Ok(Some(plan)) = mp4::plan(&mut file, size, at, |_| u64::MAX) {
+            if film && let Ok(Some(plan)) = mp4::plan(&mut file, size, at, here) {
                 (plan.pieces, from, far || plan.cut.is_some(), plan.cut)
             } else if !film
                 && at > 0.

@@ -550,9 +550,10 @@ async fn real_api() {
             .wait(|event, _| match event {
                 Event::Chat(_, ResultView::Media(f)) if f.result.is_some() => {
                     assert_eq!(f.attachment, attachment);
-                    let Some(Ok(stellarr_client::media::Source::Sound(bytes))) = &f.result else {
+                    let Some(Ok(source)) = &f.result else {
                         panic!("{:?}", f.result)
                     };
+                    let bytes = source.bytes().unwrap();
                     assert_eq!(bytes.len() as u64, size);
                     assert!(bytes.starts_with(b"OggS"));
                     true

@@ -1,16 +1,22 @@
 //! A message's sound or video, fetched when its play button is pressed and
 //! not before, as the web fetches its deferred originals. The download runs
 //! beside the worker's loop, so it neither waits for a file transfer nor
-//! holds one up, and its answer comes back as a chat result.
+//! holds one up, and its answer comes back as a chat result: a sound's as
+//! soon as it begins to come, which is when it can play.
+//!
+//! One out of an encrypted message is the exception. It is sealed as one
+//! piece, so nothing of it is known to be genuine before all of it is here,
+//! and it plays only then.
+use super::incoming::{self, Reading};
 use crate::{
     Event, NETWORK,
-    chat_ops::{Attachment, ResultView, TRANSFER_TIMEOUT},
+    chat_ops::{Attachment, ResultView},
     e2ee::shelf::{self, Shelf},
-    http::{Api, checked, valid_id},
+    http::{Api, valid_id},
     social::{SEALED, View},
-    voice::{clip::Spool, input::Input},
+    voice::input::Input,
 };
-use std::{io::Write, sync::Arc};
+use std::sync::Arc;
 
 type ResultWire<T> = Result<T, &'static str>;
 
@@ -21,20 +27,42 @@ pub const MAX_VIDEO: u64 = 100 * 1024 * 1024;
 /// A file this client will not play, as opposed to one that failed to
 /// arrive.
 pub const UNPLAYABLE: &str = "Nie można odtworzyć tego pliku.";
-const SPOOL: &str = "Nie udało się przygotować pliku do odtworzenia.";
-const INCOMPLETE: &str = "Plik dotarł niepełny.";
+pub(super) const SPOOL: &str = "Nie udało się przygotować pliku do odtworzenia.";
+pub(super) const INCOMPLETE: &str = "Plik dotarł niepełny.";
 
-/// A fetched file, ready to play: sound in memory, a video in a file of
-/// its own for FFmpeg. One out of an encrypted message is in memory too.
+/// A file ready to play. Sound is kept in memory and a video in a file of its
+/// own for FFmpeg; one out of an encrypted message is in memory too.
 #[derive(Clone)]
 pub enum Source {
     Sound(Arc<[u8]>),
+    /// Sound that may still be on its way.
+    Coming(Reading),
     Video(Input),
+}
+impl Source {
+    /// Whether it can go on after a lost connection. One that cannot is
+    /// fetched anew.
+    pub(super) fn lasts(&self) -> bool {
+        match self {
+            Self::Coming(file) | Self::Video(Input::Coming(file)) => file.lasts(),
+            _ => true,
+        }
+    }
+    /// All of the file, once it is here, for a test.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn bytes(&self) -> ResultWire<Vec<u8>> {
+        match self {
+            Self::Sound(bytes) | Self::Video(Input::Memory(bytes)) => Ok(bytes.to_vec()),
+            Self::Coming(file) | Self::Video(Input::Coming(file)) => file.bytes(),
+            Self::Video(Input::File(file)) => std::fs::read(file.path()).map_err(|_| SPOOL),
+        }
+    }
 }
 impl std::fmt::Debug for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sound(bytes) => write!(f, "Sound({} bytes)", bytes.len()),
+            Self::Coming(file) => write!(f, "Coming({} bytes)", file.size()),
             Self::Video(_) => f.write_str("Video"),
         }
     }
@@ -129,45 +157,21 @@ async fn open(api: &Api, shelf: &Shelf, id: &str, file: &Attachment) -> ResultWi
     })
 }
 
+/// Asks for the file. A sound is there as soon as it begins to come, and a
+/// video once all of it did.
 pub(crate) async fn fetch(api: &Api, file: &Attachment) -> ResultWire<Source> {
     if !valid_id(&file.id) || !playable(file) {
         return Err(UNPLAYABLE);
     }
+    let video = file.content_type.starts_with("video/");
     // Never a URL from the message: the file's own path on this server.
-    let request = api
-        .client
-        .get(format!("{}/assets/{}", api.origin, file.id))
-        .timeout(TRANSFER_TIMEOUT);
-    let mut response = checked(api.session(request)).await?;
-    if response.content_length().is_some_and(|n| n != file.size) {
-        return Err(INCOMPLETE);
+    let coming = incoming::begin(api, &file.id, file.size, video).await?;
+    if !video {
+        return Ok(Source::Coming(coming));
     }
-    let mut received = 0u64;
-    if file.content_type.starts_with("video/") {
-        let (spool, mut out) = Spool::create().map_err(|_| SPOOL)?;
-        while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
-            received += chunk.len() as u64;
-            if received > file.size {
-                return Err(INCOMPLETE);
-            }
-            out.write_all(&chunk).map_err(|_| SPOOL)?;
-        }
-        out.flush().map_err(|_| SPOOL)?;
-        if received != file.size {
-            return Err(INCOMPLETE);
-        }
-        return Ok(Source::Video(Input::File(Arc::new(spool))));
-    }
-    let mut bytes = Vec::with_capacity(file.size as usize);
-    while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
-        received += chunk.len() as u64;
-        if received > file.size {
-            return Err(INCOMPLETE);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if received != file.size {
-        return Err(INCOMPLETE);
-    }
-    Ok(Source::Sound(bytes.into()))
+    let film = coming.clone();
+    let whole = tokio::task::spawn_blocking(move || film.all());
+    whole.await.map_err(|_| NETWORK)??;
+    let spool = coming.spool().ok_or(SPOOL)?;
+    Ok(Source::Video(Input::File(spool)))
 }

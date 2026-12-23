@@ -36,7 +36,8 @@ pub struct Playback {
     pub unsupported: bool,
     /// Play was pressed and the file is on its way.
     pub loading: bool,
-    /// The last fetch failed. Play stays available for another attempt.
+    /// The last fetch failed, or broke off while it played. Play stays
+    /// available for another attempt.
     pub fetch_failed: bool,
 }
 
@@ -84,6 +85,7 @@ impl Playback {
             return Step::Fetch;
         }
         self.playing = true;
+        self.fetch_failed = false;
         Step::Play(self.position)
     }
     /// The file arrived after a press of play, so it plays.
@@ -93,6 +95,7 @@ impl Playback {
         Step::Play(self.position)
     }
     pub fn fetch_failed(&mut self) {
+        self.playing = false;
         self.loading = false;
         self.fetch_failed = true;
     }

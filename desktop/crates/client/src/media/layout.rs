@@ -6,6 +6,7 @@
 //! The files are strangers'. Nothing here goes deeper than the containers
 //! do, and what is read whole into memory has a limit.
 pub(crate) mod mp4;
+pub(crate) mod ogg;
 pub(crate) mod webm;
 
 use std::{

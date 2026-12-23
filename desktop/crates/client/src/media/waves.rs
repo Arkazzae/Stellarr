@@ -9,7 +9,7 @@ use crate::{
     http::{Api, valid_id},
     images::{download, stills::follow},
     social::SEALED,
-    voice::player,
+    voice::player::{self, Bytes},
 };
 use tokio::sync::watch;
 
@@ -24,7 +24,7 @@ pub struct Wave {
     pub seconds: f64,
 }
 /// Decodes the whole sound once. None when nothing here reads it.
-pub(super) fn measured(bytes: &[u8]) -> Option<Wave> {
+pub(super) fn measured(bytes: Bytes) -> Option<Wave> {
     let mut meter = Meter::default();
     let mut rate = 0;
     player::survey(bytes, |block, hz| {
@@ -41,14 +41,14 @@ pub(super) fn measured(bytes: &[u8]) -> Option<Wave> {
 async fn fetch(api: &Api, shelf: &Shelf, id: String) -> Option<Wave> {
     if let Some(id) = id.strip_prefix(SEALED) {
         let bytes = shelf.open(api, id, MAX).await.ok()?;
-        let read = move || measured(&bytes);
+        let read = move || measured(Bytes::Here(&bytes));
         return tokio::task::spawn_blocking(read).await.ok()?;
     }
     if !valid_id(&id) {
         return None;
     }
     let bytes = download(api, &format!("/assets/{id}"), MAX as usize).await?;
-    tokio::task::spawn_blocking(move || measured(&bytes))
+    tokio::task::spawn_blocking(move || measured(Bytes::Here(&bytes)))
         .await
         .ok()?
 }

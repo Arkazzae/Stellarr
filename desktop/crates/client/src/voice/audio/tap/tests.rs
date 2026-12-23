@@ -175,7 +175,7 @@ fn a_decoded_clip_keeps_its_sides_in_a_call_and_its_level_on_a_mono_speaker() {
     use crate::voice::audio::{sink, sound};
     let mut clip = Vec::new();
     sound::read(
-        include_bytes!("../sound/stereo-alac.m4a"),
+        sound::Bytes::Here(include_bytes!("../sound/stereo-alac.m4a")),
         0.,
         |pairs: &[Pair]| {
             clip.extend_from_slice(pairs);

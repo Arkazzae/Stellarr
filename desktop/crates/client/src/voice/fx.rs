@@ -92,7 +92,7 @@ pub(super) fn ring() -> &'static [Pair] {
 /// sound is optional, as on the web.
 fn clip(bytes: &[u8], level: f32) -> Vec<Pair> {
     let mut clip = Vec::new();
-    let _ = sound::read(bytes, 0., |block| {
+    let _ = sound::read(sound::Bytes::Here(bytes), 0., |block| {
         clip.extend(block.iter().map(|pair| pair.map(|x| x * level)));
         Ok(())
     });

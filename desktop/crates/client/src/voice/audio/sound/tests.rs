@@ -10,7 +10,7 @@ pub(in crate::voice) const SURROUND: [f32; 6] = [300., 500., 700., 60., 1100., 1
 
 fn all(bytes: &[u8]) -> Vec<Pair> {
     let mut out = Vec::new();
-    read(bytes, 0., |pairs| {
+    read(Bytes::Here(bytes), 0., |pairs| {
         out.extend_from_slice(pairs);
         Ok(())
     })
@@ -160,20 +160,21 @@ fn more_channels_are_mixed_down_as_in_chrome() {
 
 #[test]
 fn a_part_of_he_aac_is_played_only_for_want_of_the_whole() {
-    let file = include_bytes!("stereo-he-aac.m4a");
+    let file = Bytes::Here(include_bytes!("stereo-he-aac.m4a"));
     let mut heard = 0;
-    let refused = symphonia(file, false, &mut |pairs, _| {
+    let mut count = |pairs: &[Pair], _| {
         heard += pairs.len();
         Ok(())
-    });
+    };
+    let refused = symphonia(&mut Job::new(file, Way::Through, 0., &mut count), false);
     assert_eq!((refused, heard), (Err(BAD), 0));
     // The plain part: both tones on both sides.
     let mut part = Vec::new();
-    symphonia(file, true, &mut |pairs, _| {
+    let mut keep = |pairs: &[Pair], _| {
         part.extend_from_slice(pairs);
         Ok(())
-    })
-    .unwrap();
+    };
+    symphonia(&mut Job::new(file, Way::Through, 0., &mut keep), true).unwrap();
     assert!(part.iter().all(|[l, r]| l == r) && !part.is_empty());
     // Plain AAC may say that nothing more follows.
     assert!(!hides_he_aac(&[0x12, 0x10, 0x56, 0xe5, 0]));
@@ -208,7 +209,7 @@ fn reading_from_a_point_gives_what_plays_there() {
         let file = wave(hz, None, &tones(hz, 0.5, &[440., 1000.]));
         let whole = all(&file);
         let mut rest = Vec::new();
-        read(&file, 0.2, |pairs| {
+        read(Bytes::Here(&file), 0.2, |pairs| {
             rest.extend_from_slice(pairs);
             Ok(())
         })
@@ -225,11 +226,233 @@ fn reading_from_a_point_gives_what_plays_there() {
 fn a_stop_ends_the_reading_and_what_is_no_sound_is_refused() {
     let file = wave(48_000, None, &tones(48_000, 0.5, &[440.]));
     let mut blocks = 0;
-    let stopped = read(&file, 0., |_| {
+    let stopped = read(Bytes::Here(&file), 0., |_| {
         blocks += 1;
         Err("stop")
     });
     assert_eq!((stopped, blocks), (Err("stop"), 1));
-    assert!(read(b"not a sound", 0., |_| Ok(())).is_err());
-    assert!(read(&file[..40], 0., |_| Ok(())).is_err());
+    assert!(read(Bytes::Here(b"not a sound"), 0., |_| Ok(())).is_err());
+    assert!(read(Bytes::Here(&file[..40]), 0., |_| Ok(())).is_err());
+}
+
+mod coming {
+    use super::*;
+    use crate::{
+        media::{
+            Source,
+            made::{self, Cues, Order},
+            serve::{FAST, Line, Served, until},
+        },
+        voice::memo,
+    };
+    use std::{
+        sync::OnceLock,
+        time::{Duration, Instant},
+    };
+
+    /// A line on which the files here take many seconds.
+    const SLOW: Line = Line {
+        rate: Some(100_000),
+        ..FAST
+    };
+    const LONG: usize = 90;
+
+    fn press(served: &Served) -> Reading {
+        match served.press("audio/ogg") {
+            Ok(Source::Coming(file)) => file,
+            other => panic!("{other:?}"),
+        }
+    }
+    /// The first `seconds` heard from `from` on.
+    fn some(file: &Reading, from: f64, seconds: f64) -> Vec<Pair> {
+        part(Bytes::Coming(file), from, seconds)
+    }
+    fn part(file: Bytes, from: f64, seconds: f64) -> Vec<Pair> {
+        let (mut out, most) = (Vec::new(), (seconds * 48_000.) as usize);
+        let ended = read(file, from, |pairs| {
+            out.extend_from_slice(pairs);
+            if out.len() < most {
+                Ok(())
+            } else {
+                Err("enough")
+            }
+        });
+        assert_eq!(ended, Err("enough"), "{} samples", out.len());
+        out
+    }
+    /// Whether the tone of `second` is what sounds, and not the next one's.
+    #[track_caller]
+    fn sounds(name: &str, pairs: &[Pair], second: usize) {
+        let hz = |second: usize| (400 + 20 * second) as f32;
+        near(name, tone(pairs, 0, hz(second)), 0.3);
+        near(name, tone(pairs, 1, hz(second + 1)), 0.);
+    }
+    /// Every kind of file with a tone of its own in every second.
+    fn files() -> Vec<(&'static str, Vec<u8>)> {
+        static FILES: OnceLock<Vec<(&'static str, Vec<u8>)>> = OnceLock::new();
+        FILES.get_or_init(make).clone()
+    }
+    fn make() -> Vec<(&'static str, Vec<u8>)> {
+        let ogg = memo::scale(LONG);
+        let (head, packets) = memo::packets(&ogg);
+        let pairs = made::scale(16_000, LONG);
+        let film = |index_last| {
+            let order = Order {
+                index_last,
+                ..Order::default()
+            };
+            made::mp4(&[made::sound(16_000, &pairs)], order)
+        };
+        let frames: Vec<_> = pairs.iter().map(|pair| pair.to_vec()).collect();
+        vec![
+            ("WebM, Cues first", made::webm(&head, &packets, Cues::First)),
+            ("WebM, Cues last", made::webm(&head, &packets, Cues::Last)),
+            ("Ogg", ogg),
+            ("MP4, index first", film(false)),
+            ("MP4, index last", film(true)),
+            ("WAV", wave(16_000, None, &frames)),
+        ]
+    }
+
+    #[test]
+    fn a_file_plays_as_it_comes_from_its_beginning_and_from_far_in() {
+        for (name, bytes) in files() {
+            let size = bytes.len() as u64;
+            let served = Served::new(bytes, SLOW);
+            let started = Instant::now();
+            let file = press(&served);
+            let first = some(&file, 0., 1.);
+            sounds(name, &first[..48_000], 0);
+            // From second 80 without what lies before it.
+            let late = some(&file, 80., 1.);
+            sounds(name, &late[..48_000], 80);
+            assert!(!file.whole(), "{name}");
+            assert!(served.sent() < size / 2, "{name}: {}", served.sent());
+            assert!(started.elapsed() < Duration::from_secs(6), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_is_here_already_is_gone_through_sample_for_sample() {
+        for (name, bytes) in files() {
+            let whole = part(Bytes::Here(&bytes), 2.5, 1.);
+            let enough = 330_000.min(bytes.len() as u64);
+            let line = Line {
+                rate: Some(500_000),
+                ..FAST
+            };
+            let served = Served::new(bytes, line);
+            let file = press(&served);
+            until("too little came", || file.here(0) >= enough);
+            let heard = some(&file, 2.5, 1.);
+            assert!(heard[..48_000] == whole[..48_000], "{name}");
+        }
+    }
+
+    #[test]
+    fn an_mp3_without_a_length_of_its_own_goes_near_the_second() {
+        // The frames of the short file, over and over, without the first,
+        // which says how many there are.
+        let short = include_bytes!("stereo.mp3");
+        let long = |head: &[u8]| {
+            let kilobits = [
+                0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+            ];
+            let rate = kilobits[usize::from(head[2] >> 4)] * 1000;
+            144 * rate / 44_100 + usize::from(head[2] >> 1 & 1)
+        };
+        let is_frame = |at: &usize| short[*at..].starts_with(&[0xff, 0xfb]);
+        let mut at = (0..short.len()).find(is_frame).unwrap();
+        let mut frames = Vec::new();
+        while at < short.len() && is_frame(&at) {
+            let end = at + long(&short[at..]);
+            frames.push(short.get(at..end).unwrap_or_default());
+            at = end;
+        }
+        let round = frames[1..].concat();
+        let served = Served::new(round.repeat(2_000_000 / round.len()), SLOW);
+        let file = press(&served);
+        // Between two rounds the tones begin anew.
+        let loudest = |pairs: &[Pair], side, hz| {
+            let tones = pairs
+                .as_chunks::<9_600>()
+                .0
+                .iter()
+                .map(|part| tone(part, side, hz));
+            tones.fold(0., f32::max)
+        };
+        for from in [0., 60.] {
+            let heard = some(&file, from, 1.);
+            near("left", loudest(&heard, 0, 440.), 0.5);
+            near("right", loudest(&heard, 1, 1000.), 0.25);
+        }
+        assert!(served.sent() < 1_000_000);
+    }
+
+    #[test]
+    fn without_a_way_to_the_second_it_waits_for_all_before_it() {
+        let (head, packets) = memo::packets(&memo::scale(30));
+        let line = Line {
+            rate: Some(400_000),
+            ..FAST
+        };
+        let served = Served::new(made::webm(&head, &packets, Cues::Missing), line);
+        let file = press(&served);
+        sounds("WebM", &some(&file, 25., 1.)[..48_000], 25);
+        assert_eq!(served.asked(), [0]);
+        // Nor does a server without parts keep it from getting there.
+        let line = Line {
+            parts: false,
+            ..line
+        };
+        let served = Served::new(memo::scale(30), line);
+        let file = press(&served);
+        sounds("Ogg", &some(&file, 25., 1.)[..48_000], 25);
+        assert_eq!(served.asked(), [0]);
+    }
+
+    #[test]
+    fn a_lost_connection_is_told_from_a_broken_file() {
+        let served = Served::new(memo::scale(LONG), SLOW);
+        let file = press(&served);
+        served.down(true);
+        let mut heard = 0;
+        let lost = read(Bytes::Coming(&file), 0., |pairs| {
+            heard += pairs.len();
+            Ok(())
+        });
+        assert_eq!(lost, Err(crate::NETWORK));
+        // What does not play as it comes is tried again as a whole.
+        let served = Served::new(vec![b'x'; 100_000], SLOW);
+        let file = press(&served);
+        let broken = crate::voice::player::follow(&file, 0., |_| Ok(()));
+        assert_eq!(broken, Err(BAD));
+        assert!(file.whole());
+    }
+
+    #[test]
+    fn broken_files_end_as_they_come() {
+        let ogg = memo::scale(3);
+        let (head, packets) = memo::packets(&ogg);
+        let pairs = made::scale(8000, 3);
+        let film = made::mp4(&[made::sound(8000, &pairs)], Order::default());
+        let files = [
+            ogg,
+            made::webm(&head, &packets, Cues::Last),
+            film,
+            include_bytes!("stereo-vorbis.webm").to_vec(),
+            include_bytes!("stereo.mp3").to_vec(),
+        ];
+        for bytes in &files {
+            for seed in 0..12 {
+                let served = Served::new(made::broken(bytes, seed), FAST);
+                let Ok(Source::Coming(file)) = served.press("audio/ogg") else {
+                    continue;
+                };
+                // It says something or other, but it ends.
+                let from = f64::from(seed as u32 % 3);
+                let _ = read(Bytes::Coming(&file), from, |_| Ok(()));
+            }
+        }
+    }
 }

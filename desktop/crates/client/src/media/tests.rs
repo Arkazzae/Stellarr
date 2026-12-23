@@ -366,14 +366,20 @@ async fn a_press_of_play_fetches_the_file_once_from_its_own_path() {
     };
     assert_eq!(channel, "room");
     assert_eq!(fetched.attachment, "0f0e-11");
-    let Some(Ok(Source::Sound(bytes))) = fetched.result else {
+    let Some(Ok(source)) = fetched.result else {
         panic!("{:?}", fetched.result)
     };
-    assert_eq!(&bytes[..], &sound[..]);
+    assert_eq!(all(source).await, sound[..]);
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1, "one request for one press");
     assert!(seen[0].starts_with("GET /assets/0f0e-11 HTTP/1.1\r\n"));
     assert!(seen[0].to_lowercase().contains("cookie: session=stand-in"));
+}
+
+/// The whole file, once it is here.
+async fn all(source: Source) -> Vec<u8> {
+    let bytes = tokio::task::spawn_blocking(move || source.bytes().unwrap());
+    bytes.await.unwrap()
 }
 
 #[tokio::test]
@@ -427,4 +433,77 @@ async fn a_video_lands_in_a_private_file_that_goes_with_its_last_player() {
     }
     drop(spool);
     assert!(!path.exists());
+}
+
+/// A line on which three seconds of sound take five.
+const SLOW: serve::Line = serve::Line {
+    rate: Some(60_000),
+    ..serve::FAST
+};
+
+#[test]
+fn a_sound_plays_before_all_of_it_came_and_shows_its_bars_then() {
+    let sound = wave(1.5, 1.5);
+    let served = serve::Served::new(sound.to_vec(), SLOW);
+    let (queue, route) = held();
+    let mut clip = Clip::new(Kind::Sound, Some(3.));
+    assert!(clip.toggle(route.clone()));
+    clip.arrived(served.press("audio/wav"), route.clone());
+    assert!(clip.state.playing && !clip.state.loading);
+    run_until(&mut clip, &queue, &route, |c| c.state.position > 0.2);
+    assert!(served.sent() < sound.len() as u64 / 2, "{}", served.sent());
+    assert!(clip.peaks.is_none());
+    // The line is slower than the sound: it waits, and goes on to its end.
+    run_until(&mut clip, &queue, &route, |c| !c.state.playing);
+    assert!(!clip.state.failed && !clip.state.fetch_failed);
+    run_until(&mut clip, &queue, &route, |c| c.peaks.is_some());
+    assert!(clip.peaks.as_ref().unwrap()[0] > 0.999);
+}
+
+#[test]
+fn a_connection_lost_while_it_plays_leaves_the_place_and_another_press_goes_on() {
+    let sound = wave(3., 0.);
+    let served = serve::Served::new(sound.to_vec(), SLOW);
+    let (queue, route) = held();
+    let mut clip = Clip::new(Kind::Sound, Some(3.));
+    clip.toggle(route.clone());
+    clip.arrived(served.press("audio/wav"), route.clone());
+    run_until(&mut clip, &queue, &route, |c| c.state.position > 0.2);
+    served.down(true);
+    run_until(&mut clip, &queue, &route, |c| c.state.fetch_failed);
+    assert!(!clip.state.playing && !clip.state.failed);
+    let at = clip.state.position;
+    assert!(at > 0.2 && at < 3.);
+    served.down(false);
+    assert!(
+        !clip.toggle(route.clone()),
+        "what is here is not fetched again"
+    );
+    assert!(clip.state.playing && !clip.state.fetch_failed);
+    let taken = run_until(&mut clip, &queue, &route, |c| !c.state.playing);
+    let rest = ((3. - at) * 48_000.) as usize;
+    assert!(taken.abs_diff(rest) <= FRAME, "{taken} against {rest}");
+    assert_eq!(served.asked().iter().filter(|from| **from == 0).count(), 1);
+}
+
+#[test]
+fn a_seek_past_what_came_plays_from_there_at_once() {
+    let sound = wave(20., 0.);
+    let served = serve::Served::new(
+        sound.to_vec(),
+        serve::Line {
+            rate: Some(200_000),
+            ..SLOW
+        },
+    );
+    let (queue, route) = held();
+    let mut clip = Clip::new(Kind::Sound, Some(20.));
+    clip.toggle(route.clone());
+    clip.arrived(served.press("audio/wav"), route.clone());
+    run_until(&mut clip, &queue, &route, |c| c.state.position > 0.1);
+    let started = Instant::now();
+    clip.seek(18., route.clone());
+    run_until(&mut clip, &queue, &route, |c| c.state.position > 18.1);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(served.asked().len() >= 2, "{:?}", served.asked());
 }

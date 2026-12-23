@@ -4,18 +4,21 @@ mod stream;
 mod webm;
 use super::{
     player::Feed,
-    sound::{Each, Pair},
+    sound::{Each, Job, Pair},
     tap::{Kind, Tap},
     *,
 };
-use crate::{media::peaks::Meter, voice::Controller};
+use crate::{
+    media::{layout, peaks::Meter},
+    voice::Controller,
+};
 use ogg::{
     PacketReader,
     PacketWriteEndInfo::{EndPage, EndStream, NormalPacket},
     PacketWriter,
 };
 use std::{
-    io::Cursor,
+    io::{Read, Seek},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -301,23 +304,35 @@ impl Controller {
 }
 /// Opus in Ogg or WebM, at 48 kHz. Anything else is an error before the
 /// first block.
-pub(super) fn decode(bytes: &[u8], each: Each) -> ResultWire<()> {
-    if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-        return webm::decode(bytes, each);
-    }
-    if !bytes.starts_with(b"OggS") {
+pub(super) fn decode(job: &mut Job) -> ResultWire<()> {
+    let mut source = job.source();
+    let head = layout::begins(&mut source).map_err(|_| INVALID)?;
+    let webm = head == layout::webm::EBML.to_be_bytes();
+    if !webm && head != *b"OggS" {
         return Err(INVALID);
     }
-    let mut reader = PacketReader::new(Cursor::new(bytes));
+    let size = job.bytes.size();
+    let file = job.laid(source)?;
+    // How far the sound had come where the rest of the file goes on.
+    let gone = (job.begins * 48_000.).round() as usize;
+    let each: Each = &mut |pairs, hz| job.give(pairs, hz);
+    if webm {
+        webm::decode(file, size, each)
+    } else {
+        ogg(file, gone, each)
+    }
+}
+fn ogg(file: impl Read + Seek, gone: usize, each: Each) -> ResultWire<()> {
+    let mut reader = PacketReader::new(file);
     let mut next = || reader.read_packet().map_err(|_| INVALID)?.ok_or(INVALID);
     let head = next()?;
     let mut stream = Stream::open(&head.data)?;
-    let start = stream.skip;
+    let start = gone + stream.skip;
     let tags = next()?;
     if !tags.data.starts_with(b"OpusTags") || tags.stream_serial() != head.stream_serial() {
         return Err(INVALID);
     }
-    let mut sample = 0;
+    let mut sample = gone;
     loop {
         let p = next()?;
         if p.stream_serial() != head.stream_serial() || p.data.is_empty() || p.data.len() > 8192 {
@@ -599,6 +614,8 @@ fn silent_memo_trims_encoder_delay_and_matches_duration() {
     }
     let clip = r.finish().unwrap();
     assert_eq!(clip.seconds(), 1.1);
+    let decode =
+        |bytes: &[u8], each: Each| super::sound::decode(super::sound::Bytes::Here(bytes), 0., each);
     let mut count = 0;
     decode(&clip.upload().unwrap(), &mut |pcm, _| {
         assert!(pcm.as_flattened().iter().all(|x| x.abs() < 0.01));

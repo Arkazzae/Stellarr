@@ -6,18 +6,33 @@
 //! Opus goes through libopus and WAV, MP3, AAC, Vorbis and ALAC through
 //! Symphonia, in this process. What neither reads whole, such as HE-AAC or
 //! AAC with more than two channels, goes to the FFmpeg that reads videos.
+//!
+//! A file still on its way is read as it comes. From a later second it is
+//! read through what is here if that goes so far, and else from near there.
 use super::{
-    super::{ResultWire, clip, media::resample::Resampler},
+    super::{ResultWire, clip, input::Input, media::resample::Resampler},
     memo,
 };
-use std::io::Cursor;
+use crate::media::{
+    Reading,
+    incoming::Reader,
+    layout::{self, Laid, Piece},
+};
+use std::{
+    io::{self, Cursor, Read, Seek, SeekFrom},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use symphonia::core::{
     audio::{Channels, Position},
     codecs::audio::well_known::CODEC_ID_AAC,
     common::Limit,
-    formats::{TrackType, probe::Hint},
-    io::MediaSourceStream,
+    formats::{SeekMode, SeekTo, TrackType, probe::Hint},
+    io::{MediaSource, MediaSourceStream, ReadOnlySource},
     meta::MetadataOptions,
+    units::Time,
 };
 
 /// One sample of the left and one of the right.
@@ -34,11 +49,159 @@ const LOUDEST: f32 = 16.;
 /// Seconds of a file that are read, a day. A real one holds less; one made
 /// to hold more would keep its reader busy for good.
 const LONGEST: usize = 24 * 3600;
+/// How long a decoder needs before the wanted second to sound right.
+const RUN_UP: f64 = 0.1;
+
+/// A sound file: in memory whole, or still on its way.
+#[derive(Clone, Copy)]
+pub(crate) enum Bytes<'a> {
+    Here(&'a [u8]),
+    Coming(&'a Reading),
+}
+impl<'a> From<&'a [u8]> for Bytes<'a> {
+    fn from(bytes: &'a [u8]) -> Self {
+        Self::Here(bytes)
+    }
+}
+impl Bytes<'_> {
+    fn whole(&self) -> bool {
+        match self {
+            Self::Here(_) => true,
+            Self::Coming(file) => file.whole(),
+        }
+    }
+    pub(super) fn size(&self) -> u64 {
+        match self {
+            Self::Here(bytes) => bytes.len() as u64,
+            Self::Coming(file) => file.size(),
+        }
+    }
+    /// Why no reader gets any further: the file does not come, or its player
+    /// went.
+    fn ended(&self) -> Option<&'static str> {
+        match self {
+            Self::Here(_) => None,
+            Self::Coming(file) => file.broke().or(file.stopped().then_some(BAD)),
+        }
+    }
+}
+
+/// How to come to the wanted second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Way {
+    /// Through all that lies before it.
+    Through,
+    /// The same, if all of that is here already.
+    Held,
+    /// From near it, where the file can say what that is.
+    Jump,
+}
+
+/// A file's bytes as one reader sees them.
+pub(super) enum Source<'a> {
+    Here(Cursor<&'a [u8]>),
+    Coming(Reader),
+}
+impl Read for Source<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Here(bytes) => bytes.read(out),
+            Self::Coming(file) => file.read(out),
+        }
+    }
+}
+impl Seek for Source<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        match self {
+            Self::Here(bytes) => bytes.seek(to),
+            Self::Coming(file) => file.seek(to),
+        }
+    }
+}
+impl MediaSource for Source<'_> {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+    fn byte_len(&self) -> Option<u64> {
+        match self {
+            Self::Here(bytes) => Some(bytes.get_ref().len() as u64),
+            Self::Coming(file) => Some(file.size()),
+        }
+    }
+}
+
+/// One attempt at a file, and where its sound goes from the wanted second
+/// on.
+pub(super) struct Job<'a> {
+    pub bytes: Bytes<'a>,
+    way: Way,
+    from: f64,
+    /// The second the sound that comes first begins at.
+    pub begins: f64,
+    /// How much of what comes lies before the wanted second.
+    skip: Option<usize>,
+    /// Some sound went on, or was not wanted any more.
+    heard: bool,
+    /// Whether to wait for what is not here yet.
+    patient: Arc<AtomicBool>,
+    each: Each<'a>,
+}
+impl<'a> Job<'a> {
+    fn new(bytes: Bytes<'a>, way: Way, from: f64, each: Each<'a>) -> Self {
+        Self {
+            bytes,
+            way,
+            from,
+            begins: 0.,
+            skip: None,
+            heard: false,
+            patient: Arc::new(AtomicBool::new(way != Way::Held)),
+            each,
+        }
+    }
+    pub fn source(&self) -> Source<'a> {
+        match self.bytes {
+            Bytes::Here(bytes) => Source::Here(Cursor::new(bytes)),
+            Bytes::Coming(file) => Source::Coming(file.reader(self.patient.clone())),
+        }
+    }
+    /// An Ogg or a WebM for a reader that only reads on.
+    pub fn laid(&mut self, mut source: Source<'a>) -> ResultWire<Laid<Source<'a>>> {
+        let size = self.bytes.size();
+        if self.way != Way::Jump {
+            return Ok(Laid::new(source, vec![Piece::Part(0..size)]));
+        }
+        let from = (self.from - RUN_UP).max(0.);
+        let ogg = layout::begins(&mut source).is_ok_and(|head| head == *b"OggS");
+        let jump = if ogg {
+            layout::ogg::jump(&mut source, size, from)
+        } else {
+            layout::webm::jump(&mut source, size, from)
+        };
+        let jump = jump.ok().flatten().ok_or(BAD)?;
+        self.begins = jump.at;
+        Ok(Laid::new(source, jump.pieces))
+    }
+    /// Takes the next block of sound.
+    pub fn give(&mut self, pairs: &[Pair], hz: u32) -> ResultWire<()> {
+        let before = (self.from - self.begins).max(0.) * f64::from(hz);
+        let skip = self.skip.get_or_insert(before.round() as usize);
+        let gone = pairs.len().min(*skip);
+        *skip -= gone;
+        if *skip == 0 {
+            // It came to where it plays, and from here on it waits.
+            self.patient.store(true, Ordering::Release);
+        }
+        let taken = (self.each)(&pairs[gone..], hz);
+        self.heard |= gone < pairs.len() || taken.is_err();
+        taken
+    }
+}
 
 /// Any sound this client reads, from `from` seconds on, at 48 kHz. `feed`
 /// may stop it with an error of its own.
 pub(in crate::voice) fn read(
-    bytes: &[u8],
+    bytes: Bytes,
     from: f64,
     mut feed: impl FnMut(&[Pair]) -> ResultWire<()>,
 ) -> ResultWire<()> {
@@ -60,7 +223,7 @@ pub(in crate::voice) fn read(
 
 /// The same at the file's own rate, which `each` is told with every block
 /// and which stays the same through the file.
-pub(in crate::voice) fn decode(bytes: &[u8], from: f64, each: Each) -> ResultWire<()> {
+pub(in crate::voice) fn decode(bytes: Bytes, from: f64, each: Each) -> ResultWire<()> {
     let from = from.max(0.);
     let mut read = 0;
     let each: Each = &mut |pairs, hz| {
@@ -70,27 +233,46 @@ pub(in crate::voice) fn decode(bytes: &[u8], from: f64, each: Each) -> ResultWir
         }
         each(pairs, hz)
     };
-    let whole: Reader = |bytes, each| symphonia(bytes, false, each);
+    let whole: Reads = |job| symphonia(job, false);
     // Without an FFmpeg a part of HE-AAC is better than none.
-    let part: Reader = |bytes, each| symphonia(bytes, true, each);
-    for reader in [memo::decode, whole, clip::read_sound, part] {
-        let mut skip = None;
-        let result = reader(bytes, &mut |pairs, hz| {
-            let skip = skip.get_or_insert((from * f64::from(hz)).round() as usize);
-            let gone = pairs.len().min(*skip);
-            *skip -= gone;
-            each(&pairs[gone..], hz)
-        });
-        if skip.is_some() || result.is_ok() {
-            return result;
+    let part: Reads = |job| match job.way {
+        Way::Through => symphonia(job, true),
+        _ => Err(BAD),
+    };
+    let ways: &[Way] = if from > 0. && !bytes.whole() {
+        &[Way::Held, Way::Jump, Way::Through]
+    } else {
+        &[Way::Through]
+    };
+    for way in ways {
+        for reads in [memo::decode, whole, outside, part] {
+            let mut job = Job::new(bytes, *way, from, &mut *each);
+            let result = reads(&mut job);
+            let begun = job.heard || job.skip.is_some() && *way == Way::Through;
+            if let Some(why) = bytes.ended() {
+                return Err(why);
+            }
+            if begun || result.is_ok() {
+                return result;
+            }
         }
     }
     Err(BAD)
 }
 
-/// Reads a file from the beginning, or gives an error before the first
-/// block when it cannot read any of it.
-type Reader = fn(&[u8], Each) -> ResultWire<()>;
+/// Reads a file the job's way, or gives an error before the first block when
+/// it cannot read any of it so.
+type Reads = fn(&mut Job) -> ResultWire<()>;
+
+/// What only FFmpeg reads. It starts at the beginning and goes through.
+fn outside(job: &mut Job) -> ResultWire<()> {
+    let file = match job.bytes {
+        _ if job.way != Way::Through => return Err(BAD),
+        Bytes::Here(bytes) => Input::Memory(bytes.into()),
+        Bytes::Coming(file) => Input::Coming(file.clone()),
+    };
+    clip::read_sound(&file, &mut |pairs, hz| job.give(pairs, hz))
+}
 
 /// Whether an AAC file's setup says, after that of the plain AAC inside,
 /// that it is HE-AAC, as Apple's encoder writes it. Symphonia refuses a file
@@ -102,8 +284,18 @@ fn hides_he_aac(setup: &[u8]) -> bool {
 
 /// Everything Symphonia reads; HE-AAC, of which it reads a part, only with
 /// `partly`.
-fn symphonia(bytes: &[u8], partly: bool, each: Each) -> ResultWire<()> {
-    let stream = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+fn symphonia(job: &mut Job, partly: bool) -> ResultWire<()> {
+    let mut source = job.source();
+    let head = layout::begins(&mut source).map_err(|_| BAD)?;
+    // These two it would first follow to their ends and back.
+    let reads_on = head == *b"OggS" || head == layout::webm::EBML.to_be_bytes();
+    let jumps = job.way == Way::Jump;
+    let stream: Box<dyn MediaSource + '_> = if reads_on && !job.bytes.whole() {
+        Box::new(ReadOnlySource::new(job.laid(source)?))
+    } else {
+        Box::new(source)
+    };
+    let stream = MediaSourceStream::new(stream, Default::default());
     let opts = MetadataOptions::default()
         .limit_tag_bytes(Limit::Maximum(8192))
         .limit_visual_bytes(Limit::Maximum(0));
@@ -111,7 +303,15 @@ fn symphonia(bytes: &[u8], partly: bool, each: Each) -> ResultWire<()> {
         .probe(&Hint::new(), stream, Default::default(), opts)
         .map_err(|_| BAD)?;
     let track = format.default_track(TrackType::Audio).ok_or(BAD)?;
-    let id = track.id;
+    let (id, ticks) = (track.id, track.time_base);
+    if jumps && !reads_on {
+        let time = Time::try_from_secs_f64((job.from - RUN_UP).max(0.)).ok_or(BAD)?;
+        let track_id = Some(id);
+        format
+            .seek(SeekMode::Coarse, SeekTo::Time { time, track_id })
+            .map_err(|_| BAD)?;
+    }
+    let track = format.default_track(TrackType::Audio).ok_or(BAD)?;
     let params = track.codec_params.as_ref().and_then(|p| p.audio());
     let params = params.ok_or(BAD)?;
     let setup = params.extra_data.as_deref().unwrap_or_default();
@@ -123,11 +323,21 @@ fn symphonia(bytes: &[u8], partly: bool, each: Each) -> ResultWire<()> {
         .map_err(|_| BAD)?;
     let (mut samples, mut pairs) = (Vec::<f32>::new(), Vec::new());
     let mut rate = None;
+    // After a jump the first packets may need ones that were left out.
+    let mut lost = if jumps { 16 } else { 0 };
+    let mut placed = !jumps;
     while let Some(packet) = format.next_packet().map_err(|_| BAD)? {
         if packet.track_id != id {
             continue;
         }
-        let buf = decoder.decode(&packet).map_err(|_| BAD)?;
+        let buf = match decoder.decode(&packet) {
+            Ok(buf) => buf,
+            Err(_) if lost > 0 => {
+                lost -= 1;
+                continue;
+            }
+            Err(_) => return Err(BAD),
+        };
         let hz = buf.spec().rate();
         if !(8_000..=192_000).contains(&hz)
             || *rate.get_or_insert(hz) != hz
@@ -138,12 +348,20 @@ fn symphonia(bytes: &[u8], partly: bool, each: Each) -> ResultWire<()> {
         let shares = shares(buf.spec().channels()).ok_or(BAD)?;
         samples.resize(buf.samples_interleaved(), 0.);
         buf.copy_to_slice_interleaved(&mut samples);
+        if samples.is_empty() {
+            continue;
+        }
+        if !placed {
+            let at = ticks.and_then(|ticks| ticks.calc_time(packet.pts));
+            job.begins = at.ok_or(BAD)?.as_secs_f64();
+            (placed, lost) = (true, 0);
+        }
         if samples.iter().any(|x| !x.is_finite()) {
             return Err(BAD);
         }
         pairs.clear();
         mixdown(&shares, &samples, &mut pairs);
-        each(&pairs, hz)?;
+        job.give(&pairs, hz)?;
     }
     Ok(())
 }

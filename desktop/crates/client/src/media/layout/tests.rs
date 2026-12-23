@@ -149,6 +149,33 @@ fn a_webm_goes_on_from_the_cluster_its_cues_name() {
     assert!(none.is_none());
 }
 
+#[test]
+fn an_ogg_goes_on_from_a_page_shortly_before() {
+    let file = memo::scale(60);
+    let size = file.len() as u64;
+    for from in [3., 20.5, 59.] {
+        let jump = ogg::jump(&mut Cursor::new(&file), size, from).unwrap();
+        let jump = jump.unwrap();
+        assert!(
+            (from - 2.1..=from).contains(&jump.at),
+            "{from}: {}",
+            jump.at
+        );
+        let short = laid(&file, jump.pieces);
+        assert!(short.starts_with(b"OggS") && short.len() < file.len());
+    }
+    let near = ogg::jump(&mut Cursor::new(&file), size, 0.5).unwrap();
+    assert!(near.is_none());
+    // Vorbis names its own rate. This one is too short to go anywhere.
+    let vorbis = include_bytes!("../../voice/audio/sound/stereo-vorbis.ogg");
+    let size = vorbis.len() as u64;
+    assert!(
+        ogg::jump(&mut Cursor::new(vorbis), size, 0.1)
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// Whatever a file holds, looking for a way through it ends, and what comes
 /// out is no longer than the file with an index of its own.
 #[test]
@@ -157,6 +184,7 @@ fn broken_files_end_the_search() {
     let files = [
         made::webm(&head, &packets, Cues::First),
         made::webm(&head, &packets, Cues::Last),
+        memo::scale(8),
         film(Order::default()),
         film(Order {
             index_last: true,
@@ -174,8 +202,13 @@ fn broken_files_end_the_search() {
             if let Ok(Some(plan)) = mp4::plan(&mut bytes, size, from, |_| 0) {
                 assert!(long(plan.pieces) <= size);
             }
-            if let Ok(Some(jump)) = webm::jump(&mut bytes, size, from) {
-                assert!(jump.at <= from && long(jump.pieces) <= size);
+            for jump in [
+                webm::jump(&mut bytes, size, from),
+                ogg::jump(&mut bytes, size, from),
+            ] {
+                if let Ok(Some(jump)) = jump {
+                    assert!(jump.at <= from && long(jump.pieces) <= size);
+                }
             }
         }
     }

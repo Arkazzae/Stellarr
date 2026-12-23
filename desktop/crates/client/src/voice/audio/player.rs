@@ -8,10 +8,13 @@ use super::{
     tap::{Kind, Queue, Tap},
     *,
 };
+use crate::media::Reading;
 use std::{
     sync::atomic::{AtomicU32, AtomicU64},
     thread::{self, JoinHandle},
 };
+
+pub(crate) use super::sound::Bytes;
 
 /// Samples a second on every route.
 pub const HZ: f64 = 48_000.;
@@ -45,12 +48,30 @@ pub fn decode(
     from: f64,
     feed: impl FnMut(&[Pair]) -> ResultWire<()>,
 ) -> ResultWire<()> {
-    sound::read(bytes, from, feed)
+    sound::read(Bytes::Here(bytes), from, feed)
+}
+/// The same of a file that may still be on its way, as it comes. One that
+/// cannot be played so may be once it is whole, as a browser waits for some.
+pub(crate) fn follow(
+    file: &Reading,
+    from: f64,
+    mut feed: impl FnMut(&[Pair]) -> ResultWire<()>,
+) -> ResultWire<()> {
+    let (whole, mut heard) = (file.whole(), false);
+    let result = sound::read(Bytes::Coming(file), from, |pairs| {
+        heard |= !pairs.is_empty();
+        feed(pairs)
+    });
+    if result.is_ok() || whole || heard || file.stopped() || file.broke().is_some() {
+        return result;
+    }
+    file.all()?;
+    sound::read(Bytes::Coming(file), from, feed)
 }
 
 /// The left side of a sound file, a block at a time at the file's own
 /// rate, which `each` is told, for its waveform.
-pub fn survey(bytes: &[u8], mut each: impl FnMut(&[f32], u32)) -> ResultWire<()> {
+pub(crate) fn survey(bytes: Bytes, mut each: impl FnMut(&[f32], u32)) -> ResultWire<()> {
     let mut left = Vec::new();
     sound::decode(bytes, 0., &mut |block, hz| {
         left.clear();
@@ -241,7 +262,8 @@ fn run(
         Ok(())
     });
     match result {
-        Err(e) if e == STOPPED => return Ok(()),
+        // One that waited for its file is told so by an error of its own.
+        Err(_) if s.stop.load(Ordering::Acquire) => return Ok(()),
         Err(e) => return Err(e),
         Ok(()) => {}
     }
