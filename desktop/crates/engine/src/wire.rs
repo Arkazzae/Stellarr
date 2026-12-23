@@ -6,7 +6,7 @@
 use std::io::{self, Read, Write};
 
 /// Bumped whenever a message changes shape; the helper says which it speaks.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 /// The longest message either side accepts: room for a 16 MiB shared file in
 /// base64 inside one bridge request or reply.
 pub const MAX_MESSAGE: usize = 32 << 20;
@@ -233,6 +233,26 @@ pub enum ToHelper {
     Seen(bool),
 }
 
+/// What a video or a sound of a page did, for the app's log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Media {
+    Plays,
+    Paused,
+    Ended,
+    /// It has nothing left to play and waits for more.
+    Starved,
+    /// It has enough to play.
+    Fed,
+    /// It failed: Chromium's status, then what caused it, each as the name
+    /// of its list and its number there.
+    Failed(Vec<(String, i32)>),
+    /// The page let go of it.
+    Gone,
+}
+
+/// The most statuses a failed video brings.
+const MOST_STATUSES: u32 = 8;
+
 /// What the helper tells the app.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FromHelper {
@@ -331,6 +351,30 @@ pub enum FromHelper {
     /// of the person's: the app decides whether their browser gets it.
     Popup {
         url: String,
+    },
+    /// Something the page asked for did not come: the server answered with
+    /// `status`, or it did not answer and `code` is the engine's reason. For
+    /// the app's log, as the three below; their addresses have no query.
+    Missed {
+        url: String,
+        status: i32,
+        code: i32,
+    },
+    /// What the video or sound numbered `player` did, in the frame at `url`.
+    Media {
+        url: String,
+        player: u32,
+        event: Media,
+    },
+    /// The process behind one of the page's frames ended, and the page's own
+    /// did not.
+    Lost {
+        url: String,
+    },
+    /// A video provider's player told its page why it plays nothing, by the
+    /// provider's own number; 0 while it waits for a press.
+    Unplayable {
+        code: i32,
     },
 }
 
@@ -778,6 +822,33 @@ impl Message for FromHelper {
             FromHelper::Popup { url } => {
                 o.u8(22).str(url);
             }
+            FromHelper::Missed { url, status, code } => {
+                o.u8(23).str(url).i32(*status).i32(*code);
+            }
+            FromHelper::Media { url, player, event } => {
+                o.u8(24).str(url).u32(*player);
+                match event {
+                    Media::Plays => o.u8(0),
+                    Media::Paused => o.u8(1),
+                    Media::Ended => o.u8(2),
+                    Media::Starved => o.u8(3),
+                    Media::Fed => o.u8(4),
+                    Media::Gone => o.u8(5),
+                    Media::Failed(why) => {
+                        o.u8(6).u32(why.len() as u32);
+                        for (list, code) in why {
+                            o.str(list).i32(*code);
+                        }
+                        &mut o
+                    }
+                };
+            }
+            FromHelper::Lost { url } => {
+                o.u8(25).str(url);
+            }
+            FromHelper::Unplayable { code } => {
+                o.u8(26).i32(*code);
+            }
         }
         o.0
     }
@@ -879,6 +950,34 @@ impl Message for FromHelper {
             20 => FromHelper::PointerLock(i.bool()?),
             21 => FromHelper::Clipboard { text: i.str()? },
             22 => FromHelper::Popup { url: i.str()? },
+            23 => FromHelper::Missed {
+                url: i.str()?,
+                status: i.i32()?,
+                code: i.i32()?,
+            },
+            24 => FromHelper::Media {
+                url: i.str()?,
+                player: i.u32()?,
+                event: match i.u8()? {
+                    0 => Media::Plays,
+                    1 => Media::Paused,
+                    2 => Media::Ended,
+                    3 => Media::Starved,
+                    4 => Media::Fed,
+                    5 => Media::Gone,
+                    6 => {
+                        let count = i.u32()?;
+                        if count > MOST_STATUSES {
+                            return Err(invalid("statuses"));
+                        }
+                        let why = (0..count).map(|_| Ok((i.str()?, i.i32()?)));
+                        Media::Failed(why.collect::<io::Result<_>>()?)
+                    }
+                    _ => return Err(invalid("media")),
+                },
+            },
+            25 => FromHelper::Lost { url: i.str()? },
+            26 => FromHelper::Unplayable { code: i.i32()? },
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -1078,6 +1177,28 @@ mod tests {
         round(FromHelper::Popup {
             url: "https://www.youtube.com/watch?v=x".into(),
         });
+        round(FromHelper::Missed {
+            url: "https://x/y".into(),
+            status: 403,
+            code: 0,
+        });
+        for event in [
+            Media::Plays,
+            Media::Paused,
+            Media::Ended,
+            Media::Starved,
+            Media::Fed,
+            Media::Failed(vec![("PipelineStatus".into(), 3), ("X".into(), -1)]),
+            Media::Gone,
+        ] {
+            round(FromHelper::Media {
+                url: "u".into(),
+                player: 2,
+                event,
+            });
+        }
+        round(FromHelper::Lost { url: "u".into() });
+        round(FromHelper::Unplayable { code: 150 });
     }
 
     #[test]

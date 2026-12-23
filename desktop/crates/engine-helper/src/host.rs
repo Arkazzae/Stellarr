@@ -537,6 +537,34 @@ unsafe extern "C" fn resource_response(
     0
 }
 
+unsafe extern "C" fn resource_done(
+    _this: *mut cef::cef_resource_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    frame: *mut cef::cef_frame_t,
+    request: *mut cef::cef_request_t,
+    response: *mut cef::cef_response_t,
+    _status: cef::cef_urlrequest_status_t,
+    _received: i64,
+) {
+    // SAFETY: references ours.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let _frame = Ref::adopt(frame);
+        let (Some(request), Some(response)) = (Ref::adopt(request), Ref::adopt(response)) else {
+            return;
+        };
+        let (request, response) = (request.ptr(), response.ptr());
+        let (status, code) = (call!(response.get_status()), call!(response.get_error()));
+        // Every request ends here: only of the few that failed is more read.
+        if status >= 400 || code != 0 {
+            let url = cef::take(call!(request.get_url()));
+            if let Some(missed) = crate::missed(&url, status, code) {
+                tell(missed)
+            }
+        }
+    }
+}
+
 struct Requests {
     resources: Ref<cef::cef_resource_request_handler_t>,
 }
@@ -723,6 +751,7 @@ pub(crate) fn request_handler() -> Ref<cef::cef_request_handler_t> {
     resources.on_before_resource_load = Some(before_resource_load);
     resources.get_resource_handler = Some(resource_handler_for);
     resources.on_resource_response = Some(resource_response);
+    resources.on_resource_load_complete = Some(resource_done);
     let resources = Object::create(resources, ());
     let mut cef: cef::cef_request_handler_t = zeroed();
     cef.on_before_browse = Some(before_browse);

@@ -40,6 +40,7 @@ mod setup;
 pub(in crate::chat_ops) mod stand_in;
 #[cfg(test)]
 mod tests;
+mod told;
 
 pub(crate) use setup::Setup;
 

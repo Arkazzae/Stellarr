@@ -33,13 +33,7 @@ use std::sync::{Mutex, OnceLock};
 use stellarr_engine::frames::{Frames, Publisher};
 use stellarr_engine::wire::{self, FromHelper, Open, ToHelper};
 
-/// Exit codes the app can tell apart.
-pub mod exit {
-    pub const NO_ENGINE: i32 = 70;
-    pub const NO_APP: i32 = 71;
-    pub const NO_START: i32 = 72;
-    pub const NO_SANDBOX: i32 = 73;
-}
+pub use stellarr_engine::exit;
 
 /// The view as the app last sized it.
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +79,23 @@ pub(crate) fn tell(message: FromHelper) {
     if let Some(state) = STATE.get() {
         let _ = wire::send(&mut *state.out.lock().unwrap(), &message);
     }
+}
+
+/// An address without what follows its path, where the secrets are.
+pub(crate) fn bare(url: &str) -> &str {
+    &url[..url.find(['?', '#']).unwrap_or(url.len())]
+}
+
+/// What a request that brought nothing is told of: the server's own status, or
+/// the engine's reason when there was no answer. One the page or the helper
+/// called off is told of by neither.
+pub(crate) fn missed(url: &str, status: i32, code: i32) -> Option<FromHelper> {
+    let failed = code != 0 && code != cef::ERR_ABORTED;
+    (failed || code == 0 && status >= 400).then(|| FromHelper::Missed {
+        url: bare(url).into(),
+        status,
+        code,
+    })
 }
 
 /// A line of the helper's own for the app's log.
@@ -581,6 +592,24 @@ pub(crate) fn next_request() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_request_that_failed_is_told_without_its_query() {
+        let url = "https://planted.example/videoplayback?sig=planted#planted";
+        let missed = |status, code| super::missed(url, status, code);
+        let told = |status, code| super::FromHelper::Missed {
+            url: "https://planted.example/videoplayback".into(),
+            status,
+            code,
+        };
+        assert_eq!(missed(200, 0), None);
+        assert_eq!(missed(403, 0), Some(told(403, 0)));
+        // Reset in the middle of an answer that had begun well.
+        assert_eq!(missed(200, -101), Some(told(200, -101)));
+        // Called off by the page, or by this helper.
+        assert_eq!(missed(0, crate::cef::ERR_ABORTED), None);
+        assert_eq!(super::bare("https://a.test"), "https://a.test");
+    }
+
     #[test]
     fn a_helper_refuses_switches_that_open_or_weaken_the_engine() {
         let given = [

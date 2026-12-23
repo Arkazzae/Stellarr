@@ -22,7 +22,26 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-pub use wire::{FromHelper, Open, Rect, ToHelper};
+pub use wire::{FromHelper, Media, Open, Rect, ToHelper};
+
+/// The helper's exit codes that say why it ended.
+pub mod exit {
+    pub const NO_ENGINE: i32 = 70;
+    pub const NO_APP: i32 = 71;
+    pub const NO_START: i32 = 72;
+    pub const NO_SANDBOX: i32 = 73;
+
+    /// The code in words, for the app's log.
+    pub fn told(code: i32) -> Option<&'static str> {
+        Some(match code {
+            NO_ENGINE => "no engine beside it",
+            NO_APP => "it lost the app",
+            NO_START => "the engine did not start",
+            NO_SANDBOX => "no sandbox here",
+            _ => return None,
+        })
+    }
+}
 
 /// A random number from the standard library's hasher seed, for names that
 /// must not collide.
@@ -74,6 +93,18 @@ pub struct Config {
 
 /// How long a dropped engine's helper has to close before it is stopped.
 const PATIENCE_ON_DROP: Duration = Duration::from_secs(5);
+
+/// How long a helper that lost its stream has to end by itself, so that its
+/// exit code can be told.
+const LAST_WORD: Duration = Duration::from_millis(500);
+
+/// How a helper ended, in words where its code is one of [`exit`].
+pub fn said(status: ExitStatus) -> String {
+    match status.code().and_then(exit::told) {
+        Some(told) => format!("{status} ({told})"),
+        None => status.to_string(),
+    }
+}
 
 /// A running helper. Dropping it asks the helper to close and returns at
 /// once; a thread of its own stops the helper if it has not closed in five
@@ -138,9 +169,17 @@ impl Engine {
         let (reader, writer, first) = match offer.accept().and_then(|link| hello(link, config)) {
             Ok(started) => started,
             Err(error) => {
+                // One that ended by itself says why with its code.
+                let ended = left(&mut child, LAST_WORD);
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(error);
+                return Err(match ended {
+                    Some(status) => io::Error::new(
+                        error.kind(),
+                        format!("{error}; it ended with {}", said(status)),
+                    ),
+                    None => error,
+                });
             }
         };
         start(Helper::Process(child), reader, writer, first, frames, wake)
@@ -190,6 +229,14 @@ impl Engine {
     pub fn pid(&self) -> Option<u32> {
         match &*self.helper.lock().unwrap() {
             Helper::Process(child) => Some(child.id()),
+            _ => None,
+        }
+    }
+
+    /// How the helper's process ended, if it did by itself just now.
+    pub fn ended(&self) -> Option<ExitStatus> {
+        match &mut *self.helper.lock().unwrap() {
+            Helper::Process(child) => left(child, LAST_WORD),
             _ => None,
         }
     }
@@ -399,21 +446,28 @@ fn start(
     Ok((engine, rx))
 }
 
+/// How a process ended by itself within `patience`.
+fn left(child: &mut Child, patience: Duration) -> Option<ExitStatus> {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(None) if start.elapsed() < patience => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            ended => return ended.ok().flatten(),
+        }
+    }
+}
+
 /// Waits up to `patience` for a helper that was asked to close, then stops
 /// it: a process is killed, and a thread loses its stream when `cut` runs.
 fn stop(helper: Helper, patience: Duration, cut: impl FnOnce()) -> Option<ExitStatus> {
     let start = Instant::now();
     match helper {
-        Helper::Process(mut child) => {
-            while start.elapsed() < patience {
-                if let Ok(Some(status)) = child.try_wait() {
-                    return Some(status);
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
+        Helper::Process(mut child) => left(&mut child, patience).or_else(|| {
             let _ = child.kill();
             child.wait().ok()
-        }
+        }),
         Helper::Thread(thread) => {
             while !thread.is_finished() && start.elapsed() < patience {
                 std::thread::sleep(Duration::from_millis(20));

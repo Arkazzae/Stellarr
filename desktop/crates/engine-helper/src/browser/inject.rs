@@ -13,8 +13,12 @@
 //! each frame's context is made; it does nothing where it ran already. Every message is answered on the UI
 //! thread; no lock is held while the engine is called, since it may answer
 //! at once.
+//!
+//! The same sessions tell the app's log what the videos of every frame do and
+//! which frame lost its process ([`media`]). A provider's player gets that
+//! alone: it runs as its provider wrote it, with no script of the helper's.
 
-use super::browser_host;
+use super::{browser_host, shows_player};
 use crate::cef::{self, Object, Ref, call, zeroed};
 use crate::{note, state, tell};
 use serde_json::{Value, json};
@@ -22,7 +26,9 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use stellarr_engine::wire::FromHelper;
+use stellarr_engine::wire::{FromHelper, Media};
+
+mod media;
 
 // SAFETY: both are CEF structs whose first field is the reference count base.
 unsafe impl cef::Counted for cef::cef_dev_tools_message_observer_t {}
@@ -44,6 +50,21 @@ struct Frame {
     context: i64,
 }
 
+/// A frame in another process: its session, the engine's name for it and its
+/// address, less the query.
+#[derive(Clone)]
+struct Child {
+    session: String,
+    target: String,
+    url: String,
+}
+
+/// What the engine says of a frame: its name and its address.
+fn target(info: &Value) -> (String, String) {
+    let text = |key: &str| info[key].as_str().unwrap_or_default();
+    (text("targetId").into(), crate::bare(text("url")).into())
+}
+
 #[derive(Default)]
 struct Inject {
     registration: Option<Ref<cef::cef_registration_t>>,
@@ -56,7 +77,9 @@ struct Inject {
     /// When what frames logged was last let go.
     released: Option<Instant>,
     /// The sessions of the frames in other processes.
-    sessions: Vec<String>,
+    sessions: Vec<Child>,
+    /// The videos and sounds the page plays.
+    players: media::Players,
 }
 
 static INJECT: LazyLock<Mutex<Inject>> = LazyLock::new(Default::default);
@@ -97,17 +120,22 @@ fn call_in(frame: &Frame, id: i64, what: &str) {
     send_as(id, frame.session.as_deref(), "Runtime.evaluate", params);
 }
 
-/// The binding and the script for one target, and the same for the frames
-/// below it in other processes, which wait for both.
+/// The binding and the script for one target, but in a player, what its
+/// videos and its process do, and the same for the frames below it in other
+/// processes.
 fn prepare(session: Option<&str>) {
-    send(session, "Page.enable", json!({}));
-    send(session, "Runtime.enable", json!({}));
-    send(session, "Runtime.addBinding", json!({ "name": BINDING }));
-    send(
-        session,
-        "Page.addScriptToEvaluateOnNewDocument",
-        json!({ "source": SCRIPT }),
-    );
+    if !shows_player() {
+        send(session, "Page.enable", json!({}));
+        send(session, "Runtime.enable", json!({}));
+        send(session, "Runtime.addBinding", json!({ "name": BINDING }));
+        send(
+            session,
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": SCRIPT }),
+        );
+    }
+    send(session, "Media.enable", json!({}));
+    send(session, "Inspector.enable", json!({}));
     send(
         session,
         "Target.setAutoAttach",
@@ -139,7 +167,7 @@ unsafe extern "C" fn message(
 /// Lets go of what every frame logged, which the protocol keeps.
 fn release() {
     let sessions = inject().sessions.clone();
-    for session in std::iter::once(None).chain(sessions.iter().map(|s| Some(s.as_str()))) {
+    for session in std::iter::once(None).chain(sessions.iter().map(|s| Some(s.session.as_str()))) {
         send(
             session,
             "Runtime.releaseObjectGroup",
@@ -147,6 +175,14 @@ fn release() {
         );
         send(session, "Runtime.discardConsoleEntries", json!({}));
     }
+}
+
+/// The address of the frame a session is for, less its query.
+fn frame_of(session: Option<&str>) -> String {
+    let inject = inject();
+    let mut sessions = inject.sessions.iter();
+    let child = session.and_then(|session| sessions.find(|child| child.session == session));
+    child.map(|child| child.url.clone()).unwrap_or_default()
 }
 
 /// Starts it for the browser that was just made.
@@ -207,10 +243,24 @@ fn hear(message: &Value) {
                 params["targetInfo"]["type"].as_str(),
                 Some("iframe" | "page")
             ) {
-                inject().sessions.push(child.into());
+                let (target, url) = target(&params["targetInfo"]);
+                inject().sessions.push(Child {
+                    session: child.into(),
+                    target,
+                    url,
+                });
                 prepare(Some(child));
             }
             send(Some(child), "Runtime.runIfWaitingForDebugger", json!({}));
+        }
+        // A frame is attached before its page is there, and has its address
+        // from here.
+        Some("Target.targetInfoChanged") => {
+            let (target, url) = target(&params["targetInfo"]);
+            let mut inject = inject();
+            for child in inject.sessions.iter_mut().filter(|c| c.target == target) {
+                child.url.clone_from(&url);
+            }
         }
         Some("Runtime.executionContextCreated")
             if params["context"]["auxData"]["isDefault"] == true =>
@@ -236,9 +286,27 @@ fn hear(message: &Value) {
                 release();
             }
         }
+        Some("Inspector.targetCrashed") => {
+            // The page's own process is told by CEF (`Crashed`).
+            if session.is_some() {
+                let url = frame_of(session);
+                tell(FromHelper::Lost { url });
+            }
+        }
+        Some("Media.playerEventsAdded") => {
+            let events = params["events"].as_array().into_iter().flatten();
+            play(session, params, events.filter_map(media::event).collect())
+        }
+        Some("Media.playerErrorsRaised") => {
+            let errors = params["errors"].as_array().into_iter().flatten();
+            play(session, params, errors.map(media::error).collect())
+        }
         Some("Target.detachedFromTarget") => {
             let gone = params["sessionId"].as_str();
-            inject().sessions.retain(|s| Some(s.as_str()) != gone);
+            inject()
+                .sessions
+                .retain(|child| Some(child.session.as_str()) != gone);
+            inject().players.leave(gone);
             let held = inject()
                 .lock
                 .as_ref()
@@ -267,6 +335,25 @@ fn hear(message: &Value) {
             }
         }
         _ => {}
+    }
+}
+
+/// Tells the app what one video or sound did.
+fn play(session: Option<&str>, params: &Value, events: Vec<Media>) {
+    let Some(id) = params["playerId"].as_str() else {
+        return;
+    };
+    if events.is_empty() {
+        return;
+    }
+    let url = frame_of(session);
+    let player = inject().players.number(session, id);
+    if events.contains(&Media::Gone) {
+        inject().players.forget(id);
+    }
+    for event in events {
+        let url = url.clone();
+        tell(FromHelper::Media { url, player, event });
     }
 }
 
@@ -311,6 +398,11 @@ fn called(frame: Frame, ask: &Value) {
             };
             if held {
                 tell(FromHelper::PointerLock(false));
+            }
+        }
+        Some("video") => {
+            if let Some(code) = ask["code"].as_i64().and_then(|code| code.try_into().ok()) {
+                tell(FromHelper::Unplayable { code });
             }
         }
         Some("copy") => {

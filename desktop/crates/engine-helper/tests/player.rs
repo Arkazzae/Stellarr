@@ -1,12 +1,13 @@
 //! A video provider's player in the real engine: what the provider learns,
-//! what the player can reach, and what comes of a press in it. The provider
-//! is a server of the test's own. Needs the engine pack.
+//! what the player can reach, what comes of a press in it, and what the app
+//! hears for its log. The provider is a server of the test's own. Needs the
+//! engine pack.
 
 mod support;
 
 use std::time::Duration;
 use stellarr_engine::wire::{Key, KeyKind};
-use stellarr_engine::{FromHelper, Open, ToHelper};
+use stellarr_engine::{FromHelper, Media, Open, ToHelper};
 use support::provider::{ORIGIN, PLAYER, Provider};
 use support::{APP_SANDBOX, Run, native, place};
 
@@ -181,6 +182,111 @@ fn a_player_reaches_the_internet_and_nothing_in_the_persons_network() {
         run.said
     );
     assert!(provider.seen().is_empty(), "{:?}", provider.seen());
+}
+
+/// `play(file)` says whether the page may, and `tone(seconds)` is a file.
+const SOUND: &str = "
+    const play = (file) => new Audio(URL.createObjectURL(file)).play()
+        .then(() => say('plays'), (e) => say('refused', e.name));
+    const tone = (seconds) => {
+        const rate = 8000, count = rate * seconds;
+        const at = new DataView(new ArrayBuffer(44 + 2 * count));
+        const words = (from, text) => [...text].forEach((c, i) => at.setUint8(from + i, c.charCodeAt(0)));
+        words(0, 'RIFF'); at.setUint32(4, 36 + 2 * count, true); words(8, 'WAVEfmt ');
+        at.setUint32(16, 16, true); at.setUint16(20, 1, true); at.setUint16(22, 1, true);
+        at.setUint32(24, rate, true); at.setUint32(28, 2 * rate, true);
+        at.setUint16(32, 2, true); at.setUint16(34, 16, true);
+        words(36, 'data'); at.setUint32(40, 2 * count, true);
+        for (let i = 0; i < count; i++) at.setInt16(44 + 2 * i, 8000 * Math.sin(i / 3), true);
+        return new Blob([at.buffer], { type: 'audio/wav' });
+    };";
+
+#[test]
+#[ignore = "needs the engine pack"]
+fn the_app_hears_what_became_of_a_players_sound_its_requests_and_its_process() {
+    let provider = Provider::start(&page(
+        "",
+        &format!(
+            "{SOUND}
+             (async () => {{
+                 await fetch('/gone?sig=planted');
+                 await play(tone(1));
+                 await play(new Blob(['planted'], {{ type: 'audio/wav' }}));
+                 say('ready');
+             }})();"
+        ),
+    ));
+    let mut run = start("player-told", &provider, false);
+    assert!(said(&mut run, "film ready"));
+    let mut media = |wanted: &dyn Fn(&Media) -> bool| {
+        let heard = run.hears(PATIENCE, |e| match e {
+            FromHelper::Media { url, event, .. } => {
+                assert!(url.starts_with("https://player.test/embed/film"), "{url}");
+                assert!(!url.contains('?'), "{url}");
+                wanted(event)
+            }
+            _ => false,
+        });
+        // Its sound is among what it said, and is left out.
+        assert!(
+            heard,
+            "{:?}",
+            run.said.iter().filter(told).collect::<Vec<_>>()
+        );
+    };
+    media(&|event| *event == Media::Plays);
+    media(&|event| *event == Media::Fed);
+    media(&|event| *event == Media::Ended);
+    media(&|event| match event {
+        Media::Failed(why) => why[0].0 == "PipelineStatus" && (12..=14).contains(&why[0].1),
+        _ => false,
+    });
+    let missed = |e: &FromHelper| match e {
+        FromHelper::Missed { url, status, code } => Some((url.clone(), *status, *code)),
+        _ => None,
+    };
+    let missed: Vec<_> = run.said.iter().filter_map(missed).collect();
+    let gone = "https://player.test/gone".to_owned();
+    assert!(missed.contains(&(gone, 404, 0)), "{missed:?}");
+    let words = format!("{:?}", run.said.iter().filter(told).collect::<Vec<_>>());
+    assert!(!words.contains("planted"), "{words}");
+    // The newest process is the player's frame's, or a spare one; the page
+    // around it came first.
+    #[cfg(unix)]
+    {
+        let helper = run.engine.pid().unwrap();
+        let mut renderers: Vec<u32> = support::family(helper)
+            .into_iter()
+            .filter(|p| p.kind == "renderer")
+            .map(|p| p.pid)
+            .collect();
+        renderers.sort_unstable();
+        let lost = |e: &FromHelper| match e {
+            FromHelper::Lost { url } => url.starts_with("https://player.test/embed/film"),
+            _ => false,
+        };
+        let heard = renderers[1..].iter().rev().any(|pid| {
+            let pid = pid.to_string();
+            let killed = std::process::Command::new("kill")
+                .args(["-9", &pid])
+                .status();
+            assert!(killed.unwrap().success());
+            run.hears(Duration::from_secs(5), lost)
+        });
+        let words: Vec<_> = run.said.iter().filter(told).collect();
+        assert!(heard, "{renderers:?} {words:?}");
+    }
+}
+
+/// What a helper says for the app's log alone.
+fn told(message: &&FromHelper) -> bool {
+    matches!(
+        message,
+        FromHelper::Missed { .. }
+            | FromHelper::Media { .. }
+            | FromHelper::Lost { .. }
+            | FromHelper::Unplayable { .. }
+    )
 }
 
 /// Whether Windows lists a video of the engine's as what keeps the display

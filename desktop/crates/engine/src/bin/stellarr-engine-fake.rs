@@ -3,7 +3,9 @@
 //! it: with `fake-silent` it opens the stream, says nothing, and leaves a
 //! mark in the profile if it still runs two seconds later; with
 //! `fake-stubborn` it says hello and then ignores everything, `Close`
-//! included; with `fake-crash` it crashes after `Open`.
+//! included; with `fake-crash` it crashes after `Open`; with `fake-refused` it
+//! ends before its hello, as the helper does where it must have a sandbox and
+//! the system gives none.
 
 use std::io::{BufReader, BufWriter};
 use stellarr_engine::Sandbox;
@@ -23,6 +25,9 @@ fn main() -> std::io::Result<()> {
         args.iter()
             .any(|a| a.strip_prefix("--stellarr-switch=") == Some(name))
     };
+    if switch("fake-refused") {
+        std::process::exit(stellarr_engine::exit::NO_SANDBOX);
+    }
     if switch("fake-silent") {
         // Connected but mute: the app has to give up and stop this process.
         std::thread::sleep(std::time::Duration::from_secs(2));

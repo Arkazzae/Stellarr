@@ -1255,6 +1255,60 @@ fn a_reload_starts_the_page_again() {
 }
 
 #[test]
+fn the_log_has_what_went_wrong_in_a_page_and_nothing_of_anybodys() {
+    let dir = folder("told");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "planted title");
+    own(&mut c, handle, page(0));
+    loaded(&mut c);
+    let watch = setup(&c).watch.clone();
+    let run = shared(&c);
+    let say = |text: &str| {
+        let text = format!("fake:{text}");
+        let _ = run.tx.send(pump::Msg::Send(ToHelper::Commit { text }));
+    };
+    say("trouble planted");
+    say("crash");
+    until(&mut c, "the end", |c| session(c).body.trouble().is_some());
+    drop(c);
+    let start = Instant::now();
+    let told = loop {
+        let told = watch.told.lock().unwrap().clone();
+        if told.last().is_some_and(|line| line.ends_with(": closed")) {
+            break told;
+        }
+        assert!(start.elapsed() < WAIT, "{told:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(
+        told.iter().all(|line| !line.contains("planted")),
+        "{told:?}"
+    );
+    let name = told[0].strip_suffix(": opens").unwrap();
+    assert!(name.starts_with("activity "));
+    let told: Vec<&str> = told
+        .iter()
+        .map(|line| line.strip_prefix(name).unwrap().trim_start_matches(": "))
+        .filter(|line| !line.starts_with("sound "))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            "opens",
+            "the page loaded, 200",
+            "uncaught TypeError in another host/….js:7",
+            "googlevideo.com/videoplayback answered 403",
+            "the process of a frame ended: another host/…",
+            "video 1 in another host/… failed: PipelineStatus 3 (decoding)",
+            "the provider's player could not play it, 5",
+            "the helper ended by itself, without a code",
+            "closed",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_page_gives_the_engine_the_pinned_key_of_its_own_instance_alone() {
     let dir = folder("pinned");
     let mut engine = Setup::fake(Fake::Normal, &dir, WAIT);

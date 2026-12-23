@@ -7,15 +7,16 @@
 //! `fake:<what>` makes it ask what a page asks: `fake:lock` and
 //! `fake:unlock` the pointer, `fake:full` and `fake:windowed` full screen,
 //! `fake:copy <text>` the clipboard, `fake:open <address>` a new window, and
-//! `fake:bridge <body>` the app; `fake:fail` says the frame did not load,
-//! and `fake:crash` ends it as a crash does. The `stellarr-engine-fake`
+//! `fake:bridge <body>` the app; `fake:trouble <word>` brings what the app's
+//! log hears of, with the word wherever a page could put one; `fake:fail` says
+//! the frame did not load, and `fake:crash` ends it as a crash does. The `stellarr-engine-fake`
 //! executable runs it as a process; [`crate::Engine::spawn_fake`] runs it on
 //! a thread.
 
 use crate::Sandbox;
 use crate::frames::{Frames, Publisher};
 use crate::link::Link;
-use crate::wire::{self, FromHelper, Pointer, Rect, ToHelper};
+use crate::wire::{self, FromHelper, Media, Pointer, Rect, ToHelper};
 use std::f32::consts::TAU;
 use std::io::{self, BufReader, BufWriter};
 
@@ -101,6 +102,35 @@ fn echo(text: String) -> FromHelper {
         line: 0,
         text,
     }
+}
+
+/// What goes wrong in a page, with `word` as whatever may be somebody's.
+fn troubles(word: &str) -> [FromHelper; 6] {
+    let video = format!("https://rr1---sn-{word}.googlevideo.com/videoplayback");
+    let console = |text: String| FromHelper::Console {
+        level: 4,
+        source: format!("https://{word}.example/{word}.js"),
+        line: 7,
+        text,
+    };
+    [
+        console(word.into()),
+        console(format!("Uncaught TypeError: {word}")),
+        FromHelper::Missed {
+            url: video,
+            status: 403,
+            code: 0,
+        },
+        FromHelper::Lost {
+            url: format!("https://{word}.example/{word}"),
+        },
+        FromHelper::Media {
+            url: format!("https://{word}.example/{word}"),
+            player: 1,
+            event: Media::Failed(vec![("PipelineStatus".into(), 3)]),
+        },
+        FromHelper::Unplayable { code: 5 },
+    ]
 }
 
 /// Runs the stand-in over its end of the stream, painting into `frames` (the
@@ -246,6 +276,12 @@ pub fn run(link: Link, frames: Frames, mode: Mode, sandbox: Sandbox) -> io::Resu
                             text: copied.into(),
                         }),
                         Some(("open", url)) => Some(FromHelper::Popup { url: url.into() }),
+                        Some(("trouble", word)) => {
+                            for message in troubles(word) {
+                                send(message)?
+                            }
+                            None
+                        }
                         // The page asks the app something.
                         Some(("bridge", body)) => Some(FromHelper::Bridge {
                             id: 2,

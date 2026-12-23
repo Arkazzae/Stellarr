@@ -4,6 +4,7 @@
 //! UI thread only queues messages for it and reads what it shares, so it
 //! never waits for the engine.
 use super::setup::Setup;
+use super::told::{Line, PageLog};
 use sound::Sound;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -246,6 +247,7 @@ impl Run {
             stopping: false,
             sound: Sound::new(open.volume),
             meter: None,
+            log: PageLog::new(open.player, &open.origin),
         };
         let counted = Counted::new();
         let started = std::thread::Builder::new()
@@ -306,6 +308,7 @@ struct Pump {
     /// The microphone's level the page hears: whether it opened yet, and
     /// when the page is told next.
     meter: Option<(Arc<Meter>, bool, Instant)>,
+    log: PageLog,
 }
 
 impl Pump {
@@ -321,12 +324,15 @@ impl Pump {
         let wake = Box::new(move || {
             let _ = tx.send(Msg::Heard);
         });
-        let profile = self.setup.profile().ok();
+        self.tell(self.log.opens());
+        let profile = self.setup.profile();
         let started = match &profile {
-            Some(profile) => self.setup.spawn(profile, &open, wake).ok(),
-            None => None,
+            Ok(profile) => self.setup.spawn(profile, &open, wake),
+            Err(error) => Err(std::io::Error::other(error.to_string())),
         };
-        let Some((engine, events)) = started else {
+        let profile = profile.ok();
+        let started = started.inspect_err(|error| self.tell(self.log.unstarted(error)));
+        let Ok((engine, events)) = started else {
             self.shared.fail(Failure::Start);
             // The body still holds this start; it lets go with a stop.
             for msg in &rx {
@@ -367,6 +373,9 @@ impl Pump {
                     {
                         self.sound.level(level);
                     }
+                    if let Some(line) = self.log.say(&message) {
+                        self.tell(line)
+                    }
                     let _ = engine.send(&message);
                 }
                 Msg::Stop(wait) => {
@@ -379,29 +388,43 @@ impl Pump {
         #[cfg(test)]
         self.setup.watch.stops.lock().unwrap().push(patience);
         engine.close(patience);
+        self.tell(self.log.closed());
         drop(engine);
         finish(profile);
         let _ = finished.send(());
     }
 
-    /// The next message, with the microphone's level told in time meanwhile.
+    /// The next message, with the microphone's level told in time meanwhile
+    /// and a video that waits too long put in the log.
     fn next(&mut self, rx: &Receiver<Msg>, engine: &Engine) -> Option<Msg> {
         loop {
-            let Some((_, _, due)) = &self.meter else {
+            let level = self.meter.as_ref().map(|(_, _, due)| *due);
+            let stall = self.log.due();
+            let Some(due) = level.into_iter().chain(stall).min() else {
                 return rx.recv().ok();
             };
-            let wait = due.saturating_duration_since(Instant::now());
+            let now = Instant::now();
             // A busy queue holds no level up for longer than one message.
-            if wait.is_zero() {
-                self.measure(engine);
+            if due <= now {
+                if level.is_some_and(|due| due <= now) {
+                    self.measure(engine);
+                }
+                let late = self.log.waiting(now);
+                late.into_iter().for_each(|line| self.tell(line));
                 continue;
             }
-            match rx.recv_timeout(wait) {
+            match rx.recv_timeout(due - now) {
                 Ok(msg) => return Some(msg),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return None,
             }
         }
+    }
+
+    fn tell(&self, line: Line) {
+        #[cfg(test)]
+        self.setup.watch.told.lock().unwrap().push(line.1.clone());
+        line.tell()
     }
 
     /// Tells the page the microphone's level now.
@@ -445,6 +468,9 @@ impl Pump {
     }
 
     fn hear(&mut self, engine: &Engine, message: FromHelper) {
+        if let Some(line) = self.log.hear(&message, Instant::now()) {
+            self.tell(line)
+        }
         match message {
             FromHelper::Frame {
                 slot,
@@ -493,7 +519,10 @@ impl Pump {
             FromHelper::Fullscreen(on) => self.shared.note(Note::Fullscreen(on)),
             FromHelper::Clipboard { text } => self.shared.note(Note::Copied(text)),
             FromHelper::Crashed { .. } => self.shared.fail(Failure::Stopped),
-            FromHelper::Closed if !self.stopping => self.shared.fail(Failure::Stopped),
+            FromHelper::Closed if !self.stopping => {
+                self.shared.fail(Failure::Stopped);
+                self.tell(self.log.died(engine.ended()));
+            }
             #[cfg(test)]
             FromHelper::Console { text, .. } => {
                 let watch = &self.setup.watch;

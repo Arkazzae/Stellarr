@@ -437,10 +437,7 @@ unsafe extern "C" fn after_created(
 ) {
     // SAFETY: the reference is ours and is kept until the browser closes.
     *state().browser.lock().unwrap() = unsafe { Ref::adopt(browser) };
-    // A provider's player runs as its provider wrote it.
-    if !shows_player() {
-        inject::attach();
-    }
+    inject::attach();
     watchdog::watch();
 }
 

@@ -320,6 +320,26 @@ fn a_helper_without_the_sandbox_it_must_have_hears_of_no_page() {
 }
 
 #[test]
+fn a_helper_that_ended_says_why_with_its_code() {
+    let dir = workdir("refused");
+    let mut config = config(&dir);
+    config.switches.push("fake-refused".into());
+    let error = Engine::spawn(&config, None).err().expect("no engine");
+    let told = error.to_string();
+    assert!(told.ends_with(": 73 (no sandbox here)"), "{told}");
+    // One that crashed later is asked at once, before it is closed.
+    *config.switches.last_mut().unwrap() = "fake-crash".into();
+    let (engine, events) = Engine::spawn(&config, None).unwrap();
+    assert_eq!(engine.ended(), None);
+    engine.send(&ToHelper::Open(Default::default())).unwrap();
+    next(&events, |e| *e == FromHelper::Closed);
+    let ended = engine.ended().expect("it crashed");
+    assert!(!ended.success());
+    assert_eq!(engine.close(Duration::ZERO), Some(ended));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_fake_on_a_thread_paints_answers_and_closes() {
     let dir = workdir("thread");
     let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

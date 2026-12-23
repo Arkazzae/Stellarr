@@ -405,6 +405,8 @@ pub(super) struct Watch {
     pub stops: std::sync::Mutex<Vec<Duration>>,
     /// The engine's switches at each start, in order.
     pub switches: std::sync::Mutex<Vec<Vec<String>>>,
+    /// What the pages brought to the app's log.
+    pub told: std::sync::Mutex<Vec<String>>,
     /// What each start shares with its body, in order.
     pub runs: std::sync::Mutex<Vec<std::sync::Arc<super::pump::Shared>>>,
 }

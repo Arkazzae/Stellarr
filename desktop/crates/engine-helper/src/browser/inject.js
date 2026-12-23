@@ -6,6 +6,7 @@
 //   pointer and sends its motion back as `movementX`/`movementY`;
 // - the system clipboard: what the frame copies, by the keyboard, by
 //   `execCommand` or by `navigator.clipboard`, goes to the app as text.
+// It also tells the app's log why a video provider's player plays nothing.
 // Its only way out is the helper's binding, which it takes and removes
 // before any page script can see it.
 (() => {
@@ -232,6 +233,28 @@
     },
   });
   defineProperty(window, "__stellarrInput", { value: receiver });
+
+  // --- Why a video provider's player plays nothing. ---
+
+  // It tells the frame around it with a number, which goes to the app's
+  // log, and nothing else of what it says does. 0: it waits for a press.
+  const providers = ["https://www.youtube-nocookie.com", "https://www.youtube.com"];
+  const parse = JSON.parse;
+  addEventListener("message", event => {
+    if (event.origin !== providers[0] && event.origin !== providers[1]) return;
+    let said = event.data;
+    if (typeof said === "string") {
+      // It tells how far it is several times a second; those are not read.
+      if (said.length > 400 || !/"on(Error|AutoplayBlocked)"/.test(said)) return;
+      try {
+        said = parse(said);
+      } catch {
+        return;
+      }
+    }
+    const code = said?.event === "onAutoplayBlocked" ? 0 : said?.event === "onError" ? said.info : null;
+    if (Number.isInteger(code)) post({ kind: "video", code });
+  });
 
   // --- What the frame copies. ---
 
