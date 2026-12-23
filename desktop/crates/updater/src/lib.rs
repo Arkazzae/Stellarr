@@ -22,6 +22,7 @@ mod swap;
 mod testing;
 mod updates;
 mod version;
+mod worker;
 
 pub use digest::Digest;
 pub use fetch::{Fetcher, Release};
@@ -31,6 +32,7 @@ pub use reason::Reason;
 pub use source::{Source, page};
 pub use updates::{FINISH, Finished, Updates};
 pub use version::Version;
+pub use worker::{Offer, Status, Step, Worker};
 
 use std::sync::OnceLock;
 

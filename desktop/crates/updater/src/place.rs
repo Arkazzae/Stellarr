@@ -61,6 +61,16 @@ impl Kind {
         matches!(self, Kind::Deb | Kind::Rpm)
     }
 
+    /// How much room a package of that size takes besides itself, until the new
+    /// version is there.
+    pub(crate) fn unpacked(self, size: u64) -> u64 {
+        match self {
+            Kind::Installer | Kind::Portable | Kind::Mac => size * 3,
+            Kind::Deb | Kind::Rpm => size,
+            Kind::AppImage => 0,
+        }
+    }
+
     /// Whether an ordinary start may take a version that stands ready. Where
     /// the system asks the person something then, only their press does.
     pub fn at_start(self) -> bool {
@@ -196,6 +206,23 @@ impl Place {
             Kind::AppImage => self.beside(&format!("{digest}-{}.part", user())),
             _ => updates.join(format!("{digest}.part")),
         }
+    }
+
+    /// The packages that are written there, whole or not.
+    pub(crate) fn parts(&self, updates: &Path) -> Vec<PathBuf> {
+        let one = Digest::of(b"");
+        let part = self.part(updates, one);
+        let name = part.file_name().unwrap_or_default().to_string_lossy();
+        let around = name.split_once(&one.to_string()[..16]);
+        let (start, end) = around.unwrap_or_default();
+        let folder = part.parent().unwrap_or(updates);
+        let found = fs::read_dir(folder).into_iter().flatten().flatten();
+        let ours = found.filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(start) && name.ends_with(end)
+        });
+        ours.map(|entry| entry.path()).collect()
     }
 
     pub(crate) fn stage(&self, updates: &Path) -> Stage {
@@ -377,6 +404,18 @@ mod tests {
         assert_eq!(stage.next.file_name().unwrap(), ".Stellarr.AppImage.next");
         assert_eq!(stage.next.parent(), place.app.parent());
         assert!(!place.unpacked);
+        // Its own unfinished packages, and nothing else in that folder.
+        let part = place.part(&folder.path("updates"), Digest::of(b"a package"));
+        assert_eq!(part.parent(), place.app.parent());
+        for name in [
+            ".other.part",
+            "Stellarr.AppImage.part",
+            ".Stellarr.AppImage.next",
+        ] {
+            fs::write(folder.path(name), "").unwrap();
+        }
+        fs::write(&part, "").unwrap();
+        assert_eq!(place.parts(&folder.path("updates")), [part]);
         // Variables another AppImage left to what it started.
         fs::create_dir(folder.path("other")).unwrap();
         assert_eq!(start("other", image.to_str().unwrap()), None);
