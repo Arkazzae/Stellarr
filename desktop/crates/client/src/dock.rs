@@ -8,12 +8,20 @@ use objc2::{
     runtime::{AnyObject, NSObject, NSObjectProtocol},
     sel,
 };
-use objc2_app_kit::{NSApplication, NSWindowDidExitFullScreenNotification};
+use objc2_app_kit::{
+    NSApplication, NSWindow, NSWindowDidExitFullScreenNotification,
+    NSWindowWillEnterFullScreenNotification,
+};
 use objc2_foundation::{
     NSAppleEventManager, NSKeyValueObservingOptions, NSNotification, NSNotificationCenter,
-    NSObjectNSKeyValueObserverRegistration, NSString, ns_string,
+    NSNotificationName, NSObjectNSKeyValueObserverRegistration, NSRect, NSString, ns_string,
 };
-use std::{cell::OnceCell, ffi::c_void, ptr::NonNull, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    ffi::c_void,
+    ptr::NonNull,
+    rc::Rc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Told {
@@ -27,8 +35,45 @@ pub enum Told {
     Scheme,
 }
 
+/// Where a window stood when it went to fill the screen, and that screen.
+struct Stood {
+    window: u64,
+    frame: NSRect,
+    screen: Option<NSRect>,
+}
+
 thread_local! {
     static EAR: OnceCell<Retained<Ear>> = const { OnceCell::new() };
+    static STOOD: RefCell<Vec<Stood>> = const { RefCell::new(vec![]) };
+}
+
+/// winit knows a window by its address.
+fn id(window: &NSWindow) -> u64 {
+    std::ptr::from_ref(window).addr() as u64
+}
+fn screen(window: &NSWindow) -> Option<NSRect> {
+    window.screen().map(|screen| screen.frame())
+}
+
+/// Calls `told` with the window each time one says this.
+fn hear(name: &NSNotificationName, told: impl Fn(&NSWindow) + 'static) {
+    let heard = RcBlock::new(move |note: NonNull<NSNotification>| {
+        // SAFETY: the centre's own notification, alive during the call.
+        let from = unsafe { note.as_ref() }.object();
+        if let Some(Ok(window)) = from.map(|from| from.downcast::<NSWindow>()) {
+            told(&window)
+        }
+    });
+    // SAFETY: windows say this on the main thread, and the centre keeps the
+    // block.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(name),
+            None,
+            None,
+            &heard,
+        );
+    }
 }
 
 /// Says so from now on, on the main thread, for as long as the app runs. To
@@ -67,24 +112,25 @@ pub fn watch(told: impl Fn(Told) + 'static) {
             std::ptr::null_mut(),
         );
     }
-    let left = RcBlock::new(move |note: NonNull<NSNotification>| {
-        // SAFETY: the centre's own notification, alive during the call.
-        if let Some(window) = unsafe { note.as_ref() }.object() {
-            // winit knows a window by its address.
-            told(Told::Left(Retained::as_ptr(&window).addr() as u64))
-        }
+    // SAFETY: constants of the framework.
+    let (fills, left) = unsafe {
+        (
+            NSWindowWillEnterFullScreenNotification,
+            NSWindowDidExitFullScreenNotification,
+        )
+    };
+    hear(fills, |window| {
+        let stood = Stood {
+            window: id(window),
+            frame: window.frame(),
+            screen: screen(window),
+        };
+        STOOD.with_borrow_mut(|all| {
+            all.retain(|one| one.window != stood.window);
+            all.push(stood)
+        })
     });
-    // SAFETY: a constant of the framework. Windows say this on the main
-    // thread, and the centre keeps the block.
-    unsafe {
-        let name = NSWindowDidExitFullScreenNotification;
-        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-            Some(name),
-            None,
-            None,
-            &left,
-        );
-    }
+    hear(left, move |window| told(Told::Left(id(window))));
     EAR.with(|kept| {
         let _ = kept.set(ear);
     })
@@ -94,6 +140,27 @@ pub(crate) fn tell(told: Told) {
     let ear = EAR.with(|kept| kept.get().cloned());
     if let Some(ear) = ear {
         (ear.ivars())(told)
+    }
+}
+
+/// Has a window that is back from the full screen stand where it did before,
+/// at the size it had. It may come back at another, which would then be kept
+/// as the person's. On a screen that has changed it stays as it came.
+pub fn restore(window: u64) {
+    let Some(main) = MainThreadMarker::new() else {
+        return;
+    };
+    let stood = STOOD.with_borrow_mut(|all| {
+        let i = all.iter().position(|one| one.window == window)?;
+        Some(all.swap_remove(i))
+    });
+    let windows = NSApplication::sharedApplication(main).windows();
+    let window = windows.iter().find(|one| id(one) == window);
+    if let (Some(stood), Some(window)) = (stood, window)
+        && stood.screen == screen(&window)
+        && stood.frame != window.frame()
+    {
+        window.setFrame_display(stood.frame, true)
     }
 }
 

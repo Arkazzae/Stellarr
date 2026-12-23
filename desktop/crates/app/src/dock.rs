@@ -147,6 +147,7 @@ impl State {
                 }
             }
             Told::Left(window) => {
+                stellarr_client::dock::restore(window);
                 let ours = window == u64::from(self.main.window.id());
                 self.follow_close(events, ours, mode)
             }
