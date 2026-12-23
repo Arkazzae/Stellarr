@@ -57,6 +57,23 @@ async fn a_self_signed_server_is_refused_until_trusted_for_that_address() {
 }
 
 #[tokio::test]
+async fn what_is_no_instance_is_trusted_as_a_browser_trusts_it() {
+    let public = |roots| public(roots).no_proxy().build().unwrap();
+    let (authority, certificate, key) = issued();
+    let origin = https(acceptor(certificate, key)).await;
+    let known = Arc::new(store(vec![authority]));
+    let answer = fetch(&public(known), &origin).await;
+    assert_eq!(answer.as_deref(), Some("ok"));
+    assert_eq!(fetch(&public(roots()), &origin).await, None);
+    // What was accepted for a server holds for that server alone.
+    let (certificate, key) = quick_start();
+    let presented = certificate.clone();
+    let origin = https(acceptor(certificate, key)).await;
+    pin(&origin, &presented);
+    assert_eq!(fetch(&public(roots()), &origin).await, None);
+}
+
+#[tokio::test]
 async fn a_changed_certificate_is_refused_and_named_beside_the_trusted_one() {
     let (before, _) = quick_start();
     let (certificate, key) = quick_start();

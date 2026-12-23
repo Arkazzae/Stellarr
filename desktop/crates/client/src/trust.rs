@@ -56,6 +56,24 @@ pub fn pinned_key(origin: &str) -> Option<String> {
     lock(&book().keys).get(origin).cloned()
 }
 
+/// Connections to addresses that are nobody's instance, such as the one the
+/// app's own releases are at: public authorities and the system's own are
+/// trusted there, and no certificate the person accepted for a server.
+pub fn web() -> reqwest::ClientBuilder {
+    public(roots())
+}
+
+fn public(roots: Arc<RootCertStore>) -> reqwest::ClientBuilder {
+    let client = reqwest::Client::builder();
+    let tls = ClientConfig::builder_with_provider(provider());
+    match tls.with_safe_default_protocol_versions() {
+        Ok(tls) => {
+            client.use_preconfigured_tls(tls.with_root_certificates(roots).with_no_client_auth())
+        }
+        Err(_) => client,
+    }
+}
+
 /// The TLS settings for an instance's pages and hub.
 pub(crate) fn instance(origin: &str) -> ResultWire<ClientConfig> {
     crate::journal::hide(origin);

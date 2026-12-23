@@ -91,13 +91,16 @@ fn about(version: &str) -> Vec<(&'static str, String)> {
 }
 
 /// Which package the app came in, as its `packaged` file says it. Without
-/// one it is the installer's, the disk image's or a build of somebody's own.
+/// one it is a build of somebody's own, or a package older than that file.
 fn package() -> String {
     let beside = || {
-        let file = env::current_exe().ok()?.with_file_name("packaged");
-        let told = fs::read_to_string(file).ok()?;
+        let exe = env::current_exe().ok()?;
+        // In a bundle of macOS' only code may lie beside the executable.
+        let near = ["packaged", "../Resources/packaged"];
+        let mut near = near.iter().map(|near| exe.with_file_name(near));
+        let told = near.find_map(|file| fs::read_to_string(file).ok())?;
         let format = told.lines().find_map(|line| line.strip_prefix("format="))?;
-        let known = ["appimage", "deb", "rpm"];
+        let known = ["appimage", "deb", "rpm", "installer", "portable", "macos"];
         let known = known.into_iter().find(|known| *known == format.trim())?;
         Some(format!(", {known}"))
     };
