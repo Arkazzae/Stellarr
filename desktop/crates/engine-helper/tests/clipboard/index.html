@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Clipboard</title>
+<style>
+  body { margin: 0; background: #20203a; color: #fff; font: 14px sans-serif; overflow: hidden }
+  .c { position: absolute; box-sizing: border-box; height: 30px }
+  #rich { left: 0; top: 100px; width: 200px }
+  #text { left: 220px; top: 100px; width: 200px }
+  #board { left: 440px; top: 100px; width: 200px; background: #334455 }
+  #inner { left: 0; top: 200px; width: 200px; height: 60px; border: 0 }
+  #kept { position: absolute; left: 0; top: 300px; width: 1px; height: 1px; opacity: 0 }
+</style>
+</head>
+<body>
+<div class="c" id="rich" contenteditable></div>
+<input class="c" id="text" autocomplete="off">
+<div class="c" id="board" tabindex="0"></div>
+<textarea id="kept"></textarea>
+<iframe class="c" id="inner" srcdoc="<!doctype html><style>body{margin:0}button{width:200px;height:60px}</style><button>inner</button><script>
+  document.querySelector('button').onclick = () => {
+    const t = document.body.appendChild(document.createElement('textarea'));
+    t.value = 'inner'; t.select(); document.execCommand('copy'); t.remove();
+  };
+</script>"></iframe>
+<script>
+  // Every finding goes to the console as one line: "probe <what> <json>".
+  const log = (what, value) => console.log("probe " + what + " " + JSON.stringify(value));
+  const el = id => document.getElementById(id);
+  const area = (root, text) => {
+    const t = root.appendChild(document.createElement("textarea"));
+    t.setAttribute("readonly", "");
+    t.value = text;
+    t.select();
+    return t;
+  };
+  const shadow = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+
+  // The ways a page's own button copies, from the left, each its name.
+  const ways = {
+    kept: () => { el("kept").value = "kept"; el("kept").select(); document.execCommand("copy"); },
+    moment: () => { const t = area(document.body, "moment"); document.execCommand("copy"); t.remove(); },
+    shadow: () => { const t = area(shadow, "shadow"); document.execCommand("copy"); t.remove(); },
+    set: () => {
+      const give = e => { e.clipboardData.setData("text/plain", "set"); e.preventDefault(); };
+      document.addEventListener("copy", give, { once: true });
+      document.execCommand("copy");
+    },
+    write: () => navigator.clipboard.writeText("write"),
+    item: () => navigator.clipboard.write([new ClipboardItem({
+      "text/plain": new Blob(["item"], { type: "text/plain" }),
+      "text/html": new Blob(["<b>item</b>"], { type: "text/html" }),
+    })]),
+    // What a page asks to read it does not get.
+    read: async () => log("read", [
+      document.execCommand("paste"),
+      await navigator.clipboard.readText().then(() => "given", e => e.name),
+      await navigator.clipboard.read().then(() => "given", e => e.name),
+    ]),
+  };
+  Object.entries(ways).forEach(([name, way], at) => {
+    const button = document.body.appendChild(document.createElement("button"));
+    button.className = "c";
+    button.style.cssText = `left: ${at * 90}px; top: 0; width: 80px`;
+    button.textContent = name;
+    button.onclick = way;
+  });
+
+  // Where the keys go, and what a paste brings there.
+  for (const id of ["rich", "text", "board"]) {
+    el(id).addEventListener("focus", () => log("focused", id));
+    el(id).addEventListener("input", e => log("input", [id, e.inputType, el(id).value ?? el(id).textContent]));
+  }
+  document.addEventListener("paste", e => {
+    log("paste", [e.target.closest("[id]").id, e.isTrusted, e.clipboardData.getData("text/plain"), e.clipboardData.getData("text/html") !== ""]);
+  });
+  el("rich").innerHTML = "<b>rich</b>";
+  el("text").value = "text";
+  log("ready", true);
+</script>
+</body>
+</html>

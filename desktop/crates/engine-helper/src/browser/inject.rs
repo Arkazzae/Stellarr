@@ -16,10 +16,17 @@
 //!
 //! The same sessions tell the app's log what the videos of every frame do and
 //! which frame lost its process ([`media`]). A provider's player gets that
-//! alone: it runs as its provider wrote it, with no script of the helper's.
+//! alone: it runs as its provider wrote it, with no script of the helper's
+//! among its own. On Linux, where the engine's clipboard is not the
+//! system's, a script in a world of its own beside the player's
+//! (`copied.js`) hands on what the player copies.
+//!
+//! What the person pastes goes the other way: the engine pastes, so that the
+//! page hears of it as in a browser, from the system's clipboard or, on
+//! Linux, from its own, which the helper's host page fills first.
 
 use super::{browser_host, shows_player};
-use crate::cef::{self, Object, Ref, call, zeroed};
+use crate::cef::{self, Object, Ref, Text, call, zeroed};
 use crate::{note, state, tell};
 use serde_json::{Value, json};
 use std::ffi::{c_int, c_void};
@@ -36,7 +43,12 @@ unsafe impl cef::Counted for cef::cef_registration_t {}
 
 /// The binding the script takes and removes before the page's scripts run.
 const BINDING: &str = "__stellarrHelper";
-const SCRIPT: &str = include_str!("inject.js");
+static SCRIPT: LazyLock<String> = LazyLock::new(|| with_selected(include_str!("inject.js")));
+/// The world beside a player's own, and the script there.
+const WORLD: &str = "stellarr";
+static COPIED: LazyLock<String> = LazyLock::new(|| with_selected(include_str!("copied.js")));
+/// Whether the engine's clipboard is its own and not the system's.
+const OWN_CLIPBOARD: bool = cfg!(target_os = "linux");
 /// The longest copied text passed on, as the script also keeps it.
 const MOST_COPIED: usize = 1 << 20;
 /// How often what frames logged is let go.
@@ -74,6 +86,11 @@ struct Inject {
     /// the last, while it runs.
     motion: (f32, f32),
     moving: Option<i64>,
+    /// The text the page copied last, which the engine's clipboard still has.
+    copied: Option<String>,
+    /// The call that fills the engine's clipboard, while it runs, and with
+    /// what.
+    filling: Option<(i64, String)>,
     /// When what frames logged was last let go.
     released: Option<Instant>,
     /// The sessions of the frames in other processes.
@@ -120,6 +137,20 @@ fn call_in(frame: &Frame, id: i64, what: &str) {
     send_as(id, frame.session.as_deref(), "Runtime.evaluate", params);
 }
 
+/// A script that takes `selected`, together with it.
+fn with_selected(script: &str) -> String {
+    let selected = include_str!("selected.js");
+    format!("(selected => {{\n{script}\n}})(\n{selected}\n);")
+}
+
+/// The binding for the worlds beside a player's that are there. The protocol
+/// gives it to later ones only with the Runtime domain on, which a page can
+/// tell, so it is asked for again with each document.
+fn bind_beside(session: Option<&str>) {
+    let params = json!({ "name": BINDING, "executionContextName": WORLD });
+    send(session, "Runtime.addBinding", params);
+}
+
 /// The binding and the script for one target, but in a player, what its
 /// videos and its process do, and the same for the frames below it in other
 /// processes.
@@ -131,8 +162,16 @@ fn prepare(session: Option<&str>) {
         send(
             session,
             "Page.addScriptToEvaluateOnNewDocument",
-            json!({ "source": SCRIPT }),
+            json!({ "source": *SCRIPT }),
         );
+    } else if OWN_CLIPBOARD {
+        send(session, "Page.enable", json!({}));
+        send(
+            session,
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": *COPIED, "worldName": WORLD, "runImmediately": true }),
+        );
+        bind_beside(session);
     }
     send(session, "Media.enable", json!({}));
     send(session, "Inspector.enable", json!({}));
@@ -220,16 +259,23 @@ fn hear(message: &Value) {
         if let Some(error) = message.get("error") {
             note(1, format!("DevTools command {id}: {error}"));
         }
-        let handed = {
+        let (handed, filled) = {
             let mut inject = inject();
             let handed = inject.moving == Some(id);
             if handed {
                 inject.moving = None;
             }
-            handed
+            (handed, inject.filling.take_if(|(call, _)| *call == id))
         };
         if handed {
             flush();
+        }
+        if let Some((_, text)) = filled {
+            if message["result"]["result"]["value"] == true {
+                paste_now()
+            } else {
+                commit(&text)
+            }
         }
         return;
     }
@@ -268,8 +314,11 @@ fn hear(message: &Value) {
             let Some(context) = params["context"]["id"].as_i64() else {
                 return;
             };
-            let params = json!({ "expression": SCRIPT, "contextId": context, "silent": true });
+            let params = json!({ "expression": *SCRIPT, "contextId": context, "silent": true });
             send(session, "Runtime.evaluate", params);
+        }
+        Some("Page.frameNavigated" | "Page.loadEventFired") if shows_player() => {
+            bind_beside(session)
         }
         // The Runtime domain keeps what a frame logs for the protocol; it
         // is let go now and then so that a chatty page does not grow.
@@ -407,11 +456,71 @@ fn called(frame: Frame, ask: &Value) {
         }
         Some("copy") => {
             if let Some(text) = ask["text"].as_str().filter(|t| t.len() <= MOST_COPIED) {
+                inject().copied = Some(text.into());
                 tell(FromHelper::Clipboard { text: text.into() });
             }
         }
         _ => {}
     }
+}
+
+/// The person pastes in the page; `text` is what the system's clipboard holds
+/// in words.
+pub(super) fn paste(text: &str) {
+    // What the page copied itself is there whole, with its formatting.
+    if !OWN_CLIPBOARD || inject().copied.as_deref() == Some(text) {
+        return paste_now();
+    }
+    if text.is_empty() {
+        return;
+    }
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut inject = inject();
+        inject.copied = None;
+        inject.filling = Some((id, text.into()));
+    }
+    // The top frame is the helper's own page, with none of the activity's
+    // scripts.
+    let give = "text => {
+        addEventListener('copy', event => {
+            event.clipboardData.setData('text/plain', text);
+            event.preventDefault();
+        }, { once: true });
+        return document.execCommand('copy');
+    }";
+    let params = json!({
+        "expression": format!("({give})({})", Value::from(text)),
+        "userGesture": true,
+        "returnByValue": true,
+        "silent": true,
+    });
+    send_as(id, None, "Runtime.evaluate", params);
+}
+
+/// Pastes what the engine's clipboard holds where the page has its focus.
+fn paste_now() {
+    let Some(browser) = state().browser.lock().unwrap().clone() else {
+        return;
+    };
+    let browser = browser.ptr();
+    // SAFETY: a live browser on the UI thread; the frame's reference is ours.
+    unsafe {
+        if let Some(frame) = Ref::adopt(call!(browser.get_focused_frame())) {
+            let frame = frame.ptr();
+            call!(frame.paste());
+        }
+    }
+}
+
+/// Types the text, for a clipboard that did not take it.
+fn commit(text: &str) {
+    let Some(host) = browser_host() else {
+        return;
+    };
+    let (host, text) = (host.ptr(), Text::new(text));
+    // SAFETY: a live host on the UI thread; the text is lent.
+    unsafe { call!(host.ime_commit_text(&text.cef(), &super::NO_RANGE, 0)) };
 }
 
 /// The app's answer: it holds the pointer for the frame that asked, or it

@@ -286,6 +286,7 @@ impl ChatScene {
             SlotInput::Secondary { x, y } => (Event::Secondary, at(*x, *y)),
             SlotInput::Scroll { x, y, lines } => (Event::Scroll(*lines), at(*x, *y)),
             SlotInput::Text(t) => (Event::Text(t.clone()), pointer),
+            SlotInput::Paste(t) => (Event::Paste(t.clone()), pointer),
             SlotInput::Preedit(t) => (Event::Preedit(t.clone()), pointer),
             SlotInput::Key(k) => (Event::Key(key(*k)), pointer),
             SlotInput::Raw(k) => (Event::Raw(k.clone()), pointer),

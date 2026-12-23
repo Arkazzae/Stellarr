@@ -551,3 +551,42 @@ fn a_player_gets_the_keys_and_the_screen_and_no_device_file_or_notice() {
     };
     assert!(!run.said.iter().any(saved), "{:?}", run.said);
 }
+
+#[test]
+#[ignore = "needs the engine pack"]
+fn the_app_hears_what_a_player_copies_where_the_engine_does_not_reach_the_systems_clipboard() {
+    let provider = Provider::start(&page(
+        "<button style='position:fixed;inset:0;opacity:0'></button><textarea style='position:fixed;top:-99px'></textarea>",
+        "const field = document.querySelector('textarea');
+         const press = [
+             () => {
+                 field.value = 'https://watch.test/film';
+                 field.select();
+                 say('copied', document.execCommand('copy'));
+             },
+             () => location.reload(),
+         ];
+         document.querySelector('button').onclick = () => press.shift()();
+         say('ready', typeof __stellarrHelper);",
+    ));
+    let mut run = start("player-copies", &provider, false);
+    let copies = FromHelper::Clipboard {
+        text: "https://watch.test/film".into(),
+    };
+    let done = |e: &FromHelper| matches!(e, FromHelper::Console { text, .. } if text == "film copied true");
+    // Again in the document that takes the first one's place.
+    for _ in 0..2 {
+        assert!(said(&mut run, "film ready undefined"), "{:?}", run.said);
+        assert!(run.shows(GROUND, PATIENCE).is_some());
+        run.said.clear();
+        // A press before the new document is drawn goes nowhere.
+        let pressed = (0..8).any(|_| {
+            run.click(320, 180);
+            run.hears(Duration::from_secs(3), done)
+        });
+        assert!(pressed, "{:?}", run.said);
+        run.idle(Duration::from_secs(1));
+        assert_eq!(run.said.contains(&copies), cfg!(target_os = "linux"));
+        run.click(320, 180);
+    }
+}

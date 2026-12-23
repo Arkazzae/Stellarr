@@ -755,6 +755,12 @@ fn held_keys_reach_a_page_as_they_are_and_come_up_when_it_loses_them() {
         enter,
         ["key Down 13 0 0", "key Char 13 13 0", "key Up 13 0 0"]
     );
+    // A paste is one, words on the clipboard or not.
+    c.event(Event::Paste("wklejone".into()), 0);
+    c.event(Event::Paste(String::new()), 0);
+    until(&mut c, "the paste", |_| {
+        watch.said(1, "paste wklejone") && watch.said(1, "paste ")
+    });
     // An up for a key that went down elsewhere is not passed on.
     c.event(raw("KeyQ", Some("q"), false, false), 0);
     // Esc takes the keyboard back: W comes up before the page loses it.

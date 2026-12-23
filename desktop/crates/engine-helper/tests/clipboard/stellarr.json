@@ -1,0 +1,12 @@
+{
+  "protocol": 1,
+  "id": "clipboard",
+  "name": "Clipboard",
+  "version": "1.0.0",
+  "description": "Checks copying and pasting in the desktop engine.",
+  "launchModes": ["voice"],
+  "authority": "shared",
+  "seats": 8,
+  "minPlayers": 1,
+  "permissions": ["clipboard.write"]
+}

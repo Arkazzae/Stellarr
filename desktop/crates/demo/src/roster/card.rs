@@ -906,6 +906,7 @@ impl ChatScene {
             Event::Lift | Event::Aside(_) => return over,
             Event::Drop(_)
             | Event::Raw(_)
+            | Event::Paste(_)
             | Event::Wheel(_)
             | Event::WheelAside(_)
             | Event::Fling { .. } => return false,

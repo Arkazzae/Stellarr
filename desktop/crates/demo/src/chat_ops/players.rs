@@ -501,6 +501,7 @@ impl ChatScene {
             | Event::Extend(_)
             | Event::Raw(_)
             | Event::Text(_)
+            | Event::Paste(_)
             | Event::Preedit(_)
             | Event::Tab { .. }
                 if !self.players_covered() =>

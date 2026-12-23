@@ -40,6 +40,9 @@ pub enum Event {
     /// as it is, as a game does. Only sent while the scene asks for it; a
     /// press is followed by its usual events.
     Raw(RawKey),
+    /// The person pastes into a target that takes raw keys. The words on the
+    /// clipboard; none when it holds something else.
+    Paste(String),
 }
 
 impl Event {

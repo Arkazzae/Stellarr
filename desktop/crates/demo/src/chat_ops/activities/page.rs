@@ -638,7 +638,12 @@ impl PageBody {
         let over = pointer.filter(|&(x, y)| area.contains(x, y));
         if matches!(
             event,
-            Event::Down | Event::Secondary | Event::Scroll(_) | Event::Raw(_) | Event::Text(_)
+            Event::Down
+                | Event::Secondary
+                | Event::Scroll(_)
+                | Event::Raw(_)
+                | Event::Text(_)
+                | Event::Paste(_)
         ) || matches!(event, Event::Key(_) if self.focused)
         {
             self.used = Some(Instant::now());
@@ -741,6 +746,10 @@ impl PageBody {
             Event::Text(text) => {
                 let composing = std::mem::take(&mut self.composing);
                 self.keys(Some(keys::text(text, composing)))
+            }
+            Event::Paste(text) => {
+                self.send(ToHelper::Paste { text: text.clone() });
+                true
             }
             Event::Preedit(text) if text.is_empty() => {
                 if std::mem::take(&mut self.composing) {

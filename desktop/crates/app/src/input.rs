@@ -295,7 +295,8 @@ impl Input {
     /// What the window's event means for the scene, in order. A target
     /// that wants keys as they are (`ChatScene::wants_raw_keys`) also gets
     /// each key going down and coming up as `Event::Raw`, before what the
-    /// press means; never Esc, Tab, a paste, the call's shortcuts or keys
+    /// press means; never Esc, Tab, a paste (which comes as `Event::Paste`
+    /// alone, whatever is on the clipboard), the call's shortcuts or keys
     /// while an input method composes. Every key sent down comes up again,
     /// at the latest when the window loses the focus.
     pub fn route(
@@ -342,6 +343,13 @@ impl Input {
         if self.window_key(&press) {
             return Vec::new();
         }
+        if self.pastes_into(&press, wants && !composing) {
+            let words = match meaning {
+                Some(Event::Text(words)) => words,
+                _ => String::new(),
+            };
+            return vec![Event::Paste(words)];
+        }
         let raw = self.raw(&press, wants && !composing);
         raw.into_iter().chain(meaning).collect()
     }
@@ -365,6 +373,13 @@ impl Input {
     /// Whether Shift is held, with which a press carries a selection on.
     pub fn shift(&self) -> bool {
         self.modifiers.shift_key()
+    }
+
+    /// Whether a press pastes into a target that takes keys raw. It is given
+    /// the paste as one, which a browser's page hears of too.
+    fn pastes_into(&self, press: &Press, wants: bool) -> bool {
+        let again = press.repeat || press.synthetic || self.claimed;
+        wants && press.down && !again && pastes(&press.key, self.modifiers)
     }
 
     /// A key as it is, when it goes raw: a press the target wants that is
@@ -942,6 +957,12 @@ mod tests {
         let paste = press("KeyV", WKey::Character("v".into()), true);
         assert!(input.raw(&paste, true).is_none());
         assert!(input.held.is_empty());
+        assert!(input.pastes_into(&paste, true) && !input.pastes_into(&paste, false));
+        let held = Press {
+            repeat: true,
+            ..press("KeyV", WKey::Character("v".into()), true)
+        };
+        assert!(!input.pastes_into(&held, true));
         // Other chords go raw with their modifiers.
         input.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
         let chord = raw(input.raw(&press("KeyS", a(), true), true)).unwrap();

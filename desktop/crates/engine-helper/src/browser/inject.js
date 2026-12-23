@@ -8,7 +8,8 @@
 //   `execCommand` or by `navigator.clipboard`, goes to the app as text.
 // It also tells the app's log why a video provider's player plays nothing.
 // Its only way out is the helper's binding, which it takes and removes
-// before any page script can see it.
+// before any page script can see it. `selected` is the function of
+// `selected.js`, which goes in with it.
 (() => {
   "use strict";
   const send = globalThis.__stellarrHelper;
@@ -261,18 +262,6 @@
   const MOST = 1 << 20;
   const copied = text => {
     if (typeof text === "string" && text.length > 0 && text.length <= MOST) post({ kind: "copy", text });
-  };
-  /** The text a copy takes when the page leaves it alone. */
-  const selected = () => {
-    const field = document.activeElement;
-    if (field instanceof HTMLInputElement && field.type === "password") return "";
-    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
-      try {
-        const { selectionStart: from, selectionEnd: to, value } = field;
-        if (from !== null && to !== null && to > from) return value.slice(from, to);
-      } catch {}
-    }
-    return String(getSelection() ?? "");
   };
   let copying = null;
   const setData = DataTransfer.prototype.setData;

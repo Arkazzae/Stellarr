@@ -303,6 +303,7 @@ pub fn run(link: Link, frames: Frames, mode: Mode, sandbox: Sandbox) -> io::Resu
                     send(asked)?;
                 }
             }
+            ToHelper::Paste { text } => send(echo(format!("paste {text}")))?,
             ToHelper::CancelComposition => send(echo("cancel".into()))?,
             ToHelper::Focus(on) => send(echo(format!("focus {on}")))?,
             ToHelper::PointerLock(on) => send(echo(format!("lock {on}")))?,

@@ -103,6 +103,8 @@ pub(crate) enum SlotInput {
         lines: i64,
     },
     Text(String),
+    /// What the person pastes, for an activity that takes keys raw.
+    Paste(String),
     /// Text an input method is still composing.
     Preedit(String),
     Key(SlotKey),
@@ -402,6 +404,10 @@ impl ChatScene {
             }
             Event::Text(t) => {
                 self.stage_activity_input(SlotInput::Text(t.clone()));
+                true
+            }
+            Event::Paste(t) => {
+                self.stage_activity_input(SlotInput::Paste(t.clone()));
                 true
             }
             Event::Preedit(t) => {

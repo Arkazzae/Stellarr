@@ -1412,6 +1412,7 @@ pub(crate) fn handle(message: ToHelper) {
                 let text = Text::new(&text);
                 call!(host.ime_commit_text(&text.cef(), &NO_RANGE, 0));
             }
+            ToHelper::Paste { text } => inject::paste(&text),
             ToHelper::CancelComposition => call!(host.ime_cancel_composition()),
             ToHelper::Focus(focus) => {
                 call!(host.set_focus(focus as c_int));

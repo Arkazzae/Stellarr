@@ -273,6 +273,12 @@ pub enum ToHelper {
         y: f32,
         event: Touch,
     },
+    /// The person pastes: the page gets the system's clipboard as from a
+    /// browser. `text` is what it holds in words, for an engine whose own
+    /// clipboard is not the system's; empty when it holds none.
+    Paste {
+        text: String,
+    },
 }
 
 /// What a video or a sound of a page did, for the app's log.
@@ -678,6 +684,9 @@ impl Message for ToHelper {
                 };
                 o.u8(19).u8(*number).f32(*x).f32(*y).u8(event);
             }
+            ToHelper::Paste { text } => {
+                o.u8(20).str(text);
+            }
         }
         o.0
     }
@@ -801,6 +810,7 @@ impl Message for ToHelper {
                     _ => return Err(invalid("finger")),
                 },
             },
+            20 => ToHelper::Paste { text: i.str()? },
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -1205,6 +1215,7 @@ mod tests {
         round(ToHelper::Motion { dx: -3.5, dy: 12.0 });
         round(ToHelper::LeaveFullscreen);
         round(ToHelper::Seen(false));
+        round(ToHelper::Paste { text: "ź".into() });
         for event in [Touch::Down, Touch::Move, Touch::Up, Touch::Cancel] {
             round(ToHelper::Finger {
                 number: 3,
