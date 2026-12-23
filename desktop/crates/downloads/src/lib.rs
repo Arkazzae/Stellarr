@@ -197,7 +197,7 @@ fn arriving(n: u32) -> String {
 
 /// How many bytes more the person may put on the disk of the folder `dir`,
 /// where the system tells it.
-fn room(dir: &Path) -> Option<u64> {
+pub fn room(dir: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         let disk = rustix::fs::statvfs(dir).ok()?;
