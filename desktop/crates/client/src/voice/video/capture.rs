@@ -1193,8 +1193,9 @@ impl Job {
                     e.key = false;
                     e.last_key = Some(at);
                 }
-                e.slot.put(tick | u64::from(key), data.clone());
+                // Counted first, so that none is sent before it counts.
                 self.shared.handed[i].fetch_add(1, Ordering::Relaxed);
+                e.slot.put(tick | u64::from(key), data.clone());
             }
         }
     }
@@ -2160,8 +2161,11 @@ mod tests {
             let span = (l[l.len() - 1].at_us - l[0].at_us) as f64 / 1e6;
             (l.len() - 1) as f64 / span
         };
+        // Sent and handed are counted alike, from the first picture on: the
+        // rates above are those after the first second alone.
+        let (sent, given) = (main.len() as u64, to.1);
         let rates = format!(
-            "main {:.1} of {handed:.1} handed, thumb {:.1}, source {source:.1} fps",
+            "main {:.1} fps, {sent} of {given} handed; thumb {:.1}; after a second source {source:.1}, handed {handed:.1}",
             rate(&main),
             rate(&thumb)
         );
@@ -2170,15 +2174,12 @@ mod tests {
         // the_pump_keeps_a_layers_rate_through_jitter checks the gate
         // exactly. What the encoder sends of them depends on the machine:
         // starved of the processor it skips pictures, as it should, down
-        // to 10 of 30 a second on four cores shared with a build. So the
-        // sent rate is held only to what it was handed and to moving at
-        // all, and the thumb, cheap to encode, to its 15.
+        // to 10 of 30 a second on four cores shared with a build. So what is
+        // sent is held only to never being more than was handed and to moving
+        // at all, and the thumb, cheap to encode, to its 15.
         let (share, slowest) = if BURSTS { (0.2, 5.) } else { (0.85, 12.) };
         assert!(handed > source * share && handed < source * 1.05, "{rates}");
-        assert!(
-            rate(&main) > 5. && rate(&main) < handed * 1.05 + 1.,
-            "{rates}"
-        );
+        assert!(rate(&main) > 5. && sent <= given, "{rates}");
         assert!((slowest..17.).contains(&rate(&thumb)), "{rates}");
         let bits = |l: &[&Encoded]| {
             let span = (l[l.len() - 1].at_us - l[0].at_us) as f64 / 1e6;
