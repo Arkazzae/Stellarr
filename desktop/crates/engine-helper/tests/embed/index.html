@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Embed</title>
+<style>
+  body { margin: 0; background: #20203a }
+  #film { width: 400px; height: 300px }
+</style>
+</head>
+<body>
+<div id="film"></div>
+<script type="module">
+  // The SDK's own client, installed beside this page.
+  const { connect } = await import("./client.js");
+  const { media } = await connect();
+  media.embed.mount("https://www.youtube.com/embed/film", document.getElementById("film"));
+</script>
+</body>
+</html>

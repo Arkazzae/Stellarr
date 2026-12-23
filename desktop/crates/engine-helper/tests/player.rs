@@ -1,13 +1,15 @@
 //! A video provider's player in the real engine: what the provider learns,
 //! what the player can reach, what comes of a press in it, and what the app
 //! hears for its log. The provider is a server of the test's own. Needs the
-//! engine pack.
+//! engine pack, and for a player inside an activity `STELLARR_API_BIN`.
 
 mod support;
 
+use std::path::Path;
 use std::time::Duration;
 use stellarr_engine::wire::{Key, KeyKind};
 use stellarr_engine::{FromHelper, Media, Open, ToHelper};
+use support::instance::{Instance, sdk};
 use support::provider::{ORIGIN, PLAYER, Provider};
 use support::{APP_SANDBOX, Run, native, place};
 
@@ -287,6 +289,61 @@ fn told(message: &&FromHelper) -> bool {
             | FromHelper::Lost { .. }
             | FromHelper::Unplayable { .. }
     )
+}
+
+/// A provider's player inside an activity, where nobody pressed anything: it
+/// plays with the app's switch alone, since the engine never saw the press in
+/// the app that opened the activity. And the number it gives its page for not
+/// playing reaches the app.
+#[test]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
+fn a_player_in_an_activity_starts_by_itself_and_the_app_hears_why_it_does_not() {
+    let instance = Instance::start();
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/embed");
+    let launch = instance.launch(&instance.install_with(&package, "embed", &sdk()));
+    let provider = Provider::start(&page(
+        "",
+        &format!(
+            "{SOUND}
+             const tell = (event, info) => parent.postMessage(
+                 JSON.stringify({{ event, info, id: 'planted', channel: 'widget' }}), '*');
+             tell('infoDelivery', {{ currentTime: 1 }});
+             tell('onError', 150);
+             play(tone(1)).then(() => say('ready'));"
+        ),
+    ));
+    let host = "www.youtube.com";
+    let (rule, spki) = provider.at(host);
+    let mut switches = instance.switches();
+    switches[0] = switches[0].replace("MAP * ", &format!("{rule},MAP * "));
+    switches[1] = format!("{},{spki}", switches[1]);
+    let free = "autoplay-policy=no-user-gesture-required".to_owned();
+    for (more, wanted) in [
+        (None, "film refused NotAllowedError"),
+        (Some(free), "film plays"),
+    ] {
+        let mut switches = switches.clone();
+        switches.extend(more);
+        let mut run = Run::start("activity-embed", APP_SANDBOX, &switches).unwrap();
+        let (instance, launch) = (&instance, &launch);
+        run.relay = Some(Box::new(move |body| instance.relay(launch, body)));
+        size(&run, 640, 360);
+        run.send(ToHelper::Open(Open {
+            origin: ORIGIN.into(),
+            src: launch.src.clone(),
+            title: "Embed".into(),
+            embed_hosts: vec![host.into()],
+            locale: "pl".into(),
+            volume: 1.0,
+            ..Default::default()
+        }));
+        assert!(said(&mut run, "film ready"), "{:?}", run.said);
+        assert!(said(&mut run, wanted), "{wanted}: {:?}", run.said);
+        let why = FromHelper::Unplayable { code: 150 };
+        assert!(run.hears(PATIENCE, |e| *e == why), "{:?}", run.said);
+        run.send(ToHelper::Close);
+        run.wait(support::CLOSE, |e| *e == FromHelper::Closed);
+    }
 }
 
 /// Whether Windows lists a video of the engine's as what keeps the display

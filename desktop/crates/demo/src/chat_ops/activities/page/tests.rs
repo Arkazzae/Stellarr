@@ -1254,6 +1254,22 @@ fn a_reload_starts_the_page_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The press that opened an activity was in the app, where the engine does
+/// not see it: a browser would count it for the page.
+#[test]
+fn an_activity_may_play_before_anybody_pressed_anything_in_it() {
+    let dir = folder("autoplay");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    own(&mut c, handle, page(0));
+    loaded(&mut c);
+    let switches = setup(&c).watch.switches.lock().unwrap()[0].clone();
+    let plays = "autoplay-policy=no-user-gesture-required";
+    assert!(switches.iter().any(|s| s == plays), "{switches:?}");
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_log_has_what_went_wrong_in_a_page_and_nothing_of_anybodys() {
     let dir = folder("told");

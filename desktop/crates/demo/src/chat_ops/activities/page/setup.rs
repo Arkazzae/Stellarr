@@ -63,24 +63,27 @@ pub(super) fn sandbox() -> bool {
 /// needs no display (`ozone-platform=headless`), and a page composites on
 /// the processor (`disable-gpu-compositing`). WebGL keeps the software
 /// renderer for a machine whose GPU does not start
-/// (`enable-unsafe-swiftshader`). No switch keeps a page from stopping
-/// its pictures right after it opens; the helper's watchdog catches that.
+/// (`enable-unsafe-swiftshader`). A page may play at once: the person asked
+/// for it with a press the engine never hears of, since it was in the app,
+/// where a browser counts it for the page. No switch keeps a page from
+/// stopping its pictures right after it opens; the helper's watchdog catches
+/// that.
 pub(super) fn engine_switches() -> Vec<String> {
     let mut switches = vec![];
     if cfg!(target_os = "linux") {
         switches.push("ozone-platform=headless");
     }
-    switches.extend(["disable-gpu-compositing", "enable-unsafe-swiftshader"]);
+    switches.extend([
+        "disable-gpu-compositing",
+        "enable-unsafe-swiftshader",
+        "autoplay-policy=no-user-gesture-required",
+    ]);
     switches.into_iter().map(String::from).collect()
 }
 
-/// What a video provider's player adds: it starts by itself, since the
-/// person pressed play on its card, and its peer connections stay out of the
+/// What a video provider's player adds: its peer connections stay out of the
 /// person's own network as its other requests do.
-const PLAYER_SWITCHES: [&str; 2] = [
-    "autoplay-policy=no-user-gesture-required",
-    "enable-features=LocalNetworkAccessChecksWebRTC",
-];
+const PLAYER_SWITCH: &str = "enable-features=LocalNetworkAccessChecksWebRTC";
 
 /// What a package says of itself in `packaged` beside the app: `key=value`
 /// lines, of which the app reads `sandbox`: `required` (deb and rpm) or
@@ -262,7 +265,7 @@ impl Setup {
     pub(super) fn switches_for(&self, open: &Open) -> Vec<String> {
         let mut switches = self.switches.clone();
         if open.player {
-            switches.extend(PLAYER_SWITCHES.map(String::from));
+            switches.push(PLAYER_SWITCH.into());
         } else if let Some(key) = (self.pinned)(&open.origin) {
             switches.push(format!("ignore-certificate-errors-spki-list={key}"));
         }
@@ -443,7 +446,7 @@ impl Setup {
             runtime: OnceLock::new(),
             downloads: Some(dir.join("downloads")),
             sandbox: Sandbox::Off,
-            switches: vec![],
+            switches: engine_switches(),
             pinned: Arc::new(|_: &str| None),
             patience,
             log: None,
@@ -469,7 +472,7 @@ impl Setup {
         })
         .expect("a package with the engine")
     }
-    /// Only the real engine's tests, on Linux and macOS, pass switches.
+    /// Only the real engine's tests, on Linux and macOS, pass others.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn switches(&mut self, switches: Vec<String>) {
         self.switches = switches;

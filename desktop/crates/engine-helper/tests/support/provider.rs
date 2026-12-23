@@ -173,6 +173,12 @@ impl Provider {
         switches
     }
 
+    /// The engine's rule that sends a name to the provider, and the digest of
+    /// its key, for a page that is not a player's own.
+    pub fn at(&self, host: &str) -> (String, &str) {
+        (format!("MAP {host} 127.0.0.1:{}", self.port), &self.spki)
+    }
+
     /// The requests the provider got.
     pub fn seen(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
