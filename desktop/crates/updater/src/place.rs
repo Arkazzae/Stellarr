@@ -179,10 +179,12 @@ impl Place {
             Kind::AppImage | Kind::Mac => self.app.parent()?,
         };
         // macOS runs an app opened where it was downloaded from a hidden
-        // copy, and one opened in its disk image from there.
+        // copy, and one opened in its disk image from there, wherever that is
+        // mounted. No file is tried in an image: macOS may ask the person
+        // about the app that does.
         let mac = self.kind == Kind::Mac;
         let hidden = |part: std::path::Component| part.as_os_str() == "AppTranslocation";
-        if mac && self.app.components().any(hidden) {
+        if mac && (self.app.components().any(hidden) || read_only(folder)) {
             return Some(Reason::Moved);
         }
         match writable(folder) {
@@ -464,6 +466,12 @@ mod tests {
                 Some(Reason::NoPrompt)
             );
         }
+        // The system's own disk is as closed as an image is.
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            place(Kind::Mac, "/System/Applications/Stellarr.app").obstacle(),
+            Some(Reason::Moved)
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
