@@ -1,10 +1,10 @@
 version: 2
 
-# Every ecosystem updates weekly. Minor and patch updates share one pull request
-# per ecosystem; major updates get their own. Version updates wait five days
-# after a release (security updates are not delayed). The commit prefix keeps the
-# pull request titles, which become the squash commit subjects, in the
-# repository's commit format.
+# Only security updates open pull requests. The limit of 0 turns the weekly
+# version updates off: those are made by hand on dev, about once a month and
+# five days after a release at the earliest. The commit prefix keeps the pull
+# request titles, which become the squash commit subjects, in the repository's
+# commit format.
 updates:
   - package-ecosystem: cargo
     directories:
@@ -14,14 +14,7 @@ updates:
       - /init/installer
     schedule:
       interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    cooldown:
-      default-days: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: build(deps)
 
@@ -31,14 +24,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    cooldown:
-      default-days: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: build(deps)
     # typescript-eslint, which the lint runs on, supports TypeScript below 6.1
@@ -55,14 +41,7 @@ updates:
       - /media/smoke
     schedule:
       interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    cooldown:
-      default-days: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: build(deps)
 
@@ -70,14 +49,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    cooldown:
-      default-days: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: build(deps)
 
@@ -85,13 +57,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    cooldown:
-      default-days: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: build(deps)
