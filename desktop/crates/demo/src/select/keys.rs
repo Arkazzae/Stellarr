@@ -1,8 +1,10 @@
-//! The arrows, Home and End with Shift carry on what is selected, as a
-//! browser's do on a page: the end that moves goes by letters, words and
-//! lines, out of one message into the next, and the list scrolls to it.
+//! The arrows, Home, End, Page Up and Page Down with Shift carry on what is
+//! selected, as a browser's do on a page: the end that moves goes by letters,
+//! words, lines and pages, out of one message into the next, and the list
+//! scrolls to it.
 use super::*;
 use crate::inline::select::{Span, Strip};
+use crate::smooth::page_step;
 use stellarr_ui::input::System;
 
 impl Page<'_> {
@@ -87,6 +89,7 @@ impl Page<'_> {
             Key::Far(Far::WordLeft | Far::WordRight) => self.beside((i, at), back, Some(system)),
             Key::Far(Far::Top) => self.all()?.start,
             Key::Far(Far::Bottom) => self.all()?.end,
+            Key::PageUp | Key::PageDown => return self.page_beside((i, at), back, along),
             _ if !key.by_line() || key.erases() => return None,
             _ => {
                 let spans = self.spans(i);
@@ -136,17 +139,55 @@ impl Page<'_> {
         let last = if back { self.spans(j).len() } else { 1 };
         Some((j, last.checked_sub(1)?))
     }
-    /// How far the page has to scroll for the line with a place to be seen.
-    fn off(&self, (i, at): Spot) -> Option<i32> {
-        let top = match self {
+    /// The place a page on from another, as far `along` its line. As in
+    /// Chrome that is the last line whose middle a page of the view reaches,
+    /// and none when the next one is further, past a tall picture.
+    fn page_beside(
+        &self,
+        (i, at): Spot,
+        back: bool,
+        along: Option<i32>,
+    ) -> Option<(Spot, Option<i32>)> {
+        let middle = |i, line: &Span| self.words_top(i) + line.y + line.height as i32 / 2;
+        let mut spans = self.spans(i);
+        let (mut row, mut n) = (i, line_of(&spans, at));
+        let from = middle(row, spans.get(n)?);
+        let along = match along {
+            Some(x) => x,
+            None => self.on_line(i, n, |strip| strip.along(at.byte))?,
+        };
+        let page = page_step(self.view().height);
+        let mut last = None;
+        while let Some((j, k)) = self.line_beside(row, &spans, n, back, false) {
+            if j != row {
+                spans = self.spans(j)
+            }
+            (row, n) = (j, k);
+            let gone = (middle(row, spans.get(n)?) - from).abs();
+            if i64::from(gone) > page {
+                let (j, k) = last?;
+                let to = self.on_line(j, k, |strip| strip.at_along(along))?;
+                return Some(((j, to), Some(along)));
+            }
+            last = Some((row, n));
+        }
+        let all = self.all()?;
+        Some((if back { all.start } else { all.end }, Some(along)))
+    }
+    /// Where the words of row `i` start in the window.
+    fn words_top(&self, i: usize) -> i32 {
+        match self {
             Page::List(list) => list.row_top(i),
             Page::Card(card) => card.top,
-        };
+        }
+    }
+    /// How far the page has to scroll for the line with a place to be seen.
+    fn off(&self, (i, at): Spot) -> Option<i32> {
         let spans = self.spans(i);
         let line = spans.get(line_of(&spans, at))?;
-        let view = self.view();
+        let (view, top) = (self.view(), self.words_top(i) + line.y);
         let tall = line.height as i32;
-        Some(into_view(view.y, view.height as i32, top + line.y, tall))
+        Some(into_view(view.y, view.height as i32, top, tall))
     }
 }
 /// The line that a place is on, by its number.
@@ -156,7 +197,7 @@ fn line_of(spans: &[Span], at: At) -> usize {
 }
 /// Whether the key goes towards the start of the words.
 fn leads_back(key: Key) -> bool {
-    matches!(key.near(), Key::Left | Key::Up | Key::Home)
+    matches!(key.near(), Key::Left | Key::Up | Key::Home | Key::PageUp)
 }
 
 impl ChatScene {
@@ -180,18 +221,22 @@ impl ChatScene {
         };
         !field && (s.keyed || self.pick_chosen(s.list).is_some())
     }
-    /// An arrow, Home or End with Shift carries on what is selected.
+    /// An arrow, Home, End, Page Up or Page Down with Shift carries on what
+    /// is selected.
     pub(crate) fn pick_extend(&mut self, event: &Event) -> bool {
         self.pick_extend_as(event, System::HERE)
     }
     pub(super) fn pick_extend_as(&mut self, event: &Event, system: System) -> bool {
-        let Event::Extend(key) = event else {
-            return false;
+        let key = match event {
+            Event::Extend(key) => *key,
+            // They come as without Shift, since no field takes them.
+            Event::Key(key @ (Key::PageUp | Key::PageDown)) if self.picked.shift => *key,
+            _ => return false,
         };
         if !self.pick_has_keys() {
             return false;
         }
-        let Some((selection, off)) = self.pick_led(*key, system) else {
+        let Some((selection, off)) = self.pick_led(key, system) else {
             return false;
         };
         let list = selection.list;

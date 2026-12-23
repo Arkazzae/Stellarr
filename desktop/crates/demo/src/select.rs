@@ -1,7 +1,8 @@
 //! Selecting the words of messages and of a profile card with the mouse and
 //! copying them, as a browser does on the web's page: by letters, by words
 //! after a double click, by lines after a triple one, over one message or
-//! several. The arrow keys with Shift carry on what is selected.
+//! several. The arrow keys and the page keys with Shift carry on what is
+//! selected.
 //!
 //! What is selected hangs on messages and places in their words, never on
 //! places in the window, so it stays put while the list scrolls or grows. It

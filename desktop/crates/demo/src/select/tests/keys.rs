@@ -165,6 +165,50 @@ fn an_arrow_goes_over_every_line_that_wrapping_makes() {
 }
 
 #[test]
+fn a_page_key_goes_as_many_lines_on_as_a_page_of_the_view_holds() {
+    use Key::{PageDown, PageUp};
+    let texts: Vec<String> = (0..60).map(|i| format!("Linia {i}")).collect();
+    let messages: Vec<_> = texts.iter().map(|text| ("Ola", &**text)).collect();
+    let mut c = chat(900, 500, &messages);
+    c.scroll_by(-10_000);
+    // From one message, the last whose line is no more than a page below.
+    let reach = |c: &ChatScene, from: usize| {
+        let words = c.pick_words(List::Front).unwrap();
+        let page = crate::smooth::page_step(words.view.height);
+        let far = |i: &usize| i64::from(words.row_top(*i) - words.row_top(from)) <= page;
+        (from..60).take_while(far).last().unwrap()
+    };
+    let through = |c: &mut ChatScene| copied(c).unwrap().lines().count() - 1;
+    let ends = ((2, "Linia", 0), (2, "Linia", 5));
+    dragged(&mut c, ends).unwrap();
+    let (first, now) = (reach(&c, 2), c.picked.now);
+    assert!(first > 3 && first < 30);
+    // Alone it scrolls, with Shift it takes the lines and shows the last.
+    c.event(Event::Key(PageDown), now);
+    assert_eq!(copied(&mut c).as_deref(), Some("Linia"));
+    c.hold_shift(true);
+    c.event(Event::Key(PageDown), now);
+    assert_eq!(2 + through(&mut c), first);
+    c.event(Event::Key(PageDown), now);
+    let second = reach(&c, first);
+    assert_eq!(2 + through(&mut c), second);
+    let words = c.pick_words(List::Front).unwrap();
+    assert!(words.view.contains(words.left, words.row_top(second)));
+    // As far along each line as it was, so back it ends where it began.
+    c.event(Event::Key(PageUp), now);
+    assert_eq!(2 + through(&mut c), first);
+    c.event(Event::Key(PageUp), now);
+    assert_eq!(copied(&mut c).as_deref(), Some("Linia"));
+    // Past either end it takes the rest.
+    c.event(Event::Key(PageUp), now);
+    assert_eq!(copied(&mut c).as_deref(), Some("Linia 0\nLinia 1\n"));
+    for _ in 0..30 {
+        c.event(Event::Key(PageDown), now);
+    }
+    assert!(copied(&mut c).unwrap().ends_with("\nLinia 59"));
+}
+
+#[test]
 fn the_list_scrolls_to_the_end_that_moves() {
     let mut c = chat(900, 400, &LAB);
     c.scroll_by(-10_000);
