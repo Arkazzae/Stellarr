@@ -395,7 +395,7 @@ Choose the gear beside your account at the bottom of either rail. The panes stan
 - **Dźwięki** sets your own join sound, which **Posłuchaj** plays, the sounds of people joining and leaving, and the soundboard volume.
 - **Głos i wideo** works in a call and outside one: the microphone, speakers and camera, voice activity or push to talk with its key, sensitivity, gain, gate, noise reduction, echo, automatic gain, quality, the playback profile and equaliser, and **Przywróć domyślne**. Its checks show the microphone's level, play a test sound and show the camera's picture; the microphone and the camera close when you leave the pane, hide the window or join a call.
 - **Skróty klawiszowe** records a call's shortcuts: select a shortcut's keys and press the new ones. Escape keeps the old ones and Backspace clears them. **Poza oknem Stellarr** sets which of them [work in other programs](#shortcuts).
-- **Zaawansowane** sets whether the app starts with the system; this applies to the installation, not the account. On macOS it works once the app is in **Applications**. **Tryb dewelopera** adds **Kopiuj identyfikator** to menus. **O aplikacji** says the app's version and where its log is, and **Zapisz logi…** saves [one file to send](#errors-and-the-log) when something does not work.
+- **Zaawansowane** sets whether the app starts with the system; this applies to the installation, not the account. On macOS it works once the app is in **Applications**. **Tryb dewelopera** adds **Kopiuj identyfikator** to menus. **O aplikacji** says the app's version, whether there is [a new one](#new-versions) and where the log is, and **Zapisz logi…** saves [one file to send](#errors-and-the-log) when something does not work.
 
 The avatar can be up to 4 MiB and the banner up to 8 MiB. A banner, and an avatar sent with **Zachowaj oryginalną animację**, keep the original file, so strip location data before uploading.
 
@@ -454,6 +454,24 @@ Open **Integracje → Boty** to review installations, bot versions, operators an
 
 **Przekaż serwer** in **Przegląd** grants control to another member. On the instance server this includes control of the instance. **Usuń serwer** permanently removes the server's contents, and only after you type its name. The API protects the instance server from deletion. Leave calls first. Both operations clear the local history of the server and reload the available channels. You may need to sign in again with a second step.
 
+## New versions
+
+The app looks for its own new versions, brings them in the background and says so when one is ready, in a row at the foot of the channel list and of the private messages: **Uruchom ponownie**. A press closes the app and opens the new version, signed in as before and with what you had typed. During a call, a recording, an upload or an activity, or with text this device cannot keep, it first says what a restart would cut off. The cross puts the row away until the next start. The sign-in pages have the same line at their foot.
+
+What happens then depends on the package:
+
+- **Windows and the AppImage:** without a press, the next ordinary start opens the new version. An AppImage keeps its file name and its place, which has to be a folder you can write to.
+- **macOS:** only at a press, because macOS then asks for your Mac's password before Stellarr can read the saved sign-in. It asks for the microphone, the camera and the screen again too, but the way through **Privacy & Security** is not needed. The app has to be in **Applications**, not in the disk image or in the downloads folder.
+- **deb and rpm:** **Zainstaluj wersję…** and the administrator's password, which the system asks for. Then the app starts again. Should the package manager refuse the version, the row opens its page instead, to install it by hand.
+
+If the new version does not start, the one before comes back by itself, says so, and leaves that version alone. With the deb and the rpm the app then opens the page of the version before, to install by hand.
+
+**Ustawienia użytkownika → Zaawansowane → O aplikacji** shows how far a version is, when the app last looked and why something did not work, with a button to look, to try again or to open the version's page. A build you made yourself only says that there is a new version. A download waits while you are in a call and goes on where it broke off. On a connection the system calls metered nothing is downloaded until you press. The packages have about 140 to 220 MB, and an update takes about 600 MB of free space until it is done.
+
+**Aktualizuj automatycznie** in the same place switches this off. The app then asks nobody by itself, not even whether there is a new version. **Sprawdź aktualizacje** still looks when you press it, and the row then offers the download.
+
+The app looks half a minute after it starts and every six hours, on GitHub, where its releases are. Your Stellarr server neither hears of it nor decides anything. GitHub sees your network address, as it does when you open a release's page, and that the request comes from Stellarr's app; the request holds no name, no server, no version and no identifier. A new version is taken only with the signature of the project's key, whose public half is in the app, and never when it is older than the one you have.
+
 ## Errors and the log
 
 If the connection stops on an error inside the app, the account screens say **Połączenie przerwał błąd aplikacji** and offer **Połącz ponownie**. It reconnects to the same server with the session kept on this device, or asks the server what it offers. **Zmień** at the foot goes back to the address. If the app itself has to stop, a dialog says why and names the log. On Linux the dialog needs zenity; without it the reason goes only to the log and the standard error.
@@ -499,7 +517,7 @@ Settings go to a `stellarr` folder under `%APPDATA%` on Windows, `~/Library/Appl
 | `recent-reactions` | The emoji used last, for each server address |
 | `server-notices` | The versions the notice about an older server was closed for, for each server address |
 
-Sealed files go to `stellarr` under `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, or `$XDG_DATA_HOME` or `~/.local/share` on Linux: the account's [encryption keys](direct-security.md#keys-kept-on-this-device) and the safety-code record, a kept [session](direct-security.md#sessions-kept-on-this-device) and the mark of a remembered device, and [drafts](direct-security.md#drafts-kept-on-this-device) with their files. The log goes to its own folder, named above, where the lock that keeps one copy running also sits on Linux when `$XDG_RUNTIME_DIR` is unset. Turning on start with the system adds an autostart entry, on macOS a login item.
+Sealed files go to `stellarr` under `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, or `$XDG_DATA_HOME` or `~/.local/share` on Linux: the account's [encryption keys](direct-security.md#keys-kept-on-this-device) and the safety-code record, a kept [session](direct-security.md#sessions-kept-on-this-device) and the mark of a remembered device, and [drafts](direct-security.md#drafts-kept-on-this-device) with their files. `updates` there, which is not sealed, holds whether the app looks for new versions, when it last did, and a version on its way. The log goes to its own folder, named above, where the lock that keeps one copy running also sits on Linux when `$XDG_RUNTIME_DIR` is unset. Turning on start with the system adds an autostart entry, on macOS a login item.
 
 Channel history stays in memory unless you set `STELLARR_CACHE_DIR`, which keeps it on disk as **plaintext**. Choose a dedicated private directory. Files can contain author details, text, quotes, IDs, reactions, polls, link and attachment metadata and sync cursors. They exclude passwords, session cookies, drafts and private conversations. Restoration follows sign-in and an access check.
 

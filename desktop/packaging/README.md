@@ -2,6 +2,8 @@
 
 ## Install a release
 
+Install the app once by hand; from 0.2.0 on it [brings its new versions itself](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/docs/guide.md#new-versions).
+
 Releases are on the [Releases page](https://github.com/Arkazzae/Stellarr/releases) under `desktop-vX.Y.Z` tags, the first being `desktop-v0.1.0`. Each has a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP, a disk image for macOS from `desktop-v0.1.1` on, the sources of the FFmpeg they carry and of the AppImage's libfuse, and `SHA256SUMS`. The disk image is for Macs with Apple silicon; the other five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/docs/guide.md) covers sign-in, controls and optional plaintext storage.
 
 The AppImage, the Windows packages and the disk image are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
@@ -54,7 +56,7 @@ sudo zypper install ./stellarr-desktop-0.1.1-1.x86_64.rpm   # openSUSE
 
 A release without `stellarr-packages.asc` has an unsigned rpm. Once its digest matches, install it with `sudo dnf install --nogpgcheck ./…` or `sudo zypper install --allow-unsigned-rpm ./…`.
 
-A newer version installs the same way over the old one. `sudo apt purge stellarr-desktop`, `sudo dnf remove stellarr-desktop` or `sudo zypper remove stellarr-desktop` removes it; your settings and keys in your home folder stay.
+The app installs its new versions through [`stellarr-install-update`](../crates/updater/src/stellarr-install-update.rs), which the system starts as root once you gave it an administrator's password, and which takes nothing but a newer package with the project's signature. That needs `pkexec` and, in a bare window manager, a polkit agent to ask for the password. A newer package also installs by hand the same way over the old one. On a system that keeps `/usr` from being written to, the app only tells you of a new version and offers its page. It does the same when the package manager refuses a version that the app brought, as it does with the rpm when that version needs a package you do not have. The app's program hands the file to `rpm` alone, because telling `dnf` or `zypper` to do without a packager's signature would mean every package they fetch along with it. `dnf` and `zypper` bring what is missing. `sudo apt purge stellarr-desktop`, `sudo dnf remove stellarr-desktop` or `sudo zypper remove stellarr-desktop` removes it; your settings and keys in your home folder stay.
 
 The app lives in `/usr/lib/stellarr`, with the browser engine for activities and FFmpeg for video beside it. Activities run the engine in its own sandbox, which needs user namespaces. Ubuntu 24.04 and later restrict those with AppArmor, so the package installs a profile, `/etc/apparmor.d/stellarr-engine-helper`, that lets only the engine's helper create them. Older AppArmor, as on Ubuntu 22.04 and Debian 12, cannot read that profile and does not restrict user namespaces, so the package leaves it out there; an upgrade to a newer AppArmor installs it then. The package carries no setuid sandbox helper: where an administrator has turned user namespaces off, activities do not start and YouTube videos open in the browser.
 
@@ -71,9 +73,11 @@ Get-Content .\SHA256SUMS
 
 The packages are not signed, so Microsoft Defender SmartScreen can stop the installer, or `stellarr-desktop.exe` from the portable archive, with **Windows protected your PC**. Run the file only after its digest matches. Then choose **More info**, check that **App** names the file you downloaded and **Publisher** reads **Unknown publisher**, and choose **Run anyway**.
 
-The installer needs no administrator rights. It installs for the current user into `%LOCALAPPDATA%\Programs\Stellarr Desktop` and adds Stellarr Desktop to Start. Close the app before installing a newer version over it; the installer waits for it and asks you to close it if it keeps running. Remove the app through Windows Settings under Apps. The uninstaller keeps your settings in `%APPDATA%\stellarr` and the data in `%LOCALAPPDATA%\stellarr`, including the encryption keys kept on this computer, unless you tick **My settings and encryption keys**. A silent uninstall with `/S` removes them only when you add `/REMOVEDATA`. Removing them also removes the trusted certificates, the language choice and the log.
+The installer needs no administrator rights. It installs for the current user into `%LOCALAPPDATA%\Programs\Stellarr Desktop` and adds Stellarr Desktop to Start. To install a newer version by hand over it, close the app first; the installer waits for it and asks you to close it if it keeps running. Remove the app through Windows Settings under Apps. The uninstaller keeps your settings in `%APPDATA%\stellarr` and the data in `%LOCALAPPDATA%\stellarr`, including the encryption keys kept on this computer, unless you tick **My settings and encryption keys**. A silent uninstall with `/S` removes them only when you add `/REMOVEDATA`. Removing them also removes the trusted certificates, the language choice and the log.
 
-For the portable archive, extract all files and run `stellarr-desktop.exe`.
+For the portable archive, extract all files and run `stellarr-desktop.exe`. Its new versions take the place of these files alone; what else is in the folder stays.
+
+A new version takes the old one's place file by file, `stellarr-desktop.exe` last. If the computer goes off meanwhile, the old version undoes it at the next start. Only between the two renames of that last file is there no `stellarr-desktop.exe`: if Stellarr is gone after a power cut, run the installer again, or extract the ZIP into the same folder. Your settings and keys are elsewhere and stay.
 
 Activities run the browser engine in Chromium's sandbox. `stellarr-engine-helper.exe` is CEF's start-up program: it sets the sandbox up and then loads `stellarr-engine-helper.dll` from its own folder, so keep it, that DLL and `chrome_elf.dll` beside `stellarr-desktop.exe`, with the `engine` folder. The processes that run page code have **Untrusted** integrity and a restricted token, and the GPU process has **Low**; the engine's main process and its network process run outside the sandbox, as in Chromium's defaults. To see it, add the **Integrity Level** column in Sysinternals Process Explorer (**View** > **Select Columns**) and expand `stellarr-desktop.exe`: the `stellarr-engine-helper.exe` processes with `--type=renderer` on their command line draw the pages. Task Manager names the engine's processes **CEF Bootstrap Application**. The helper stops at start-up when its full path is 260 characters or longer, so extract the portable archive to a short path.
 
@@ -95,9 +99,9 @@ The app has no Apple developer's signature, so the first time macOS says that it
 3. Beside the line that says Stellarr was blocked, choose **Open Anyway**. The button is there for about an hour after you tried to open the app.
 4. Confirm with your password or Touch ID, and choose **Open Anyway** once more.
 
-After that Stellarr opens like any other app, until the next version.
+After that Stellarr opens like any other app, also after it brought itself a new version. To put one there by hand, quit Stellarr, drag the new version onto **Applications**, choose **Replace** and open it through **Privacy & Security** again.
 
-To update, quit Stellarr, drag the new version onto **Applications**, choose **Replace** and open it through **Privacy & Security** again. macOS cannot tell that a new version comes from the same people as the last one, so it treats it as another app:
+macOS cannot tell that a new version comes from the same people as the last one, so it treats it as another app:
 
 - It asks for your login password once, because Stellarr wants to read its key in your keychain. Choose **Always Allow**. If you refuse, you have to sign in again, and to enter your recovery code for encrypted conversations.
 - It asks again for the microphone, the camera and the screen. If the screen stays black or a camera is refused although Stellarr is switched on in **Privacy & Security**, take Stellarr off that list with **−** and share again.
@@ -151,7 +155,7 @@ export OPUS_NO_PKG=1
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo clean -p audiopus_sys --locked
 cargo clean -p audiopus_sys --locked --profile ship
-cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor
+cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor -p stellarr-updater
 bash packaging/appimage.sh
 chmod +x target/dist/Stellarr-x86_64.AppImage
 target/dist/Stellarr-x86_64.AppImage --smoke-test
@@ -170,13 +174,15 @@ The script includes the Linux `stellarr-monitor` helper when present next to the
 
 Launch without `--smoke-test` to sign in. When FUSE is unavailable, pass `--appimage-extract-and-run` before any application arguments. The AppImage uses the host's glibc, X11 or Wayland libraries, keyboard support and graphics driver. Build on the oldest distribution you intend to support. CI runs the packaged smoke test under Xvfb with Mesa.
 
-The deb and the rpm come from the same files with [`linux/packages.sh`](linux/packages.sh), which drives `dpkg-deb` and `rpmbuild` (on Ubuntu, `sudo apt-get install rpm`). It takes `stellarr-desktop` and `stellarr-monitor` from `target/ship/` and, beside them, `stellarr-engine-helper`, the engine pack in `engine/`, `ffmpeg` and the generated licence texts in `licences/`, and installs them all to `/usr/lib/stellarr`. A missing helper, engine or FFmpeg is a warning, or an error with `STELLARR_PACKAGES_COMPLETE=1`, as for a release. It refuses a `chrome-sandbox`, any setuid file and any file with debug information.
+The deb and the rpm come from the same files with [`linux/packages.sh`](linux/packages.sh), which drives `dpkg-deb` and `rpmbuild` (on Ubuntu, `sudo apt-get install rpm`). It takes `stellarr-desktop`, `stellarr-monitor` and `stellarr-install-update` from `target/ship/` and, beside them, `stellarr-engine-helper`, the engine pack in `engine/`, `ffmpeg` and the generated licence texts in `licences/`, and installs them all to `/usr/lib/stellarr`. A missing helper, engine or FFmpeg is a warning, or an error with `STELLARR_PACKAGES_COMPLETE=1`, as for a release. It refuses a `chrome-sandbox`, any setuid file and any file with debug information.
 
 ```sh
 bash packaging/linux/packages.sh
 ```
 
 The script reads what each file links with `readelf` and turns it into the deb's `Depends` through [`linux/needed.txt`](linux/needed.txt), and into the rpm's library requirements directly; a library missing from that table fails the build. [`linux/relations.txt`](linux/relations.txt) adds what the app opens at run time and what it uses when present. The rpm claims none of the libraries it carries. The AppArmor profile and the scripts that install it only where it parses are in [`linux/apparmor/`](linux/apparmor/). In CI, [`linux/install-test.sh`](linux/install-test.sh) installs the packages on each system above, checks the files, the profile and every linked library, runs the smoke test as an ordinary user and removes them again.
+
+The app knows its package by the file `packaged` beside its executable, `Contents/Resources/packaged` in the bundle on macOS, which each script writes. A build without one says that there is a new version and leaves it to you.
 
 ### Windows
 
@@ -198,7 +204,7 @@ The two middle lines add the activity engine and need Node.js; without them the 
 
 CEF's start-up program loads the helper's DLL and `chrome_elf.dll` only when all three files are unsigned, or all carry valid signatures with the same certificate. A signed release must therefore sign `stellarr-engine-helper.exe`, `stellarr-engine-helper.dll` and `chrome_elf.dll` with one certificate, which means signing CEF's own `chrome_elf.dll` too. `desktop-release.yml` signs no Windows file yet.
 
-Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI builds the packages in [`desktop-packages.yml`](../../.github/workflows/desktop-packages.yml). CI builds FFmpeg once per run in [`desktop-ffmpeg.yml`](../../.github/workflows/desktop-ffmpeg.yml), cached by the hash of `ffmpeg.sh`; the tests and every package job for Windows and Linux take it from there, and a release builds it afresh. Before packaging, the job lists the executable's imports with `dumpbin /dependents` and fails if it imports `vcruntime` or `msvcp`. [`.cargo/config.toml`](../.cargo/config.toml) links the C runtime statically; a `RUSTFLAGS` variable replaces that setting, so leave it unset for release builds. After packaging, CI runs `packaging/windows-test.ps1`. The script checks the executable's icon, version and manifest and the ZIP, installs silently, runs the installed app's smoke test with DirectX 12, tries an update while the app runs, uninstalls with and without `/REMOVEDATA` and runs the smoke test once more on the backend the app picks itself. It installs for the current user, so run it only on a test machine.
+Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI builds the packages in [`desktop-packages.yml`](../../.github/workflows/desktop-packages.yml). CI builds FFmpeg once per run in [`desktop-ffmpeg.yml`](../../.github/workflows/desktop-ffmpeg.yml), cached by the hash of `ffmpeg.sh`; the tests and every package job for Windows and Linux take it from there, and a release builds it afresh. Before packaging, the job lists the executable's imports with `dumpbin /dependents` and fails if it imports `vcruntime` or `msvcp`. [`.cargo/config.toml`](../.cargo/config.toml) links the C runtime statically; a `RUSTFLAGS` variable replaces that setting, so leave it unset for release builds. After packaging, CI runs `packaging/windows-test.ps1`. The script checks the executable's icon, version and manifest and the ZIP, installs silently, runs the installed app's smoke test with DirectX 12, tries to install while the app runs, unpacks beside it with `/PREPARE` as the app does for its next version, uninstalls with and without `/REMOVEDATA` and runs the smoke test once more on the backend the app picks itself. It installs for the current user, so run it only on a test machine.
 
 With the engine, `windows-test.ps1` also checks that the helper is CEF's bootstrap and that the three helper files in the ZIP and the installation are the ones built. The job then checks that the helper's DLL imports no Visual C++ runtime and starts the engine of the installed app and of the portable ZIP as the app does, in its sandbox. It checks the start and the first picture, that every process that draws a page runs at **Low** or **Untrusted** integrity with a restricted token, and that no engine process outlives a killed app. With the installed app it also runs activities against a disposable instance of the API the workflow builds: the page's bridge to the app, sound, keys with their place and text composition, downloads, and what no page may reach. To run the sandbox tests against a folder of your own:
 
@@ -238,6 +244,10 @@ The activity engine is an application of its own inside the app, `Contents/Frame
 
 `bash packaging/macos/check.sh` looks the disk image over as a download: with the mark a browser leaves on it, it checks the signature, the version, what each file links to, the texts and licences, and starts the activity engine and the app's smoke test from the mounted image. When the app's start fails, `target/failed-start/` holds what the app wrote, where it hung or macOS's crash report. CI does this in [`desktop-macos-package.yml`](../../.github/workflows/desktop-macos-package.yml) on macOS 26, where it builds FFmpeg and the app, and on macOS 15; there a failed start leaves its files, with a picture of the screen, in the artifact `Failed-start-macos-26` or `Failed-start-macos-15`.
 
+## Rehearse an update
+
+Every run of the package jobs lets an older version update itself to the very packages it built: installed on Windows and from the portable ZIP, as an AppImage, as deb and rpm on each system above, and on macOS. The older one is version 0.0.1 of the same code, built with the cargo feature `rehearsal`. It asks a server on its own machine, [`tools/update-rehearsal.mjs`](../tools/update-rehearsal.mjs), trusts a key made in that run and presses its own buttons; all three are written into it when it is compiled. The packages people get are searched for the mark that such a build has. [`linux/update-test.sh`](linux/update-test.sh), [`windows-update-test.ps1`](windows-update-test.ps1) and [`macos/update-test.sh`](macos/update-test.sh) check that the new version runs, that the person's files are as they were, that a version which ends as soon as it is opened gives way to the one before and is not tried again, and that a wrong signature, a changed byte, a download that breaks off, an older version, a full disk, no network and a folder of somebody else's end as they should.
+
 ## Release a version
 
 A release goes out under a new `desktop-vX.Y.Z` tag. The first is `desktop-v0.1.0`. Files of a published release are never uploaded again: a fix goes out as a new version under a new tag.
@@ -251,9 +261,9 @@ A release goes out under a new `desktop-vX.Y.Z` tag. The first is `desktop-v0.1.
    git push origin desktop-vX.Y.Z
    ```
 
-The tag starts [`desktop-release.yml`](../../.github/workflows/desktop-release.yml). It checks that every crate and the notes match the tag, builds and tests the packages from scratch as CI does, signs the rpm when the signing key is set, writes and signs `SHA256SUMS`, records where each package was built, and opens a **draft** release with the five packages, the FFmpeg and libfuse sources, `SHA256SUMS` and, when signed, `SHA256SUMS.asc` and `stellarr-packages.asc`. Nothing is public until you read the draft and publish it on the Releases page. The draft is not marked as the latest release, so the server release keeps that label unless you choose otherwise when publishing.
+The tag starts [`desktop-release.yml`](../../.github/workflows/desktop-release.yml). It checks that every crate and the notes match the tag, builds and tests the packages from scratch as CI does, signs the rpm when the signing key is set, writes and signs `SHA256SUMS`, records where each package was built, and opens a **draft** release with the five packages, the FFmpeg and libfuse sources, `SHA256SUMS` and, when signed, `SHA256SUMS.asc` and `stellarr-packages.asc`. With [the updates' key](#the-updates-key) there is `stellarr-desktop-update.json` too, by which the apps find the version. **Publishing the draft is what tells them**: within some six hours every running app looks and downloads it. Deleting a release takes the word back for those who do not have it yet. Nothing is public until you read the draft and publish it on the Releases page. The draft is not marked as the latest release, so the server release keeps that label unless you choose otherwise when publishing.
 
-The disk image for macOS is built from the same tag beside them and joins the draft when it is ready, with `SHA256SUMS` written and signed anew. No other package waits for it, because GitHub does not always have a Mac free. [`desktop-macos-again.yml`](../../.github/workflows/desktop-macos-again.yml) asks for one again, six times in all. If the draft still lacks `Stellarr-arm64.dmg` after that, open the tag's run on the Actions tab and choose **Re-run failed jobs**, as often as it takes. That builds the same commit and works until you publish the draft; a published release keeps its files. Before you publish, check that the disk image is in the draft.
+The disk image for macOS is built from the same tag beside them and joins the draft when it is ready, with `SHA256SUMS` and `stellarr-desktop-update.json` written and signed anew. No other package waits for it, because GitHub does not always have a Mac free. [`desktop-macos-again.yml`](../../.github/workflows/desktop-macos-again.yml) asks for one again, six times in all. If the draft still lacks `Stellarr-arm64.dmg` after that, open the tag's run on the Actions tab and choose **Re-run failed jobs**, as often as it takes. That builds the same commit and works until you publish the draft; a published release keeps its files. Before you publish, check that the disk image is in the draft. An app on a Mac is told of no version that came without one.
 
 If the tag already has a release, a draft included, the workflow stops without touching it. To redo a draft that was never published, delete the draft, which leaves the tag, and re-run the tag's workflow run from the Actions tab. A published release stays as it is: raise the versions and tag again.
 
@@ -265,9 +275,29 @@ sha256sum --check SHA256SUMS
 
 To go through a release without making one, push the commit to `desktop/release-rehearsal`. The same workflow builds every package for the version the crates have and leaves what the draft would hold as artifacts of the run: `rehearsed-release` and, with the disk image, `rehearsed-release-with-macos`. It opens no draft and records nothing.
 
+### The updates' key
+
+An app takes a new version only when a key it was built with signed what the release says of it. The owner of the repository makes that key once, on their own computer, with Node.js and the [GitHub CLI](https://cli.github.com/) signed in as an administrator:
+
+```sh
+node desktop/tools/update-key.mjs
+```
+
+It says what it will do and asks. Then it makes two keys. The secret half of the first goes straight into the secret `STELLARR_UPDATE_KEY` of the environment `desktop-release`, which it makes and which only runs of `desktop-v*` tags may use. The secret half of the second, the spare, goes to a file in your home folder: put it into a password manager and delete the file. The public halves go to [`crates/updater/keys.txt`](../crates/updater/keys.txt); commit that. Neither secret is shown. Until `keys.txt` has a key, the app does not look for new versions at all.
+
+If the first key is lost or leaks, sign with the spare. This makes a new pair, and signs the next release with the old spare as well, so that the apps out there believe it and get the new keys with it:
+
+```sh
+node desktop/tools/update-key.mjs --replace <file with the spare key>
+```
+
+Release a version soon after. An app that skips it, because it was not started in all that time, still knows the spare, which signs every release until the next change of keys. Without both keys nobody can be told of a new version any more, and everybody installs the next one by hand.
+
+The signature does not protect from whoever can push a `desktop-v*` tag to the repository: the workflow signs what the tag holds.
+
 ### The signing key
 
-The rpm and `SHA256SUMS` are signed with one OpenPGP key, RSA 4096, which the owner makes and keeps. Without it, releases go out unsigned with a warning; with it, a signing failure fails the release. Make it once, on your own computer with GnuPG:
+The rpm and `SHA256SUMS` are signed with one OpenPGP key, another one than that of the updates, RSA 4096, which the owner makes and keeps. Without it, releases go out unsigned with a warning; with it, a signing failure fails the release. Make it once, on your own computer with GnuPG:
 
 ```sh
 gpg --quick-generate-key 'Stellarr packages <packages@stellarr.online>' rsa4096 sign 2y
