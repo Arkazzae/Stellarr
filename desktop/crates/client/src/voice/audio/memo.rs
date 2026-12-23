@@ -564,6 +564,33 @@ fn a_ring_let_go_of_leaves_the_speaker() {
     }
 }
 
+/// A recording of `seconds`, in each of which another tone sounds: 400 Hz in
+/// the first and 20 more in every next one.
+#[cfg(test)]
+pub(crate) fn scale(seconds: usize) -> Vec<u8> {
+    let mut recorder = Recorder::new().unwrap();
+    for i in 0..seconds * 50 {
+        let hz = (400 + 20 * (i / 50)) as f64;
+        let mut frame = [0.; N];
+        for (n, x) in frame.iter_mut().enumerate() {
+            let t = (i % 50 * N + n) as f64 / 48_000.;
+            *x = (0.3 * (std::f64::consts::TAU * hz * t).sin()) as f32;
+        }
+        recorder.push(&frame).unwrap();
+    }
+    recorder.finish().unwrap().bytes.to_vec()
+}
+
+/// An Ogg's head and its packets.
+#[cfg(test)]
+pub(crate) fn packets(ogg: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut reader = PacketReader::new(std::io::Cursor::new(ogg));
+    let mut next = || reader.read_packet().unwrap().map(|p| p.data);
+    let head = next().unwrap();
+    next();
+    (head, std::iter::from_fn(next).collect())
+}
+
 #[test]
 fn silent_memo_trims_encoder_delay_and_matches_duration() {
     let mut r = Recorder::new().unwrap();

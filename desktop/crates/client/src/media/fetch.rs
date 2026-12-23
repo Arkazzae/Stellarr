@@ -123,7 +123,7 @@ async fn open(api: &Api, shelf: &Shelf, id: &str, file: &Attachment) -> ResultWi
     let bytes = shelf.open(api, id, MAX_VIDEO).await?;
     let bytes: Arc<[u8]> = bytes.as_slice().into();
     Ok(if file.content_type.starts_with("video/") {
-        Source::Video(Input::memory(bytes))
+        Source::Video(Input::Memory(bytes))
     } else {
         Source::Sound(bytes)
     })

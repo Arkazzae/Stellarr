@@ -7,6 +7,9 @@
 //! so does a sound nothing here reads. Several may play at once, as on the
 //! web.
 pub mod fetch;
+pub(crate) mod layout;
+#[cfg(test)]
+pub(crate) mod made;
 pub mod peaks;
 pub mod playback;
 pub(crate) mod waves;

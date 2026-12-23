@@ -159,6 +159,7 @@ impl Player {
         level: f32,
         programs: Vec<PathBuf>,
     ) -> ResultWire<Self> {
+        let opened = file.open(Some(from));
         let mut cmd = command_at(programs.first().ok_or(super::ERROR)?);
         cmd.stderr(Stdio::piped()).args([
             // Info for the length line, which the error level leaves out.
@@ -172,7 +173,7 @@ impl Player {
             "-threads",
             "2",
         ]);
-        file.after(&mut cmd, Some(from));
+        opened.name(&mut cmd);
         cmd.args([
             "-map",
             "0:v:0",
@@ -196,7 +197,7 @@ impl Player {
         let stderr = child.stderr.take().ok_or(super::ERROR)?;
         let stdin = child.stdin.take();
         let process = Process(Some(child));
-        file.pour(stdin)?;
+        opened.pour(stdin)?;
         let duration = Arc::new(Mutex::new(None));
         let refused = Arc::new(AtomicBool::new(false));
         let (found, said) = (duration.clone(), refused.clone());
@@ -545,7 +546,7 @@ pub(in crate::voice) fn read_sound(bytes: &[u8], each: Each) -> ResultWire<()> {
     if programs.is_empty() {
         return Err(UNREADABLE);
     }
-    let file = Input::memory(bytes.into());
+    let file = Input::Memory(bytes.into());
     let heard = sound(&programs, &file, 0., &mut |pairs| each(pairs, 48_000))?;
     if heard { Ok(()) } else { Err(UNREADABLE) }
 }
@@ -567,9 +568,10 @@ const SIDES: &str = "aresample=48000:lfe_mix_level=1,\
 /// none, which is not an error.
 fn sound(programs: &[PathBuf], file: &Input, from: f64, feed: Take) -> ResultWire<bool> {
     for program in programs {
+        let opened = file.open((from > 0.).then_some(from));
         let mut cmd = command_at(program);
         cmd.stderr(Stdio::piped()).args(["-threads", "1"]);
-        file.after(&mut cmd, (from > 0.).then_some(from));
+        opened.name(&mut cmd);
         cmd.args([
             "-map", "0:a:0?", "-vn", "-sn", "-dn", "-af", SIDES, "-f", "f32le", "pipe:1",
         ]);
@@ -578,7 +580,7 @@ fn sound(programs: &[PathBuf], file: &Input, from: f64, feed: Take) -> ResultWir
         let stderr = child.stderr.take().ok_or(super::ERROR)?;
         let stdin = child.stdin.take();
         let process = Process(Some(child));
-        file.pour(stdin)?;
+        opened.pour(stdin)?;
         let refused = Arc::new(AtomicBool::new(false));
         let said = refused.clone();
         let log = thread::Builder::new()
