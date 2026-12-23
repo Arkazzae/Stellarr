@@ -471,9 +471,15 @@ impl Win {
         mode: Mode,
     ) -> Result<Self> {
         let maximized = std::mem::take(&mut attributes.maximized);
+        let at = attributes.position;
         let window = Arc::new(events.create_window(brand(
             attributes.with_visible(false).with_title(title.as_str()),
         ))?);
+        // macOS opens it with its title over that place, so it would be a
+        // title higher at every start.
+        if let Some(at) = at.filter(|_| cfg!(target_os = "macos")) {
+            window.set_outer_position(at);
+        }
         let adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(events, &window, wake.clone());
         // Windows shows a window by filling the screen with it; elsewhere the
