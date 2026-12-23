@@ -184,14 +184,13 @@ impl<'a> Front<'a> {
         let top = snap(f64::from(self.view.y) * scale);
         let tall = f64::from(self.view.y + self.view.height as i32) * scale - top;
         let all = rows.laid_height() * scale;
-        // What fits stands at the view's foot by its own height; the end of
-        // what scrolls is as many whole pixels down as fit.
-        let scrolled = if rows.offset() < rows.max_offset() {
-            snap(rows.offset() as f64 * scale)
-        } else if rows.offset() == 0 {
+        // What fits stands at the view's foot by its own height. The page sends
+        // itself to its end by whole pixels of its own, which may stop short of
+        // it, and the browser goes no further than whole ones of the display.
+        let scrolled = if rows.max_offset() == 0 {
             all - tall
         } else {
-            snap(all) - snap(tall)
+            snap(rows.offset() as f64 * scale).min(snap(all) - snap(tall))
         };
         let start = rows.place(head, over);
         let place = snap(start * scale - scrolled) + (rows.place(i, rest) - start) * scale;
