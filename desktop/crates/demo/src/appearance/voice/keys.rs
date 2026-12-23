@@ -49,6 +49,10 @@ pub(super) fn action(i: usize) -> (&'static str, &'static str) {
         ),
     }
 }
+/// What the shortcut at that place does, for a desktop that lists it.
+pub fn shortcut_name(i: usize) -> &'static str {
+    action(i).0
+}
 /// `FIXED_SHORTCUTS`.
 fn fixed() -> [(&'static str, Vec<(Keys, &'static str)>); 4] {
     [
@@ -205,7 +209,11 @@ impl ChatScene {
         let Some(v) = &self.voice else { return Ok(()) };
         let mut keys = v.keys.clone();
         keys.assign(i, key)?;
+        let given = keys.0[i].is_some();
         self.keep_keys(keys, Some(i));
+        if let Some(v) = self.voice.as_mut().filter(|_| given) {
+            v.outside_rebound(i)
+        }
         Ok(())
     }
     /// The call has the keys at once, the account a moment later.
@@ -241,6 +249,7 @@ impl ChatScene {
             r.rule();
             self.keys_foot(r);
         });
+        self.outside_rows(&mut r, v);
         note(&mut r, web!("keybinds.fixedNote"));
         for (heading, rows) in fixed() {
             boxed(&mut r, heading, |r| {
@@ -291,6 +300,10 @@ impl ChatScene {
         if let Some(why) = self.appearance.voice.key_trouble(Some(i)) {
             r.skip(10);
             r.say(why, TROUBLE);
+        }
+        if let Some(what) = outside::writes(v).filter(|_| i == TALK) {
+            r.skip(10);
+            r.say(what, SENTENCE.tint(BODY));
         }
         r.skip(14);
     }

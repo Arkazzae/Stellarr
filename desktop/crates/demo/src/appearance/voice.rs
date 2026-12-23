@@ -11,10 +11,12 @@ use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::voice::board::{Request, View};
 use stellarr_client::voice::check::{Check, Reading, Shown};
 use stellarr_client::voice::keys::{Bindings, TALK};
+use stellarr_client::voice::outside::Which;
 use stellarr_client::voice::{Controller, DeviceKind, Dial, Switch};
 mod access;
 mod checks;
 mod keys;
+mod outside;
 mod paint;
 mod rows;
 mod sounds;
@@ -22,6 +24,7 @@ mod sounds;
 mod tests;
 pub(super) use access::role;
 use checks::CHECKS;
+pub use keys::shortcut_name;
 pub(super) use paint::Part;
 use sounds::{Sounds, audition_button};
 
@@ -39,6 +42,10 @@ pub(super) enum Knob {
     Unbind(usize),
     /// Brings back the shortcuts everybody starts with.
     Defaults,
+    /// Whether some of the shortcuts work outside the app's window.
+    Outside(Which),
+    /// Opens the system's settings where that is allowed.
+    Permit,
     Dial(Dial),
     Switch(Switch),
     Noise(u8),
@@ -220,9 +227,14 @@ fn quality_said(chosen: u8) -> String {
     }
 }
 /// What a choice of a ladder would mean.
-fn rung_hint(knob: Knob) -> &'static str {
+fn rung_hint(v: &Controller, knob: Knob) -> &'static str {
     match knob {
         Knob::Talk(false) => web!("voice.inputMode.voiceActivityHint"),
+        Knob::Talk(true) if v.talks_outside() => tr!(
+            "Wysyła tylko, gdy trzymasz klawisz mówienia. Klawisz działa także poza oknem Stellarr.",
+            "Sends only while you hold the talk key. The key works outside the Stellarr window as well.",
+            "Sendet nur, solange du die Sprechtaste hältst. Die Taste wirkt auch außerhalb des Stellarr-Fensters."
+        ),
         // The web's own ends by saying that this app is not out yet.
         Knob::Talk(true) => tr!(
             "Wysyła tylko, gdy trzymasz klawisz mówienia. Klawisz działa, gdy okno Stellarr jest na wierzchu.",
@@ -524,6 +536,8 @@ impl ChatScene {
                 match knob {
                     Knob::Talk(on) => v.set_push_to_talk(on),
                     Knob::Switch(which) => v.flip(which),
+                    Knob::Outside(which) => v.set_outside(which, !v.works_outside(which)),
+                    Knob::Permit => v.open_outside_settings(),
                     Knob::Noise(i) => v.choose(4, i),
                     Knob::Profile(i) => v.choose(9, i),
                     // Taken from the connection it stays where it was resting.

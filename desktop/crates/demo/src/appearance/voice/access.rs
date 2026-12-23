@@ -10,7 +10,7 @@ pub(in crate::appearance) fn role(knob: Knob) -> Role {
         Knob::Device(_) | Knob::JoinSound => Role::ComboBox,
         Knob::Talk(_) | Knob::Noise(_) | Knob::Profile(_) => Role::RadioButton,
         Knob::Dial(_) | Knob::Quality => Role::Slider,
-        Knob::Switch(_) | Knob::Auto => Role::Switch,
+        Knob::Switch(_) | Knob::Auto | Knob::Outside(_) => Role::Switch,
         _ => Role::Button,
     }
 }
@@ -54,13 +54,17 @@ impl ChatScene {
         match knob {
             Knob::Switch(which) => node.set_toggled(Toggled::from(v.switched(which))),
             Knob::Auto => node.set_toggled(Toggled::from(v.choice(3) == 0)),
+            Knob::Outside(which) => {
+                node.set_toggled(Toggled::from(v.works_outside(which)));
+                node.set_description(outside::detail(which));
+            }
             Knob::Record(i) => {
                 let key = v.keys.0[i].as_ref().map(Chord::label);
                 node.set_description(key.unwrap_or_else(|| web!("keybinds.unassigned").into()));
             }
             _ if knob.rung() => {
                 node.set_toggled(Toggled::from(is_chosen(v, knob)));
-                node.set_description(rung_hint(knob));
+                node.set_description(rung_hint(v, knob));
             }
             _ => {}
         }
@@ -82,6 +86,9 @@ impl ChatScene {
         let (text, live) = match self.appearance.page {
             Page::Voice | Page::Shortcuts if trouble.is_some() => {
                 (trouble.unwrap_or_default(), Live::Assertive)
+            }
+            Page::Shortcuts if self.voice.as_ref().is_some_and(|v| v.was_outside_refused()) => {
+                (outside::refused(), Live::Assertive)
             }
             Page::Voice => {
                 let shown = self.voice.as_ref().map(|v| (v.checks(), v.push_to_talk()));

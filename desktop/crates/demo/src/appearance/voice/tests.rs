@@ -4,6 +4,7 @@ use stellarr_client::chat_ops::admin::{Account, Panel, Request as Admin};
 use stellarr_client::voice::board::{Group, Library, Sound};
 use stellarr_client::voice::check::{Reading, Trouble};
 use stellarr_client::voice::keys::Chord;
+use stellarr_client::voice::outside::{Ask, Way};
 use stellarr_client::voice::{Update, fixture};
 
 const MIC: DeviceKind = DeviceKind::Microphone;
@@ -345,7 +346,7 @@ fn a_shortcuts_words_and_its_controls_never_meet() {
             .filter(|i| matches!(i.target, Target::Voice(_)))
             .map(|i| i.rect)
             .collect();
-        assert_eq!(ours.len(), 11);
+        assert_eq!(ours.len(), 13);
         for (n, r) in ours.iter().enumerate() {
             let inside = r.x >= l.body.x && r.x + r.width as i32 <= l.body.x + l.body.width as i32;
             assert!(inside && (!touch || r.height >= 44), "{w}: {r:?}");
@@ -358,6 +359,165 @@ fn a_shortcuts_words_and_its_controls_never_meet() {
             }
         }
     }
+}
+
+/// Everything the system may say of the shortcuts outside the window.
+fn ways() -> [Way; 7] {
+    [
+        Way::Unknown,
+        Way::None,
+        Way::Free,
+        Way::Leave(false),
+        Way::Leave(true),
+        Way::Desktop(vec![]),
+        Way::Desktop(vec![
+            (0, "Ctrl+Shift+M".into()),
+            (1, "".into()),
+            (TALK, "F8".into()),
+        ]),
+    ]
+}
+fn said(c: &ChatScene) -> String {
+    let words = |d: &Decor| match d {
+        Decor::Text(_, _, _, text, ..) => Some(text.to_string()),
+        _ => None,
+    };
+    let l = c.settings_layout();
+    (l.decor.iter().filter_map(words))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+#[test]
+fn shortcuts_outside_the_window_are_turned_on_and_say_what_the_system_does() {
+    let talk = Knob::Outside(Which::Talk);
+    let mutes = Knob::Outside(Which::Mutes);
+    let with = |way: Way| {
+        let mut c = sheet(Page::Shortcuts, 1280);
+        c.voice.as_mut().unwrap().outside_allows(way);
+        c
+    };
+    let on = |c: &ChatScene| [Which::Talk, Which::Mutes].map(|which| call(c).works_outside(which));
+
+    let mut c = with(Way::Free);
+    assert_eq!(on(&c), [true, false]);
+    click(&mut c, mutes);
+    click(&mut c, talk);
+    assert_eq!(on(&c), [false, true]);
+    // The computer's own, not the account's.
+    assert_eq!(asked(&mut c), None);
+
+    // No switch that could not do anything, and why.
+    let c = with(Way::None);
+    assert!(!has(&c, talk) && !has(&c, mutes));
+    assert!(said(&c).contains("Ten pulpit nie daje"));
+
+    // macOS is asked once a switch goes on, and its settings from there on.
+    let mut c = with(Way::Leave(false));
+    assert!(!has(&c, Knob::Permit));
+    click(&mut c, talk);
+    assert_eq!(on(&c), [true, false]);
+    assert_eq!(
+        c.voice.as_mut().unwrap().take_outside_ask(),
+        Some(Ask::Leave)
+    );
+    click(&mut c, Knob::Permit);
+    assert_eq!(
+        c.voice.as_mut().unwrap().take_outside_ask(),
+        Some(Ask::Settings)
+    );
+    c.voice.as_mut().unwrap().outside_allows(Way::Leave(true));
+    assert!(!has(&c, Knob::Permit) && on(&c)[0]);
+
+    // A desktop's keys by its own names, and its refusal.
+    let mut c = with(Way::Desktop(vec![]));
+    click(&mut c, talk);
+    let keys = vec![(TALK, "Super+F9".into()), (0, String::new())];
+    c.voice.as_mut().unwrap().outside_allows(Way::Desktop(keys));
+    let words = said(&c);
+    assert!(
+        words.contains("Super+F9") && words.contains("bez klawisza"),
+        "{words}"
+    );
+    c.voice.as_mut().unwrap().outside_refused();
+    assert_eq!(on(&c), [false, false]);
+    assert!(said(&c).contains("Pulpit nie przydzielił"));
+}
+/// Told where the key is chosen, in both panes, and only while it matters.
+#[test]
+fn a_talk_key_that_writes_is_told_apart_where_it_is_chosen() {
+    for page in [Page::Voice, Page::Shortcuts] {
+        let mut c = sheet(page, 1280);
+        let v = c.voice.as_mut().unwrap();
+        v.set_push_to_talk(true);
+        v.outside_allows(Way::Free);
+        v.keys.assign(TALK, Some(chord("F8", false))).unwrap();
+        assert!(!said(&c).contains("też się pisze"));
+        c.voice.as_mut().unwrap().keys.0[TALK] = Some(chord("KeyV", false));
+        assert!(said(&c).contains("też się pisze"));
+        c.voice.as_mut().unwrap().set_outside(Which::Talk, false);
+        assert!(!said(&c).contains("też się pisze"));
+    }
+}
+#[test]
+fn what_a_system_says_of_the_shortcuts_fits_at_any_width() {
+    use stellarr_client::language::{Locale, activate};
+    let before = activate(Locale::Pl);
+    for locale in Locale::ALL {
+        activate(locale);
+        for (w, way) in [320, 390, 768, 1280]
+            .into_iter()
+            .flat_map(|w| ways().map(|way| (w, way)))
+        {
+            let mut c = sheet(Page::Shortcuts, w);
+            c.pointer_coarse(w < 768);
+            let v = c.voice.as_mut().unwrap();
+            v.keys.0[TALK] = Some(chord("KeyV", false));
+            v.outside_allows(way.clone());
+            v.set_outside(Which::Talk, true);
+            let l = c.settings_layout();
+            let end = l.body.x + l.body.width as i32;
+            let ours = |i: &&Item| {
+                matches!(
+                    i.target,
+                    Target::Voice(Knob::Outside(_) | Knob::Permit | Knob::Record(TALK))
+                )
+            };
+            let words: Vec<_> = (l.decor.iter())
+                .filter_map(|d| match d {
+                    Decor::Text(x, y, _, text, face, _) => {
+                        let text: &str = text;
+                        Some((text, Rect::new(*x, *y, face.width(text), face.size())))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for a in l.items.iter().filter(ours) {
+                let r = a.rect;
+                assert!(
+                    r.x >= l.body.x && r.x + r.width as i32 <= end,
+                    "{w} {way:?}: {r:?}"
+                );
+                for b in l.items.iter().filter(|b| b.target != a.target) {
+                    let over = b.scrolling && r.intersection(b.rect).is_some();
+                    assert!(!over, "{w} {way:?}: {}", b.label);
+                }
+                for (text, at) in &words {
+                    assert_eq!(r.intersection(*at), None, "{w} {way:?}: {text}");
+                }
+            }
+            let after = web!("keybinds.fixedNote");
+            let boxed: Vec<_> = (words.iter())
+                .skip_while(|(text, _)| *text != super::outside::heading())
+                .take_while(|(text, _)| !after.starts_with(*text))
+                .collect();
+            assert!(boxed.len() > 1, "{w} {way:?}");
+            for (text, at) in boxed {
+                assert!(at.x + at.width as i32 <= end + 1, "{w} {way:?}: {text}");
+            }
+            c.draw(&mut Surface::recorder(w, 800));
+        }
+    }
+    activate(before);
 }
 
 /// Chrome's place of "Nieprzypisany" at 420 px, where the box begins 6/64 px

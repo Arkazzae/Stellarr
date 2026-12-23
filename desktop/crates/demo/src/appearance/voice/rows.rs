@@ -351,7 +351,7 @@ impl ChatScene {
                 (Knob::Talk(false), web!("voice.inputMode.voiceActivity")),
                 (Knob::Talk(true), web!("voice.inputMode.pushToTalk")),
             ],
-            rung_hint(Knob::Talk(talk)),
+            rung_hint(v, Knob::Talk(talk)),
         );
         c.finish();
         if talk {
@@ -429,6 +429,10 @@ impl ChatScene {
         if let Some(why) = state.key_trouble(Some(TALK)) {
             c.text(why, Face::regular(13), 1820, RED);
         }
+        if let Some(what) = outside::writes(v) {
+            c.y += 1000;
+            c.text(what, Face::regular(13), DETAIL, BODY);
+        }
         c.finish();
         // Push to talk without a key sends nothing at all.
         if v.keys.talk().is_none() && state.recording != Some(TALK) {
@@ -487,7 +491,7 @@ impl ChatScene {
                 (Knob::Profile(3), web!("voice.playbackProfile.broadcast")),
                 (Knob::Profile(4), web!("voice.playbackProfile.custom")),
             ],
-            rung_hint(Knob::Profile(profile)),
+            rung_hint(v, Knob::Profile(profile)),
         );
         c.finish();
         if profile == 4 {

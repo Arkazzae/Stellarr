@@ -179,6 +179,7 @@ impl ChatScene {
             }
             Knob::Switch(which) => switch(s, v.switched(which)),
             Knob::Auto => switch(s, v.choice(3) == 0),
+            Knob::Outside(which) => switch(s, v.works_outside(which)),
             Knob::Talk(_) | Knob::Noise(_) | Knob::Profile(_) => {
                 kit.cell(s, r, item.label, is_chosen(v, knob), None, state)
             }
@@ -218,6 +219,7 @@ impl ChatScene {
             Knob::Unbind(_) => press(s, keys::clear_button()),
             Knob::Defaults => press(s, keys::defaults_button()),
             Knob::Audition => press(s, audition_button()),
+            Knob::Permit => press(s, outside::permit_button()),
             Knob::Reset | Knob::Keep | Knob::Restore => {
                 if let Some(button) = foot_button(knob) {
                     self.kit(Place::Sheet, PANEL).button(s, r, &button, state)
@@ -318,7 +320,8 @@ impl ChatScene {
         let Some(item) = pointer.and_then(|at| l.under(at)) else {
             return;
         };
-        let Target::Voice(knob @ (Knob::Talk(_) | Knob::Noise(_) | Knob::Profile(_))) = item.target
+        let (Target::Voice(knob @ (Knob::Talk(_) | Knob::Noise(_) | Knob::Profile(_))), Some(v)) =
+            (item.target, &self.voice)
         else {
             return;
         };
@@ -328,7 +331,7 @@ impl ChatScene {
             let all = Rect::new(0, 0, window.0, window.1);
             s.group(Pose::faded(shown), all, |s| {
                 self.kit(Place::Sheet, ROOM)
-                    .tip(s, item.rect, rung_hint(knob), window)
+                    .tip(s, item.rect, rung_hint(v, knob), window)
             });
         }
     }

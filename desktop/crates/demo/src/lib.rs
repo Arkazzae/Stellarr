@@ -37,7 +37,7 @@ pub mod alerts;
 mod appearance;
 mod awake;
 use appearance::{Appearance, Type};
-pub use appearance::{DeviceTheme, PopupAsk, Popups, describe_app};
+pub use appearance::{DeviceTheme, PopupAsk, Popups, describe_app, shortcut_name};
 mod channel_panel;
 mod chat_ops;
 mod code;

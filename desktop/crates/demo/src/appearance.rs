@@ -29,6 +29,7 @@ mod saving;
 mod security;
 mod switches;
 mod voice;
+pub use voice::shortcut_name;
 pub(crate) mod wall;
 mod wallpaper;
 use pages::Page;
