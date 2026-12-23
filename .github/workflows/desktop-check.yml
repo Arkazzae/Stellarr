@@ -69,9 +69,9 @@ jobs:
         run: |
           node tools/bake-translate.mjs --models "$RUNNER_TEMP/models"
           STELLARR_TRANSLATION=$RUNNER_TEMP/models cargo test --locked --release -p stellarr-translate --test web -- --ignored --nocapture
-      - name: Check libfido2 ABI without opening any security keys
+      - name: Check libfido2 and the in-memory security key against each other
         if: runner.os == 'Linux'
-        run: cargo test --locked -p stellarr-client --lib linux_passkey_symbols -- --ignored
+        run: cargo test --locked -p stellarr-client --lib auth::passkey::linux -- --ignored
       # A call's devices on real sound servers, among made-up speakers and
       # microphones: which one plays, records and gives way.
       - name: Exercise PipeWire and PulseAudio without hardware

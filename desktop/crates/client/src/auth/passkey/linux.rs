@@ -242,6 +242,8 @@ fn auth_bytes(bytes: &[u8]) -> ResultWire<&[u8]> {
     (len == data.len()).then_some(data).ok_or(REJECTED)
 }
 #[cfg(test)]
+mod check;
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

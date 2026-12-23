@@ -169,6 +169,36 @@ impl Key {
             .is_ok()
             && read("userHandle") == passkey.user
     }
+    /// What it heard, with zeros for what is new each time: keys, proofs and
+    /// the hash of a PIN. The question of how many tries are left is not in.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn plain(&self) -> Vec<Vec<u8>> {
+        let asked = self.heard.iter().filter(|request| {
+            let body = item(&request[1..]).ok();
+            request[0] != 6 || body.and_then(|b| b.at(2)?.number()) != Some(1)
+        });
+        let plain = asked.map(|request| {
+            let mut plain = request.clone();
+            let Ok(body) = item(&request[1..]) else {
+                return plain;
+            };
+            let new = match request[0] {
+                1 => [body.at(8), None, None],
+                2 => [body.at(6), None, None],
+                _ => {
+                    let point = body.at(3);
+                    let half = |name| point.and_then(|point| point.at(name));
+                    [half(-2), half(-3), body.at(6)]
+                }
+            };
+            for part in new.into_iter().flatten().filter_map(Item::bytes) {
+                let start = part.as_ptr() as usize - request.as_ptr() as usize;
+                plain[start..start + part.len()].fill(0);
+            }
+            plain
+        });
+        plain.collect()
+    }
 
     fn say(&mut self, channel: [u8; 4], command: u8, message: &[u8]) {
         let (first, rest) = message.split_at(message.len().min(57));
