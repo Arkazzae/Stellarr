@@ -202,7 +202,7 @@ impl Login {
             Card::change(),
             if hover { INK } else { BODY },
         );
-        s.fill(
+        s.border_end(
             Rect::new(r.x, r.y + LINK_TALL - 1, r.width, 1),
             if hover { INK } else { tones.line_strong },
         );

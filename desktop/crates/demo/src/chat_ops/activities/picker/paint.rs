@@ -78,12 +78,12 @@ fn dashed(s: &mut Surface, r: Rect, radius: u32, color: Color) {
         s.with_clip(corner, |s| s.border(r, radius, 1, color));
     }
     for x in (k + 3..w - k - 2).step_by(6) {
-        s.fill(Rect::new(r.x + x, r.y, 3, 1), color);
-        s.fill(Rect::new(r.x + x, r.y + h - 1, 3, 1), color);
+        s.border_start(Rect::new(r.x + x, r.y, 3, 1), color);
+        s.border_end(Rect::new(r.x + x, r.y + h - 1, 3, 1), color);
     }
     for y in (k + 3..h - k - 2).step_by(6) {
-        s.fill(Rect::new(r.x, r.y + y, 1, 3), color);
-        s.fill(Rect::new(r.x + w - 1, r.y + y, 1, 3), color);
+        s.border_start(Rect::new(r.x, r.y + y, 1, 3), color);
+        s.border_end(Rect::new(r.x + w - 1, r.y + y, 1, 3), color);
     }
 }
 

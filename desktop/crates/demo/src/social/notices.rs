@@ -125,12 +125,12 @@ fn dashed(s: &mut Surface, r: Rect, radius: i32, color: Color) {
             .map(move |at| (at, (to - at).min(3) as u32))
     };
     for (x, len) in strokes(r.x + radius, right - radius) {
-        s.fill(Rect::new(x, r.y, len, 1), color);
-        s.fill(Rect::new(x, bottom - 1, len, 1), color);
+        s.border_start(Rect::new(x, r.y, len, 1), color);
+        s.border_end(Rect::new(x, bottom - 1, len, 1), color);
     }
     for (y, len) in strokes(r.y + radius, bottom - radius) {
-        s.fill(Rect::new(r.x, y, 1, len), color);
-        s.fill(Rect::new(right - 1, y, 1, len), color);
+        s.border_start(Rect::new(r.x, y, 1, len), color);
+        s.border_end(Rect::new(right - 1, y, 1, len), color);
     }
 }
 /// The kind of a system line, as the server names it.

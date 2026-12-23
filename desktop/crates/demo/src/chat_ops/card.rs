@@ -1943,17 +1943,18 @@ fn bar(view: Rect, at: i32, max: i32) -> Option<Bar> {
 /// A pixel's dashes round a box, 3 on and 2 off as Chrome lays them.
 fn dashed(s: &mut Surface, r: Rect, radius: u32, line: Color) {
     let (k, w, h) = (radius as i32, r.width as i32, r.height as i32);
-    let mut run = |from: i32, to: i32, at: &dyn Fn(i32, u32) -> Rect| {
-        let mut x = from;
+    let mut run = |to: i32, side: fn(&mut Surface, Rect, Color), at: &dyn Fn(i32, u32) -> Rect| {
+        let mut x = k;
         while x < to {
-            s.fill(at(x, (to - x).min(3) as u32), line);
+            side(s, at(x, (to - x).min(3) as u32), line);
             x += 5;
         }
     };
-    run(k, w - k, &|x, n| Rect::new(r.x + x, r.y, n, 1));
-    run(k, w - k, &|x, n| Rect::new(r.x + x, r.y + h - 1, n, 1));
-    run(k, h - k, &|y, n| Rect::new(r.x, r.y + y, 1, n));
-    run(k, h - k, &|y, n| Rect::new(r.x + w - 1, r.y + y, 1, n));
+    let (start, end) = (Surface::border_start, Surface::border_end);
+    run(w - k, start, &|x, n| Rect::new(r.x + x, r.y, n, 1));
+    run(w - k, end, &|x, n| Rect::new(r.x + x, r.y + h - 1, n, 1));
+    run(h - k, start, &|y, n| Rect::new(r.x, r.y + y, 1, n));
+    run(h - k, end, &|y, n| Rect::new(r.x + w - 1, r.y + y, 1, n));
     // Three dashes of each corner's arc, measured at a radius of 10.
     for (x, y, wide) in [(0, 7, 3), (0, 2, 4), (5, 0, 3)] {
         let part = |n: i32| (n * k + 5) / 10;
