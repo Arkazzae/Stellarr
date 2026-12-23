@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ui", "crates/demo", "crates/app", "crates/cache", "crates/client", "crates/monitor", "crates/engine", "crates/engine-helper", "crates/denoise", "crates/downloads", "crates/updater"]
+members = ["crates/ui", "crates/demo", "crates/app", "crates/cache", "crates/client", "crates/monitor", "crates/engine", "crates/engine-helper", "crates/denoise", "crates/downloads", "crates/updater", "crates/translate"]
 resolver = "3"
 
 # macOS's CPAL, which the client asks for in its own version there. The other
@@ -19,4 +19,9 @@ strip = true
 # which unoptimised takes ten times as long and holds a debug build's page
 # below the screen's rate. Everything else keeps the debug profile.
 [profile.dev.package.stellarr-engine]
+opt-level = 3
+
+# Translating a sentence takes some 500 million multiplications, which a debug
+# build and its tests would otherwise do one at a time.
+[profile.dev.package.stellarr-translate]
 opt-level = 3

@@ -213,7 +213,7 @@ Known differences:
 - **Motyw z BetterDiscord** asks the theme's site directly, over HTTPS and public addresses only, where the web reads it through the server. That site sees the person's address, and a system proxy is not used.
 - A wallpaper is sent as JPEG, where the web sends WebP, and an AVIF picture cannot be picked. It is hidden while the screen is shared.
 - The app does not enrol in Web Push, so nothing arrives once it is closed. While it runs, it shows system notices itself.
-- The language pane has no message translation, which needs the browser's own model.
+- The language pane has no message translation. The web runs an engine of its own on models it takes from the server.
 - **Zaawansowane** also says the app's version and where its log is.
 - The up and down arrows go from control to control, where a browser scrolls the pane.
 

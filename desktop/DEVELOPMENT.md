@@ -110,6 +110,7 @@ Use disposable accounts.
 | [`engine`](crates/engine/src/lib.rs), [`engine-helper`](crates/engine-helper/src/lib.rs) | The app's side of the activity engine, and the helper program that runs Chromium. |
 | [`updater`](crates/updater/src/lib.rs) | Finds, checks and installs new versions of the app, with the program the deb, the rpm and the Arch package run as root for it. |
 | [`monitor`](crates/monitor/src/main.rs) | The Linux helper that records the system's sound for a shared screen. |
+| [`translate`](crates/translate/src/lib.rs) | The translation of messages, on the web client's models. Its [README](crates/translate/README.md) says whose code it is. |
 
 One [worker](crates/client/src/worker.rs) owns the session, the connection to the server and the history. The [session controller](crates/app/src/session.rs) passes the scene's commands to it and its events back to the scene, and the scene never waits for a request or the disk.
 

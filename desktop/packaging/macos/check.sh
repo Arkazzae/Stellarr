@@ -84,7 +84,7 @@ own=$(otool -L "$contents/MacOS/stellarr-desktop" | tail -n +2)
 [[ $own != *@* ]] || fail "the app's own executable links to $own"
 ok "$count executables and libraries link to nothing outside macOS and the app"
 
-for text in SONORA SPEEXDSP RNNOISE GTCRN PFFFT OGG SYMPHONIA CSSPARSER OPUS TURN ACCESSKIT FFMPEG macos/MACOS; do
+for text in SONORA SPEEXDSP RNNOISE GTCRN PFFFT OGG SYMPHONIA CSSPARSER OPUS TURN ACCESSKIT TRANSLATE FFMPEG macos/MACOS; do
     cmp "packaging/$text.txt" "$contents/Resources/licences/$(basename "$text").txt"
 done
 cmp ../LICENSE "$contents/Resources/licences/LICENSE"

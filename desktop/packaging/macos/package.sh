@@ -49,7 +49,7 @@ for language in "$here"/*.lproj; do
     plutil -lint -s "$language/InfoPlist.strings"
     install -m 644 "$language/InfoPlist.strings" "$contents/Resources/$(basename "$language")/"
 done
-for text in SONORA SPEEXDSP RNNOISE GTCRN PFFFT OGG SYMPHONIA CSSPARSER OPUS TURN ACCESSKIT FFMPEG macos/MACOS; do
+for text in SONORA SPEEXDSP RNNOISE GTCRN PFFFT OGG SYMPHONIA CSSPARSER OPUS TURN ACCESSKIT TRANSLATE FFMPEG macos/MACOS; do
     install -m 644 "packaging/$text.txt" "$contents/Resources/licences/"
 done
 install -m 644 ../web/public/fonts/OFL.txt ../LICENSE "$contents/Resources/licences/"

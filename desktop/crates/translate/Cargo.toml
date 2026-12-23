@@ -1,0 +1,9 @@
+[package]
+name = "stellarr-translate"
+version = "0.1.1"
+edition = "2024"
+license = "MIT AND MPL-2.0 AND Zlib"
+publish = false
+
+[dependencies]
+unicode-segmentation = "1"

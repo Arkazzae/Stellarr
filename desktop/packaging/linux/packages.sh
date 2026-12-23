@@ -181,7 +181,7 @@ join() {
 
 # The licence of the whole: the project's, then its parts'. The bundled
 # FFmpeg is built without its GPL parts (packaging/FFMPEG.txt).
-spdx='MIT AND BSD-3-Clause AND ISC AND OFL-1.1 AND MPL-2.0 AND Apache-2.0'
+spdx='MIT AND BSD-3-Clause AND ISC AND OFL-1.1 AND MPL-2.0 AND Apache-2.0 AND Zlib'
 if [[ -f $lib/ffmpeg ]]; then
     spdx="$spdx AND LGPL-2.1-or-later"
 fi
