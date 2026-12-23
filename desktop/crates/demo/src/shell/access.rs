@@ -319,8 +319,29 @@ fn the_question_before_a_share_is_read_and_answered() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accessibility::Item;
-    use stellarr_client::voice::{Update, fixture};
+    use crate::accessibility::{Item, press_by_reader};
+    use stellarr_client::voice::{Source, Update, fixture};
+
+    #[test]
+    fn a_readers_press_joins_a_call_and_shares_only_after_the_question() {
+        let mut c = ChatScene::new(1600, 900, 4);
+        c.voice = Some(fixture());
+        // Who is there already has no press, as on the web.
+        let seat = node(&c, Occupant(0, 0));
+        assert!(!seat.supports_action(accesskit::Action::Click));
+        press_by_reader(&mut c, Voice(0));
+        assert_eq!(c.voice.as_ref().unwrap().current, Some(0));
+        c.voice_update(Update::Connected(1));
+        // It asks, and the same press again answers nothing.
+        press_by_reader(&mut c, Share);
+        assert!(c.shell.share_warning);
+        assert_eq!(c.shell.media_focus, None);
+        c.event(Event::Key(Key::Enter), 0);
+        let source = |c: &ChatScene| c.voice.as_ref().unwrap().source();
+        assert!(c.shell.share_warning && source(&c).is_none());
+        press_by_reader(&mut c, ConfirmShare);
+        assert_eq!(source(&c), Some(Source::Screen));
+    }
 
     /// A call of four in its room.
     fn stage() -> ChatScene {

@@ -264,20 +264,12 @@ impl Snapshot {
         let mut node = Node::new(role);
         node.set_label(name);
         node.add_action(Request::Focus);
-        // What starts a recording, a call or a share takes ordinary input.
-        if matches!(role, Role::Button | Role::Tab)
-            && !matches!(
-                target,
-                Target::Shell(
-                    Control::Record
-                        | Control::Tape(composer::voice::Knob::Retry)
-                        | Control::Voice(_)
-                        | Control::Occupant(..)
-                        | Control::Share
-                        | Control::ConfirmShare
-                )
-            )
-        {
+        // A press starts a recording, a call or a share as a pointer's does. A
+        // share still asks first, and a recording is sent by a press of its
+        // own. A person in a call is carried or has a menu: a press does
+        // nothing to them.
+        let pressed = matches!(role, Role::Button | Role::Tab);
+        if pressed && !matches!(target, Target::Shell(Control::Occupant(..))) {
             node.add_action(Request::Click);
         }
         self.push(target, r, node, focused)
@@ -447,6 +439,18 @@ impl Item {
         }
         true
     }
+}
+
+/// A reader's own press on a control of the window, as the app's window takes
+/// it: the keyboard goes there and the press follows.
+#[cfg(test)]
+pub(crate) fn press_by_reader(c: &mut ChatScene, on: Control) {
+    let items = Snapshot::new(1., None, Some(c)).items;
+    let item = items.iter().find(|i| i.target == Target::Shell(on));
+    let item = item.unwrap_or_else(|| panic!("no {on:?}"));
+    assert!(item.node.supports_action(Request::Click), "{on:?}");
+    assert!(item.focus(None, Some(c)), "{on:?}");
+    c.event(item.press(), 0);
 }
 
 impl ChatScene {

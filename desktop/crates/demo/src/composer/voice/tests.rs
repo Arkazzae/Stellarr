@@ -242,6 +242,25 @@ fn a_recording_that_failed_says_why_and_can_be_tried_again() {
 }
 
 #[test]
+fn a_readers_press_records_and_sends_nothing_by_itself() {
+    use crate::accessibility::press_by_reader;
+    let mut c = sending();
+    press_by_reader(&mut c, Control::Record);
+    // The fixture has no microphone.
+    assert_eq!(knobs(&c), [Knob::Drop, Knob::Retry]);
+    press_by_reader(&mut c, Control::Tape(Knob::Retry));
+    c.put_tape(Ok(synthetic_recording(3., vec![0.5; 10], None)));
+    c.tick_tape(0);
+    press_by_reader(&mut c, Control::Tape(Knob::Stop));
+    close(&mut c);
+    // The same press again plays what was said: Send waits for its own.
+    assert_eq!(c.focus.focused, Some(Control::Tape(Knob::Play)));
+    assert!(c.take_uploads().is_empty());
+    press_by_reader(&mut c, Control::Tape(Knob::Send));
+    upload(&mut c);
+}
+
+#[test]
 fn a_voice_message_goes_alone() {
     let mut c = channel(1280, 800);
     assert!(c.recorder_available());
