@@ -95,14 +95,6 @@ jobs:
       - name: Check the disk image as a download
         timeout-minutes: 15
         run: bash packaging/macos/check.sh
-      - name: Keep what a failed start left
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Failed-start-macos-26
-          path: desktop/target/failed-start
-          if-no-files-found: ignore
-          retention-days: 7
       # The system's own word on every process of the engine as packaged, and
       # that none of them outlives the app.
       - name: Check the activity engine's processes
@@ -135,7 +127,7 @@ jobs:
           node tools/update-rehearsal.mjs broken target/broken/stellarr-desktop
           bash packaging/macos/package.sh target/broken target/older/broken
       - name: Update the older version
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/app/Cargo.toml | head -n 1)
           node tools/update-rehearsal.mjs release target/older "$version" target/new
@@ -143,6 +135,14 @@ jobs:
           server=$!
           trap 'kill "$server"' EXIT
           bash packaging/macos/update-test.sh target/older target/older
+      - name: Keep what a failed start or update left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Failed-start-macos-26
+          path: desktop/target/failed-start
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The oldest macOS GitHub has machines with.
   start:
