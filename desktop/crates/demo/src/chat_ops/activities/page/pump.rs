@@ -131,6 +131,8 @@ pub(super) struct Status {
     pub notes: Vec<Note>,
     /// Every place the page has for a camera, when that changed.
     pub tiles: Option<Vec<Tile>>,
+    /// Where in the picture the page has a list open; empty without one.
+    pub list: stellarr_engine::wire::Rect,
     /// Something drawn changed since the UI last looked.
     pub changed: bool,
 }
@@ -526,6 +528,9 @@ impl Pump {
             FromHelper::Cursor(kind) => self
                 .shared
                 .change(|s| std::mem::replace(&mut s.cursor, kind) != kind),
+            FromHelper::List(at) => self
+                .shared
+                .change(|s| std::mem::replace(&mut s.list, at) != at),
             FromHelper::Bridge { id, body } => self.bridge(engine, id, body),
             FromHelper::TakeFocus { next } => self.shared.note(Note::Left(next)),
             FromHelper::Downloaded { name, .. } => self.shared.note(Note::Saved(name)),

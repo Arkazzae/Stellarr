@@ -299,6 +299,54 @@ impl Surface {
         self.with_clip(r, |s| s.device_bitmap(at, w, h, rgba, false))
     }
 
+    /// Draws `part` of a picture again where it landed when the whole was
+    /// drawn over `whole`, in device pixels, and cut to `r`: for what has to
+    /// lie over something drawn since. The rest is not kept a second time.
+    pub fn bitmap_part(
+        &mut self,
+        r: Rect,
+        whole: Rect,
+        (w, h): (u32, u32),
+        rgba: &[u8],
+        part: Rect,
+    ) -> bool {
+        if rgba.len() != 4 * w as usize * h as usize {
+            return false;
+        }
+        let Some(part) = part.intersection(Rect::new(0, 0, w, h)) else {
+            return true;
+        };
+        let (x, y) = (part.x as usize, part.y as usize);
+        let edge = |at: usize, of: u32, drawn: u32| {
+            (at as f64 * f64::from(drawn) / f64::from(of)).round() as i32
+        };
+        let (left, right) = (
+            edge(x, w, whole.width),
+            edge(x + part.width as usize, w, whole.width),
+        );
+        let (top, bottom) = (
+            edge(y, h, whole.height),
+            edge(y + part.height as usize, h, whole.height),
+        );
+        let at = Rect::new(
+            whole.x + left,
+            whole.y + top,
+            (right - left) as u32,
+            (bottom - top) as u32,
+        );
+        let row = 4 * part.width as usize;
+        let rows: Vec<u8> = rgba
+            .chunks_exact(4 * w as usize)
+            .skip(y)
+            .take(part.height as usize)
+            .flat_map(|line| &line[4 * x..4 * x + row])
+            .copied()
+            .collect();
+        self.with_clip(r, |s| {
+            s.device_bitmap(at, part.width, part.height, &rows, false)
+        })
+    }
+
     /// [Surface::bitmap] at a rectangle already in device pixels.
     pub(crate) fn device_bitmap(
         &mut self,

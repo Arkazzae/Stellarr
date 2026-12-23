@@ -276,6 +276,12 @@ pub fn run(link: Link, frames: Frames, mode: Mode, sandbox: Sandbox) -> io::Resu
                         Some(("copy", copied)) => Some(FromHelper::Clipboard {
                             text: copied.into(),
                         }),
+                        // Its picture stays as it was, list or not.
+                        Some(("list", at)) => {
+                            let mut at = at.split(' ').map(|n| n.parse().unwrap_or(0));
+                            let mut next = || at.next().unwrap_or(0);
+                            Some(FromHelper::List(Rect::new(next(), next(), next(), next())))
+                        }
                         Some(("open", url)) => Some(FromHelper::Popup { url: url.into() }),
                         Some(("trouble", word)) => {
                             for message in troubles(word) {

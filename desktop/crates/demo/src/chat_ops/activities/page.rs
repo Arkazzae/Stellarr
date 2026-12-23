@@ -1003,8 +1003,9 @@ impl Body for PageBody {
         // Made at the display's pixels, the picture lands one to one; the
         // engine rounds its size up, so it may be a pixel larger than the
         // box. A smaller one, past the budget, is stretched over the box.
-        let device = s.device(area);
+        let mut device = s.device(area);
         let drawn = if w.abs_diff(device.width) <= 1 && h.abs_diff(device.height) <= 1 {
+            (device.width, device.height) = (w, h);
             s.bitmap_at_pixels(area, w, h, rgba)
         } else {
             s.bitmap(area, w, h, rgba, false)
@@ -1015,8 +1016,16 @@ impl Body for PageBody {
         }
         // Over the page and under everything of the app, as the web's host
         // lays them over the frame.
+        let mut covered = false;
         for (r, picture) in self.filled(area) {
+            covered = true;
             crate::shell::video(s, r, &picture, Fit::Cover, TILE_RADIUS)
+        }
+        // A list the page has open is over them there.
+        let list = run.shared.status().list;
+        if covered && !list.is_empty() {
+            let part = Rect::new(list.x as i32, list.y as i32, list.width, list.height);
+            s.bitmap_part(area, device, (w, h), rgba, part);
         }
     }
     fn trouble(&self) -> Option<String> {

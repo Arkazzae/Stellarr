@@ -418,6 +418,9 @@ pub enum FromHelper {
     Unplayable {
         code: i32,
     },
+    /// Where in the pictures that follow the page has a list open, as a
+    /// `<select>`'s; empty once it closed.
+    List(Rect),
 }
 
 #[derive(Default)]
@@ -930,6 +933,9 @@ impl Message for FromHelper {
             FromHelper::Unplayable { code } => {
                 o.u8(26).i32(*code);
             }
+            FromHelper::List(at) => {
+                o.u8(27).rect(*at);
+            }
         }
         o.0
     }
@@ -1059,6 +1065,7 @@ impl Message for FromHelper {
             },
             25 => FromHelper::Lost { url: i.str()? },
             26 => FromHelper::Unplayable { code: i.i32()? },
+            27 => FromHelper::List(i.rect()?),
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -1303,6 +1310,7 @@ mod tests {
         }
         round(FromHelper::Lost { url: "u".into() });
         round(FromHelper::Unplayable { code: 150 });
+        round(FromHelper::List(Rect::new(1, 2, 3, 4)));
     }
 
     #[test]

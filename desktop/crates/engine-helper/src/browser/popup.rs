@@ -6,9 +6,13 @@
 //! The engine places a list where a window would put it, which may run
 //! past the view; it is moved inside, and presses over it are moved back
 //! by as much, so they land on the row under the pointer.
+//!
+//! The app hears where the list is: what it draws over the page's picture
+//! goes under it.
 
-use crate::cef;
+use crate::{cef, tell};
 use std::sync::{LazyLock, Mutex, MutexGuard};
+use stellarr_engine::FromHelper;
 use stellarr_engine::wire::Rect;
 
 /// A box in view pixels, which may lie partly outside the view.
@@ -58,6 +62,8 @@ struct Popup {
     shown: bool,
     /// Where the engine puts it, in CSS pixels.
     asked: Place,
+    /// Where the app was told it is.
+    told: Rect,
     list: Picture,
     view: Picture,
     composed: Vec<u8>,
@@ -117,6 +123,9 @@ impl Popup {
 /// either: to have a picture under a new list, or to take an old one away.
 pub(super) fn show(shown: bool) {
     let mut popup = popup();
+    if !popup.told.is_empty() {
+        tell(FromHelper::List(Rect::default()))
+    }
     *popup = Popup::default();
     popup.shown = shown;
 }
@@ -169,6 +178,10 @@ pub(super) unsafe fn paint<R>(
         return None;
     }
     let at = popup.compose(scale);
+    if popup.told != at {
+        popup.told = at;
+        tell(FromHelper::List(at))
+    }
     let dirty = if list { at } else { dirty.union(at) };
     let (w, h) = (popup.view.width, popup.view.height);
     Some(send(&popup.composed, w, h, dirty))

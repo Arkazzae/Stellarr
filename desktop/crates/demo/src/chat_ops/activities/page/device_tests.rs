@@ -327,6 +327,12 @@ fn places(c: &mut ChatScene, tiles: &[(&str, [i32; 4])]) {
     let _ = shared(c).tx.send(Msg::Send(ToHelper::Commit { text }));
 }
 
+/// The page has a list open there: left, top, width and height.
+fn lists(c: &ChatScene, [x, y, w, h]: [u32; 4]) {
+    let text = format!("fake:list {x} {y} {w} {h}");
+    let _ = shared(c).tx.send(Msg::Send(ToHelper::Commit { text }));
+}
+
 fn watching(c: &mut ChatScene, who: &[&str]) {
     until(c, "whose cameras it shows", |c| wanted(c).watching == who);
 }
@@ -397,6 +403,12 @@ fn a_page_shows_the_cameras_in_the_places_it_has_for_them() {
     let first = Rect::new(area.x + 20, area.y + 20, 160, 120);
     assert_eq!(read.len(), 2);
     assert_eq!(read[0], (first, web!("activities.cameraImage").into()));
+    // A list the page has open is over the cameras, for as long as it is.
+    lists(&c, [40, 40, 60, 50]);
+    until(&mut c, "the list", |c| shows(c, (60, 60), page[1]));
+    assert!(shows(&c, (30, 60), OLA) && shows(&c, (60, 100), OLA));
+    lists(&c, [0; 4]);
+    until(&mut c, "the cameras again", |c| shows(c, (60, 60), OLA));
 
     // Yours, once you let it and once the call has a picture.
     says(&c, "ask", "cameraTile", 1);

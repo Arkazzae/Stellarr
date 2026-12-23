@@ -421,6 +421,20 @@ fn select_lists_are_drawn_into_the_picture() {
     }
     eprintln!("REPORT list at {shown:?}");
     assert!(shown.is_some_and(|(_, y)| y > 50), "the list is not drawn");
+    // The app knows where, and again when it is gone.
+    let listed = |run: &Run| {
+        run.said.iter().rev().find_map(|e| match e {
+            FromHelper::List(at) => Some(*at),
+            _ => None,
+        })
+    };
+    let (x, y) = shown.unwrap();
+    let at = listed(&run).expect("the app was not told of the list");
+    let inside = |v: u32, from: u32, size: u32| v >= from && v < from + size;
+    assert!(
+        inside(x, at.x, at.width) && inside(y, at.y, at.height),
+        "{at:?}"
+    );
     // Down and Enter pick the second; the list goes.
     for vk in [0x28, 0x0d] {
         let at = if vk == 0x28 {
@@ -441,6 +455,7 @@ fn select_lists_are_drawn_into_the_picture() {
         run.idle(Duration::from_millis(50));
     }
     assert!(run.find(OPTION).is_none(), "the list stayed drawn");
+    assert!(listed(&run).is_some_and(|at| at.is_empty()));
     run.engine.close(Duration::from_secs(5));
 }
 

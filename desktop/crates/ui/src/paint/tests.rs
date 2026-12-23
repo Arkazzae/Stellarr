@@ -645,6 +645,48 @@ fn a_pictures_shadow_follows_its_shape_and_is_made_once() {
 }
 
 #[test]
+fn a_part_of_a_picture_drawn_again_lands_on_the_same_pixels() {
+    let rgba: Vec<u8> = (0..25u8)
+        .flat_map(|i| [i * 10, 255 - i * 10, i, 255])
+        .collect();
+    let (box_, part) = (Rect::new(1, 1, 3, 3), Rect::new(1, 2, 2, 9));
+    let over = Color::rgb(9, 9, 9);
+    // One to one, cut to its box, and stretched to twice its size.
+    for (scale, whole) in [(1.5, Rect::new(2, 2, 5, 5)), (4., Rect::new(4, 4, 10, 10))] {
+        let mut once = Surface::scaled(8, 8, scale);
+        once.with_clip(box_, |s| s.device_bitmap(whole, 5, 5, &rgba, false));
+        let mut again = Surface::scaled(8, 8, scale);
+        again.with_clip(box_, |s| s.device_bitmap(whole, 5, 5, &rgba, false));
+        again.fill(Rect::new(0, 0, 8, 8), over);
+        assert!(again.bitmap_part(box_, whole, (5, 5), &rgba, part));
+        let width = once.device_width();
+        let times = whole.width / 5;
+        let landed = Rect::new(
+            whole.x + times as i32,
+            whole.y + 2 * times as i32,
+            2 * times,
+            3 * times,
+        )
+        .intersection(once.device(box_))
+        .unwrap();
+        for y in 0..width as i32 {
+            for x in 0..width as i32 {
+                let at = (y as u32 * width + x as u32) as usize;
+                let of = |s: &Surface| s.pixels().as_chunks::<4>().0[at];
+                if landed.intersection(Rect::new(x, y, 1, 1)).is_none() {
+                    assert_eq!(of(&again), [9, 9, 9, 255], "({x}, {y})");
+                } else if times == 1 {
+                    assert_eq!(of(&again), of(&once), "({x}, {y})");
+                } else {
+                    assert_ne!(of(&again), [9, 9, 9, 255], "({x}, {y})");
+                }
+            }
+        }
+        assert!(!again.bitmap_part(box_, whole, (5, 5), &rgba[4..], part));
+    }
+}
+
+#[test]
 fn a_picture_at_the_display_pixels_lands_one_to_one_and_is_cut_to_its_box() {
     // At 150 % a box of 3 logical pixels at x = 1 lands on 4 device ones
     // (2 to 6); a picture made for it at 5 × 5 is one larger each way.
