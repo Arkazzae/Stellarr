@@ -1,4 +1,5 @@
-//! Lazily initialize system font discovery only for unbaked graphemes and code.
+//! Use the system's fonts only for unbaked graphemes and code. They are found
+//! at the first of those, unless [find_fonts] looked for them ahead.
 //! Keep glyph data in memory on the rendering thread, never persist fonts.
 use super::Stand;
 use crate::paint::{Color, Rect, Surface};
@@ -6,7 +7,14 @@ use cosmic_text::{
     Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache,
     fontdb::{Database, Style, Weight},
 };
-use std::{cell::RefCell, collections::HashMap, ffi::OsStr, path::PathBuf};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ffi::OsStr,
+    path::PathBuf,
+    sync::{Mutex, PoisonError},
+    thread::{Builder, JoinHandle},
+};
 
 /// Which of the system's faces a run is set in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,7 +104,7 @@ fn fixed_family(db: &Database) -> Option<&'static str> {
 /// The measures of the face code is drawn in, read once.
 pub(super) fn fixed() -> Fixed {
     FONTS.with_borrow_mut(|slot| {
-        let Fonts { system, fixed, .. } = slot.get_or_insert_with(|| Fonts::new(system_fonts()));
+        let Fonts { system, fixed, .. } = slot.get_or_insert_with(first_fonts);
         *fixed.get_or_insert_with(|| {
             let shaped = Shaped::new(system, "0", Cut::Code, Metrics::new(16., 20.));
             let glyph = (shaped.buffer.layout_runs().next())
@@ -159,6 +167,33 @@ pub(super) static OUTFIT: [&[u8]; 2] = [
     include_bytes!("outfit-latin.ttf"),
     include_bytes!("outfit-latin-ext.ttf"),
 ];
+
+/// The system's fonts while a thread looks for them.
+static COMING: Mutex<Option<JoinHandle<Option<Fonts>>>> = Mutex::new(None);
+
+/// Looks for the system's fonts on a thread of its own, for an app to do when
+/// it starts. On a disk not read yet that takes a second and more, for which
+/// the UI thread would stand still at the first emoji or piece of code.
+pub fn find_fonts() {
+    let look = || {
+        FONTS.set(Some(Fonts::new(system_fonts())));
+        // What the first code and the first emoji read is read here as well.
+        fixed();
+        let mut unseen = Surface::new(24, 24);
+        let at = Stand { y: 0, nudge: 0 };
+        render("🙂", 16, Some((&mut unseen, 0, at, Color::rgb(0, 0, 0))));
+        FONTS.take()
+    };
+    let coming = Builder::new().name("fonts".into()).spawn(look).ok();
+    *COMING.lock().unwrap_or_else(PoisonError::into_inner) = coming;
+}
+
+/// The fonts the thread found, waiting for it if need be, or found now.
+fn first_fonts() -> Fonts {
+    let coming = COMING.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let found = coming.and_then(|found| found.join().ok().flatten());
+    found.unwrap_or_else(|| Fonts::new(system_fonts()))
+}
 
 /// The system's fonts. On Linux they are found through fontconfig's
 /// config, so a system without /etc/fonts/fonts.conf finds none even with
@@ -347,7 +382,7 @@ fn with_run<T>(
     let size = if size == 40 { 40 } else { size.clamp(10, 28) };
     let h = size + 4;
     FONTS.with_borrow_mut(|slot| {
-        let fonts = slot.get_or_insert_with(|| Fonts::new(system_fonts()));
+        let fonts = slot.get_or_insert_with(first_fonts);
         let Fonts {
             system,
             cache,
@@ -468,6 +503,20 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fonts looked for ahead, on another thread, set text as those found at
+    /// its first use.
+    #[test]
+    fn fonts_found_ahead_are_the_same() {
+        let widths = || {
+            let code = render_family("let 🙂", 16, None, Cut::Code);
+            (code, render("🙂", 16, None), fixed().advance)
+        };
+        let found = widths();
+        find_fonts();
+        let ahead = std::thread::spawn(widths);
+        assert_eq!(ahead.join().unwrap(), found);
+    }
 
     /// Without fontconfig's config the folders it would name are read: the
     /// system's, the user's data folder's, and the old one in home.

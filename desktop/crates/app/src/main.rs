@@ -2531,6 +2531,9 @@ fn run(mode: Mode) -> Result<()> {
         stellarr_client::keep_on_device();
         stellarr_client::chat_ops::saves::tidy();
     }
+    if mode.live() {
+        stellarr_ui::text::find_fonts()
+    }
     let events = EventLoop::<Wake>::with_user_event().build()?;
     events.set_control_flow(ControlFlow::Wait);
     if matches!(mode, Mode::Interactive) {

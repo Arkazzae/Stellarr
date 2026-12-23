@@ -7,7 +7,7 @@ pub use breaks::breaks;
 mod cuts;
 mod device;
 mod fallback;
-pub use fallback::clear_cache;
+pub use fallback::{clear_cache, find_fonts};
 pub mod mono;
 use crate::paint::{Color, Rect, Surface};
 use cuts::{CUTS, FACES};
