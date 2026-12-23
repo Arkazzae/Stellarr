@@ -4,6 +4,11 @@ version = "0.1.1"
 edition = "2024"
 publish = false
 
+# What the deb and the rpm run as root to install a new version.
+[[bin]]
+name = "stellarr-install-update"
+path = "src/stellarr-install-update.rs"
+
 [dependencies]
 data-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

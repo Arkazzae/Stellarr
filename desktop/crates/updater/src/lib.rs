@@ -8,6 +8,7 @@
 mod apps;
 mod digest;
 mod fetch;
+pub mod install;
 mod keys;
 pub mod manifest;
 mod place;

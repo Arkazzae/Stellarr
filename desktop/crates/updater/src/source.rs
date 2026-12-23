@@ -46,6 +46,11 @@ impl Source {
         }
     }
 
+    /// Who may sign them.
+    pub fn keys(&self) -> Keys {
+        self.keys.clone()
+    }
+
     pub(crate) fn file(&self, version: Version, name: &str) -> String {
         format!("{}/desktop-v{version}/{name}", self.files)
     }
