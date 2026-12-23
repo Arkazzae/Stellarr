@@ -36,16 +36,23 @@ fail() {
 ok() {
     echo "ok: $*"
 }
+# Waits until the app's log says so, and no longer than until it says since the
+# last start that a version came to nothing: no other word follows that one.
 said() {
+    local over
     for _ in {1..240}; do
+        over=$(tail -n "+$from" "$log" 2>/dev/null |
+            grep -E 'not for here:|looking for a version:|version [0-9.]+:|did not take over:|is (not )?back$' || true)
         if grep -qsF -- "$1" "$log"; then
             return 0
         fi
+        [[ -z $over ]] || break
         sleep 0.5
     done
     fail "the app's log never said: $1"
 }
 start() {
+    from=$(($(wc -l 2>/dev/null < "$log" || echo 0) + 1))
     open -n --env STELLARR_REHEARSAL_PRESS=1 "$1"
 }
 stop() {
@@ -95,7 +102,6 @@ begin
 # A version that ends as soon as it is opened: the one before comes back by
 # itself and leaves that one alone from then on.
 returned() {
-    said "$1"
     pgrep -qx stellarr-desktop || fail 'the version before does not run'
     stop
     diff -r "$work/older-image/Stellarr.app" "$app" || fail 'the version before is not what it was'
@@ -106,10 +112,17 @@ later() {
 echo broken > "$release/fault.txt"
 start "$app"
 said 'version 0.0.2 took over from 0.0.1'
-returned 'version 0.0.2 did not start, 0.0.1 is back'
+said 'version 0.0.2 did not start, 0.0.1 is back'
+# macOS opens that one in its own time.
+for _ in {1..60}; do
+    [[ -z $(sed '1,/0.0.1 is back$/d' "$log" | grep -F 'graphics: ') ]] || break
+    sleep 0.5
+done
+returned
 later
 start "$app"
-returned 'version 0.0.2 is out, not for here: it did not start here'
+said 'version 0.0.2 is out, not for here: it did not start here'
+returned
 [[ $(grep -c 'version 0.0.2 took over' "$log") == 1 ]] || fail 'the version that does not start was tried again'
 ok 'a version that does not start gives way to the one before, once and for all'
 
