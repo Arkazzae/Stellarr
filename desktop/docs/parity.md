@@ -53,6 +53,7 @@ Known differences:
 
 - The web keeps showing those rooms until its next reconnect.
 - The launcher at the foot of the server column closes as the pointer leaves, instead of 140 ms later.
+- On macOS closing the window leaves the app in the Dock, signed in and in its call. A second start, a click in the Dock or on a notification brings the window back, and ⌘Q ends the app.
 - The count that the installed web app shows on its icon is on the Windows taskbar button, on the app's icon in the Dock on macOS, and on Linux in docks that read the launcher entry signal.
 - The open navigation and members drawers are solid over a wallpaper, and a closed one casts no shadow. On the web they are see-through, and the shadow stays at the window's edge.
 
@@ -249,7 +250,7 @@ Known differences:
 
 **Web:** `containers/ActivityHost.tsx`, `containers/ActivityWindow.tsx`, `components/voice/`. **Desktop:** `chat_ops/activities.rs`, `chat_ops/activities/`, `shell/media/activity_slot.rs`. See [activities](activities.md).
 
-HTML and JavaScript activities run in the Chromium-based engine the packages carry, under the web frame's `sandbox` and `allow`, painted at the display's pixels, up to 2048 a side and 2048 × 1536 in all, which two pages share. Your own activity and the call's run side by side, each page in a helper process of its own.
+HTML and JavaScript activities run in the Chromium-based engine that every package carries, on Windows, macOS and Linux, under the web frame's `sandbox` and `allow`, painted at the display's pixels, up to 2048 a side and 2048 × 1536 in all, which two pages share. Your own activity and the call's run side by side, each page in a helper process of its own.
 
 Known differences:
 
