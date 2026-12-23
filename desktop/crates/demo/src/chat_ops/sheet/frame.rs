@@ -7,6 +7,7 @@ use crate::appearance::rows::{self as set, Words, px, snap};
 use crate::chat_ops::card::{Area, Entry, tabbed, turned};
 use crate::controls::{Choice, Place, State, Well};
 use crate::dialog::VIEW_IN;
+use crate::editor::{Stretch, paint_grip};
 use crate::settings_frame::{
     Danger, Dragged, FINGER, PaneList, PaneTab, SaveBar, Scroller, SettingsShell,
 };
@@ -89,6 +90,7 @@ impl Paint {
                         pitch: face.size() * 155,
                         pad: 11,
                         down: c.sheet.down,
+                        corner: true,
                     });
                     words.y += 1;
                     words.height = words.height.saturating_sub(2);
@@ -680,6 +682,10 @@ impl ChatScene {
                             icon(s, "search", r.x + 13, y, 16, DIM);
                         }
                         self.paint_entry(s, words, &entry, on);
+                        if entry.area.is_some() {
+                            let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
+                            paint_grip(s, inner, entry.bar(words).is_some());
+                        }
                     }
                     Paint::Switch(r, on, enabled) => {
                         let off = !*enabled;
@@ -809,7 +815,11 @@ impl ChatScene {
         if self.sheet_carries() {
             return Cursor::Grabbing;
         }
-        match self.pointer.and_then(|(x, y)| self.sheet_frame().hit(x, y)) {
+        let f = self.sheet_frame();
+        if self.sheet.stretch.held() || self.over_area_corner(&f).is_some() {
+            return Cursor::ResizeHeight;
+        }
+        match self.pointer.and_then(|(x, y)| f.hit(x, y)) {
             Some(Hit::Field(_) | Hit::Query) => Cursor::Text,
             Some(Hit::Grip(_)) => Cursor::Grab,
             // A row with a check box of the browser's own keeps the arrow.
@@ -862,6 +872,7 @@ impl ChatScene {
             || self.pick_event(e, &f, now_ms)
             || self.role_colour_event(e, &f)
             || self.sheet_question_event(e)
+            || self.area_corner_event(e, &f)
             || self.sheet_bar_event(e, &f)
         {
             return;
@@ -948,6 +959,29 @@ impl ChatScene {
             Event::Key(k) => self.sheet.paged = smooth::key_step(*k, f.body.height),
             _ => {}
         }
+    }
+    /// The pane's textarea, while the pointer is on the corner that sizes it.
+    fn over_area_corner(&self, f: &Frame) -> Option<Rect> {
+        let at = self.pointer?;
+        let on = |p: &Paint| match p {
+            Paint::Field(r, _, true, ..) if Stretch::corner(*r, at) => Some(*r),
+            _ => None,
+        };
+        let over = matches!(f.hit(at.0, at.1), Some(Hit::Field(_)));
+        // Its bar ends over the corner.
+        let bar = self.sheet_field_bar(f);
+        let barred = bar.is_some_and(|bar| bar.track().contains(at.0, at.1));
+        (f.paint.iter().find_map(on)).filter(|_| over && !barred)
+    }
+    /// Drags that corner. The web sets no height it ends at.
+    fn area_corner_event(&mut self, e: &Event, f: &Frame) -> bool {
+        let field = self.over_area_corner(f);
+        let limits = (form::AREA, i32::MAX);
+        let heard = self.sheet.stretch.hear(e, self.pointer, field, limits);
+        if heard && let Event::Move(x, y) = *e {
+            self.pointer = Some((x, y));
+        }
+        heard
     }
     /// Drags the scrollbars of the list and the pane.
     fn sheet_bar_event(&mut self, e: &Event, f: &Frame) -> bool {

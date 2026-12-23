@@ -120,6 +120,51 @@ fn a_long_description_scrolls_in_its_own_box() {
 }
 
 #[test]
+fn a_description_is_dragged_taller_by_its_corner() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    click(&mut s, ABOUT);
+    s.sheet.focus = None;
+    let field = |s: &ChatScene| s.sheet_frame().rect(&ABOUT).unwrap().0;
+    let first = field(&s);
+    let foot = first.y + first.height as i32;
+    let corner = (first.x + first.width as i32 - 4, foot - 4);
+    let drag = |s: &mut ChatScene, by: i32| {
+        s.event(Event::Move(corner.0, corner.1 + by), 0);
+        field(s).height as i32
+    };
+    assert_eq!(drag(&mut s, 0), form::AREA);
+    assert_eq!(s.cursor(), Cursor::ResizeHeight);
+    s.event(Event::Down, 0);
+    // What is under it moves down with it, and it gets no lower than it was.
+    let most = s.sheet_frame().max;
+    assert_eq!(drag(&mut s, 60), form::AREA + 60);
+    assert_eq!(s.sheet_frame().max, most + 60);
+    assert_eq!(drag(&mut s, -60), form::AREA);
+    assert_eq!(drag(&mut s, 20), form::AREA + 20);
+    s.event(Event::Up, 0);
+    assert_eq!(drag(&mut s, 90), form::AREA + 20);
+    assert!(s.sheet.focus.is_none());
+    s.draw(&mut Surface::recorder(1280, 800));
+    // The bar beside a long text ends over the corner.
+    click(&mut s, ABOUT);
+    s.event(Event::Text("1\n2\n3\n4\n5\n6\n7\n8".into()), 0);
+    let bar = s.sheet_field_bar(&s.sheet_frame()).expect("a scrollbar");
+    let track = bar.track();
+    let r = field(&s);
+    let end = r.y + r.height as i32;
+    assert_eq!(end - (track.y + track.height as i32), 1 + 8);
+    s.event(Event::Move(track.x + 2, end - 10), 0);
+    assert_ne!(s.cursor(), Cursor::ResizeHeight);
+    s.event(Event::Move(track.x + 2, end - 4), 0);
+    assert_eq!(s.cursor(), Cursor::ResizeHeight);
+    // The pane that comes back has it at its own height.
+    s.sheet.form.reset();
+    click(&mut s, Hit::Nav(Pane::Members));
+    click(&mut s, Hit::Nav(Pane::Overview));
+    assert_eq!(field(&s).height as i32, form::AREA);
+}
+
+#[test]
 fn tab_picks_a_line_and_leaves_a_textareas_caret() {
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
     while s.sheet.focus != Some(NAME) {

@@ -38,6 +38,7 @@ mod tests;
 mod typing;
 mod unread;
 use super::confirm::Confirm;
+use crate::editor::Stretch;
 use crate::settings_frame::{Grip, flashed};
 use frame::Hit;
 use panes::Act;
@@ -374,6 +375,8 @@ pub(crate) struct Sheet {
     scroll: i32,
     /// How far the textarea in the pane is scrolled: there is one at most.
     down: i32,
+    /// How high its corner was dragged.
+    stretch: Stretch,
     /// How far a key wants the pane or the dialog's list moved, until its
     /// event ends.
     paged: Option<i64>,
@@ -731,6 +734,7 @@ impl ChatScene {
             c.sheet.role = None;
             c.sheet.scroll = 0;
             c.sheet.down = 0;
+            c.sheet.stretch = Stretch::default();
             c.sheet.error.clear();
             c.sheet.saved = false;
             c.sheet.confirm = None;

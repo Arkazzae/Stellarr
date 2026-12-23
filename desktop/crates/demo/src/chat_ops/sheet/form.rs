@@ -7,6 +7,8 @@ use crate::appearance::rows::{LABEL, SENTENCE, Words, px, snap};
 use crate::controls::{SWITCH, State, native_height, select_height};
 use stellarr_ui::text::Face;
 
+/// The least height of `.set-area`.
+pub(super) const AREA: i32 = 88;
 /// `.ss-count`: how much of a text is typed, of how much it may be.
 const COUNT: Words = Words::new(12, 400, 160, DIM);
 /// `.ss-people-txt`: the names of who has a role.
@@ -205,6 +207,7 @@ impl ChatScene {
             .push(Paint::Label(boxed(x, label.y, room, words), label));
         let large = f.large();
         let face = field_face(large);
+        let area = px(self.sheet.stretch.tall().unwrap_or(AREA));
         let mut field = |tall: i32, i: usize, area: bool, hint, open: bool| {
             let r = boxed(cx, y, cw, tall);
             f.paint.push(Paint::Field(r, i, area, hint, face));
@@ -216,9 +219,9 @@ impl ChatScene {
         let tall = match control {
             Control::Input(i, hint) => field(field_height(large), i, false, hint, true),
             Control::Locked(i) => field(field_height(large), i, false, "", false),
-            Control::Area(i, hint) => field(px(88), i, true, hint, true),
+            Control::Area(i, hint) => field(area, i, true, hint, true),
             Control::Counted(i, hint, most) => {
-                let area = field(px(88), i, true, hint, true);
+                let area = field(area, i, true, hint, true);
                 let typed = self
                     .sheet
                     .field(i)

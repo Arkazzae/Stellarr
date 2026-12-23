@@ -13,7 +13,7 @@ mod history;
 mod markers;
 mod source;
 mod words;
-pub(crate) use bars::{FieldBar, Written, paint_grip};
+pub(crate) use bars::{FieldBar, Stretch, Written, paint_grip};
 pub(crate) use clicks::{Clicks, Under};
 pub(crate) use hand::Hand;
 pub(crate) use history::Past;

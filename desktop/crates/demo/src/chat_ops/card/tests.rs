@@ -18,6 +18,7 @@ fn area(pad: i32) -> Option<Area> {
         pitch: 2100,
         pad,
         down: 0,
+        corner: false,
     })
 }
 

@@ -483,6 +483,7 @@ impl ChatScene {
             pitch: face.size() * 150,
             pad: 10,
             down: self.sheet.down,
+            corner: false,
         });
         let pieces = vec![
             Piece::Well(at, hit, Well::Step, false),

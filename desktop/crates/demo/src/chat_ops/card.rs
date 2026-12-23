@@ -172,6 +172,8 @@ pub(crate) struct Area {
     pub pad: i32,
     /// How far it is scrolled.
     pub down: i32,
+    /// Its corner can be dragged, which takes the end of its bar.
+    pub corner: bool,
 }
 impl Area {
     /// How far down the letters of its `i`th line stand.
@@ -445,7 +447,8 @@ impl<H> Entry<H> {
     pub fn bar(&self, r: Rect) -> Option<Bar> {
         let area = self.area?;
         let (_, most) = self.laid(r, area);
-        let view = Rect::new(r.x - ASIDE as i32, r.y, r.width + 2 * ASIDE, r.height);
+        let high = r.height.saturating_sub(if area.corner { BAR } else { 0 });
+        let view = Rect::new(r.x - ASIDE as i32, r.y, r.width + 2 * ASIDE, high);
         bar(view, area.down.clamp(0, most), most)
     }
     /// Where the caret lands from a key that moves it by lines, in a textarea

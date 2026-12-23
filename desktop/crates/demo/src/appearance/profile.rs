@@ -4,7 +4,7 @@ use super::pane::{Decor, Item, Layout, Pane, Target};
 use super::rows::{LABEL, NOTE, Rows, SENTENCE, Seat, Words, px, snap};
 use super::*;
 use crate::controls::{State, Well};
-use crate::editor::paint_grip;
+use crate::editor::{Stretch, paint_grip};
 use crate::images::soon::Soon;
 use crate::settings_frame::{SaveBar, SavePlace, flashed};
 use crate::settings_security::in_line;
@@ -26,9 +26,8 @@ const LIMITS: [usize; 3] = [64, 32, 2000];
 const TOOLS: i32 = 40;
 /// The side of a button in it.
 const TOOL: u32 = 30;
-/// How high the bio's field can be dragged, and the corner that is dragged.
+/// How high the bio's field can be dragged.
 const AREA: (i32, i32) = (120, 280);
-const CORNER: u32 = 15;
 /// The emoji grid that hangs from the bio's box, and what stays free beside it.
 const GRID: (u32, u32) = (392, 438);
 const GRID_SIDE: u32 = 12;
@@ -72,10 +71,8 @@ pub(super) struct Profile {
     pub preview: bool,
     /// The emoji grid is open for the bio.
     pub emoji: bool,
-    /// How high the bio's field was dragged, and while its corner is held,
-    /// where it was taken and how high the field was then.
-    tall: Option<i32>,
-    held: Option<(i32, i32)>,
+    /// How high the bio's field was dragged.
+    stretch: Stretch,
     /// What the banner shows without a background of the account's own, and
     /// what lies under one and under the scene until that is there.
     scene: OnceCell<Soon<Scenery>>,
@@ -136,7 +133,7 @@ impl Profile {
         self.emoji = false;
         self.refused = None;
         self.sent.iter_mut().for_each(|s| s.1 = None);
-        (self.tall, self.held) = (None, None);
+        self.stretch = Stretch::default();
     }
     pub fn close(&mut self) {
         self.blocked = false;
@@ -510,7 +507,7 @@ impl ChatScene {
         }
         p.preview = !p.preview;
         // The field comes back at its own height.
-        (p.tall, p.held) = (None, None);
+        p.stretch = Stretch::default();
         if p.emoji {
             p.emoji = false;
             self.emoji.close();
@@ -635,41 +632,19 @@ impl ChatScene {
     }
     /// Drags the corner of the bio's field, which sets how high it is.
     pub(super) fn bio_corner(&mut self, e: &Event, l: &Layout) -> bool {
-        if matches!(e, Event::Down)
-            && let Some(field) = self.over_corner(l)
-            && let Some((_, y)) = self.pointer
-        {
-            self.appearance.profile.held = Some((y, field.height as i32));
-            return true;
+        let field = self.over_corner(l);
+        let stretch = &mut self.appearance.profile.stretch;
+        let heard = stretch.hear(e, self.pointer, field, AREA);
+        if heard && let Event::Move(x, y) = *e {
+            self.pointer = Some((x, y));
         }
-        let p = &mut self.appearance.profile;
-        let Some((from, tall)) = p.held else {
-            return false;
-        };
-        match *e {
-            Event::Move(x, y) => {
-                p.tall = Some((tall + y - from).clamp(AREA.0, AREA.1));
-                self.pointer = Some((x, y));
-            }
-            Event::Up => p.held = None,
-            Event::Blur => {
-                p.held = None;
-                return false;
-            }
-            _ => return false,
-        }
-        true
+        heard
     }
     /// The bio's field, while the pointer is on the corner that sizes it.
     fn over_corner(&self, l: &Layout) -> Option<Rect> {
-        let (x, y) = self.pointer?;
-        let field = l
-            .under((x, y))
-            .filter(|i| i.target == Target::Field(2))?
-            .rect;
-        let (right, foot) = (field.x + field.width as i32, field.y + field.height as i32);
-        let corner = CORNER as i32;
-        (x >= right - corner && y >= foot - corner).then_some(field)
+        let at = self.pointer?;
+        let field = l.under(at).filter(|i| i.target == Target::Field(2))?.rect;
+        Stretch::corner(field, at).then_some(field)
     }
     /// The pointer over the profile pane's sheet.
     pub(crate) fn profile_cursor(&self) -> Option<Cursor> {
@@ -677,7 +652,7 @@ impl ChatScene {
         if a.page != Page::Account || a.profile.emoji {
             return None;
         }
-        if a.profile.held.is_some() {
+        if a.profile.stretch.held() {
             return Some(Cursor::ResizeHeight);
         }
         let l = self.settings_layout();
@@ -1022,7 +997,7 @@ impl ChatScene {
                 self.typed_bio(text, BIO_ROW).tall()
             };
             px(AREA.0).max(lines + px(24))
-        } else if let Some(tall) = pr.tall {
+        } else if let Some(tall) = pr.stretch.tall() {
             px(tall)
         } else {
             // `rows={6}`, in the larger text where that is.

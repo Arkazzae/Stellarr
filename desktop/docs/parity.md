@@ -230,7 +230,7 @@ Known differences:
 - A list that does not load says so and offers to read it again. The web does so for webhooks and bots only and shows the others as empty.
 - During a call a played sound goes through the call's output, where the web plays it in the page.
 - A sound can be dropped into the first and the last place.
-- In narrow panes the overview's card stands over its words, and a role's colours under their name. The description has no corner to drag it taller.
+- In narrow panes the overview's card stands over its words, and a role's colours under their name.
 
 ## Creating servers and the import
 

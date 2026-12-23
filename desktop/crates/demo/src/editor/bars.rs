@@ -242,6 +242,64 @@ pub(crate) fn paint_grip(s: &mut Surface, r: Rect, barred: bool) {
     }
 }
 
+/// The side of the corner such a field is dragged by.
+const CORNER: i32 = 15;
+
+/// How high a field is made by dragging its corner, as `resize: vertical`
+/// lets one on the web.
+#[derive(Default)]
+pub(crate) struct Stretch {
+    tall: Option<i32>,
+    /// While the corner is held, where it was taken and how high the field was
+    /// then.
+    held: Option<(i32, i32)>,
+}
+impl Stretch {
+    /// Whether a point is on the corner of the field in `r`.
+    pub(crate) fn corner(r: Rect, (x, y): (i32, i32)) -> bool {
+        let (right, foot) = (r.x + r.width as i32, r.y + r.height as i32);
+        (right - CORNER..right).contains(&x) && (foot - CORNER..foot).contains(&y)
+    }
+    /// How high it was dragged, if it was.
+    pub(crate) fn tall(&self) -> Option<i32> {
+        self.tall
+    }
+    pub(crate) fn held(&self) -> bool {
+        self.held.is_some()
+    }
+    /// Takes a press at `at` on the corner of a `field` and what follows until
+    /// it is let go, no lower than `least` and no higher than `most`. False
+    /// for what is for others.
+    pub(crate) fn hear(
+        &mut self,
+        event: &Event,
+        at: Option<(i32, i32)>,
+        field: Option<Rect>,
+        (least, most): (i32, i32),
+    ) -> bool {
+        if matches!(event, Event::Down)
+            && let (Some(field), Some(at)) = (field, at)
+            && Self::corner(field, at)
+        {
+            self.held = Some((at.1, field.height as i32));
+            return true;
+        }
+        let Some((from, tall)) = self.held else {
+            return false;
+        };
+        match *event {
+            Event::Move(_, y) => self.tall = Some((tall + y - from).clamp(least, most)),
+            Event::Up => self.held = None,
+            Event::Blur => {
+                self.held = None;
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 #[test]
 fn a_thumb_is_dragged_and_a_press_past_it_turns_a_page() {
     let mut draft = Draft::kept(&"wiersz\n".repeat(30));
