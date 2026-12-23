@@ -98,7 +98,6 @@ Known differences:
 
 Known differences:
 
-- Raw AAC with more than two channels does not play, and raw HE-AAC plays without its highest frequencies.
 - A Vimeo link opens in the browser instead of playing in its card: Vimeo sends its films in H.264, which the engine does not play.
 - A YouTube video kept only in H.264, as some live streams are, shows YouTube's own message in its card.
 - On Ubuntu 24.04 and later the AppImage opens YouTube videos in the browser, as the system refuses it the engine's sandbox; the deb plays them.

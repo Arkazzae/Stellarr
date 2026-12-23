@@ -1125,7 +1125,7 @@ mod tests {
     fn ffmpeg_gives_sound_its_sides_and_levels_as_chrome_does() {
         use crate::voice::audio::sound::{
             self,
-            tests::{SURROUND, mixed_down, near, tone, tones, wave},
+            tests::{SURROUND, adts, mixed_down, near, tone, tones, wave},
         };
         let through = |bytes: &[u8]| {
             let mut out = Vec::new();
@@ -1165,6 +1165,14 @@ mod tests {
             assert!(tone(&he, 0, 440.) > 0.4 && tone(&he, 1, 440.) < 0.05);
             assert!(tone(&he, 1, 1000.) > 0.2 && tone(&he, 0, 1000.) < 0.05);
         }
+        // Without a container nothing says that the encoder led in.
+        let raw = adts(include_bytes!("../audio/sound/stereo-he-aac.m4a"), 7, 1);
+        let he = read(&raw, 0.);
+        assert!((28_000..40_000).contains(&he.len()), "{}", he.len());
+        assert!(tone(&he, 0, 440.) > 0.4 && tone(&he, 1, 440.) < 0.05);
+        assert!(tone(&he, 1, 1000.) > 0.2 && tone(&he, 0, 1000.) < 0.05);
+        let raw = adts(include_bytes!("../audio/sound/surround-aac.m4a"), 3, 6);
+        mixed_down("raw AAC", &read(&raw, 0.)[2_112..][..19_000]);
         let from = |seconds| read(include_bytes!("../audio/sound/surround-aac.m4a"), seconds);
         let whole = from(0.);
         assert!((18_700..22_600).contains(&whole.len()), "{}", whole.len());

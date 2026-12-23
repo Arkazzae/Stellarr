@@ -274,12 +274,18 @@ fn outside(job: &mut Job) -> ResultWire<()> {
     clip::read_sound(&file, &mut |pairs, hz| job.give(pairs, hz))
 }
 
-/// Whether an AAC file's setup says, after that of the plain AAC inside,
-/// that it is HE-AAC, as Apple's encoder writes it. Symphonia refuses a file
-/// that says so first, but misses this and would play the plain part alone:
-/// without the highest frequencies, and version 2 in mono.
-fn hides_he_aac(setup: &[u8]) -> bool {
-    matches!(setup, [_, _, 0x56, 0xe5, more, ..] if more & 0x80 != 0)
+/// Whether an AAC file is HE-AAC, or may be. Symphonia refuses a file whose
+/// setup says so first, but not one that says it after that of the plain
+/// AAC inside, as Apple's encoder does, or nowhere, as a raw one. It would
+/// play the plain part alone: without the highest frequencies, and version 2
+/// in mono. The plain part has half the rate, which is never over 24 kHz.
+fn may_be_he_aac(setup: &[u8], hz: Option<u32>) -> bool {
+    match setup {
+        [_, _, 0x56, 0xe5, more, ..] => more & 0x80 != 0,
+        // The rate's place in the list of rates, which begins with 96 kHz.
+        [a, b, ..] => (6..=12).contains(&((a & 7) << 1 | b >> 7)),
+        _ => hz.is_some_and(|hz| hz <= 24_000),
+    }
 }
 
 /// Everything Symphonia reads; HE-AAC, of which it reads a part, only with
@@ -315,7 +321,7 @@ fn symphonia(job: &mut Job, partly: bool) -> ResultWire<()> {
     let params = track.codec_params.as_ref().and_then(|p| p.audio());
     let params = params.ok_or(BAD)?;
     let setup = params.extra_data.as_deref().unwrap_or_default();
-    if !partly && params.codec == CODEC_ID_AAC && hides_he_aac(setup) {
+    if !partly && params.codec == CODEC_ID_AAC && may_be_he_aac(setup, params.sample_rate) {
         return Err(BAD);
     }
     let mut decoder = symphonia::default::get_codecs()

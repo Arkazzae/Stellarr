@@ -176,9 +176,35 @@ fn a_part_of_he_aac_is_played_only_for_want_of_the_whole() {
     };
     symphonia(&mut Job::new(file, Way::Through, 0., &mut keep), true).unwrap();
     assert!(part.iter().all(|[l, r]| l == r) && !part.is_empty());
-    // Plain AAC may say that nothing more follows.
-    assert!(!hides_he_aac(&[0x12, 0x10, 0x56, 0xe5, 0]));
-    assert!(!hides_he_aac(&[0x12, 0x10]));
+    // The same without a container, which says nothing of it.
+    let raw = adts(include_bytes!("stereo-he-aac.m4a"), 7, 1);
+    let mut refused = |_: &[Pair], _| Ok(());
+    let mut job = Job::new(Bytes::Here(&raw), Way::Through, 0., &mut refused);
+    assert_eq!(symphonia(&mut job, false), Err(BAD));
+    // Plain AAC may say that nothing more follows, or be too fast for it.
+    assert!(!may_be_he_aac(&[0x13, 0x90, 0x56, 0xe5, 0], None));
+    assert!(!may_be_he_aac(&[0x12, 0x10], None));
+    assert!(may_be_he_aac(&[0x13, 0x90], None));
+    assert!(!may_be_he_aac(&[], Some(44_100)));
+}
+
+/// The AAC of an M4A without its container, each packet under a header of
+/// its own as `.aac` files have it. `rate` is the place of its rate in the
+/// list of rates.
+pub(in crate::voice) fn adts(file: &'static [u8], rate: u8, channels: u8) -> Vec<u8> {
+    let stream = MediaSourceStream::new(Box::new(Cursor::new(file)), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .probe(&Hint::new(), stream, Default::default(), Default::default())
+        .unwrap();
+    let mut out = Vec::new();
+    while let Some(packet) = format.next_packet().unwrap() {
+        let long = packet.data.len() as u16 + 7;
+        out.extend([0xff, 0xf1, 1 << 6 | rate << 2 | channels >> 2]);
+        out.push((channels & 3) << 6 | (long >> 11) as u8);
+        out.extend([(long >> 3) as u8, (long << 5) as u8 | 0x1f, 0xfc]);
+        out.extend_from_slice(&packet.data);
+    }
+    out
 }
 
 #[test]

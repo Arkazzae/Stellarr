@@ -93,9 +93,10 @@ APPIMAGE_PINS=(LIBFUSE RUNTIME)
 # What the client asks of ffmpeg and nothing more. Names are configure's.
 #
 # Patent-licensed codecs, decode only, by the owner's decision of
-# 2026-12-21: H.264 and AAC so that MP4 and MOV clips from phones play.
+# 2026-12-21: H.264 and AAC so that MP4 and MOV clips from phones play, and
+# AAC without a container, whose HE-AAC only FFmpeg reads whole.
 # HEVC stays out, and so does every encoder for these formats.
-PATENTED=(--enable-decoder=h264,aac --enable-parser=h264,aac)
+PATENTED=(--enable-decoder=h264,aac --enable-parser=h264,aac --enable-demuxer=aac)
 COMMON=(
     --enable-protocol=file,pipe
     # The lavfi input hands over its pictures wrapped.
@@ -456,7 +457,7 @@ check() {
     need decoders vp8 vp9 mjpeg rawvideo h264 aac theora opus vorbis mp3float flac \
         pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_f32le pcm_f32be pcm_u8 pcm_alaw pcm_mulaw
     lack decoders hevc libvpx libvpx-vp9
-    need demuxers ivf rawvideo yuv4mpegpipe mov mp4 matroska webm ogg mp3 wav image2pipe
+    need demuxers ivf rawvideo yuv4mpegpipe mov mp4 matroska webm ogg mp3 wav aac image2pipe
     need muxers ivf rawvideo yuv4mpegpipe image2pipe f32le nut matroska null
     need protocols file pipe
     lack protocols http https tcp udp rtmp

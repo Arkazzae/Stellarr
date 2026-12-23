@@ -43,9 +43,9 @@ change them, build ffmpeg with the script and put your build in place of
 the ffmpeg file beside stellarr-desktop. On macOS sign the app again after
 that: codesign --force --sign - Stellarr.app
 
-H.264 and AAC are decoded only, for video files in messages. No encoder
-for them, and nothing for HEVC, is included. These formats may be covered
-by patents in some countries.
+H.264 and AAC are decoded only, for sound and video files in messages. No
+encoder for them, and nothing for HEVC, is included. These formats may be
+covered by patents in some countries.
 
 The executable was configured with exactly these arguments, which
 `ffmpeg -buildconf` prints:
@@ -87,6 +87,7 @@ Configure line (linux):
     --enable-filter=color,testsrc2,sine
     --enable-decoder=h264,aac
     --enable-parser=h264,aac
+    --enable-demuxer=aac
     --enable-pthreads
     --enable-indev=v4l2,xcbgrab
     --enable-libxcb
@@ -133,6 +134,7 @@ Configure line (windows):
     --enable-filter=color,testsrc2,sine
     --enable-decoder=h264,aac
     --enable-parser=h264,aac
+    --enable-demuxer=aac
     --target-os=mingw32
     --arch=x86_64
     --cross-prefix=x86_64-w64-mingw32-
@@ -181,6 +183,7 @@ Configure line (macos):
     --enable-filter=color,testsrc2,sine
     --enable-decoder=h264,aac
     --enable-parser=h264,aac
+    --enable-demuxer=aac
     --enable-pthreads
 
 
