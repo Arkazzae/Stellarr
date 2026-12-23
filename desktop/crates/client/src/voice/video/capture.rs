@@ -22,6 +22,7 @@
 use super::profile::{self, Profile};
 use super::*;
 use std::sync::{Condvar, atomic::AtomicU64};
+use tokio::sync::Notify;
 
 /// The encoders' clock: ticks a second.
 const CLOCK: u64 = 2_000_000;
@@ -181,6 +182,8 @@ struct Shared {
     /// Pictures handed to each layer's encoder, which may still skip some
     /// when it falls behind.
     handed: [AtomicU64; 2],
+    /// Told of each picture encoded.
+    encoded: Notify,
 }
 impl Shared {
     fn fail(&self, error: &'static str) {
@@ -367,6 +370,10 @@ impl Capture {
     /// Makes the next picture of `layer`, or of every layer, a keyframe.
     pub fn request_keyframe(&mut self, layer: Option<Layer>) {
         let _ = self.orders.send(Order::Key(layer));
+    }
+    /// Waits until there is an encoded picture to take.
+    pub async fn encoded(&self) {
+        self.shared.encoded.notified().await
     }
     /// The encoded pictures so far, never waiting.
     pub fn packets(&mut self) -> Vec<Encoded> {
@@ -1247,6 +1254,7 @@ impl Job {
             .spawn(move || feed_ivf(stdin, &feed, w, h))
             .map_err(|_| ERROR)?;
         let tx = self.tx.clone();
+        let shared = self.shared.clone();
         let simulcast = self.plan.thumb.is_some();
         thread::Builder::new()
             .name("video-encode-out".into())
@@ -1260,11 +1268,12 @@ impl Job {
                         at_us: tick / 2,
                         simulcast,
                     };
-                    tx.send(Tagged {
+                    let taken = tx.send(Tagged {
                         generation,
                         encoded,
-                    })
-                    .is_ok()
+                    });
+                    shared.encoded.notify_one();
+                    taken.is_ok()
                 });
             })
             .map_err(|_| ERROR)?;
@@ -2158,6 +2167,53 @@ mod tests {
         let seen = follow(&mut capture, Duration::from_secs(3), |e| e.keyframe);
         assert!(seen.len() > 1, "a delta frame before the asked keyframe");
         permit.stop();
+    }
+
+    /// How long after it was taken a picture of a screen shared at 60 a
+    /// second goes out: taken once it is encoded, and at a tick of 20 ms.
+    #[tokio::test]
+    #[ignore = "needs FFmpeg"]
+    async fn a_picture_goes_out_once_it_is_encoded() {
+        if !bundled() {
+            return;
+        }
+        let permit = Arc::new(Permit::publish(false));
+        let plan = Plan {
+            main: Profile {
+                fps: 60,
+                ..profile::preset(Source::Screen, 1)
+            },
+            thumb: None,
+            codec: Codec::Vp9,
+        };
+        let input = Input::Lavfi(vec!["testsrc2=s=1280x720:r=60".into()]);
+        let source = Source::Screen;
+        let epoch = Instant::now();
+        let mut capture =
+            Capture::with_input(source, permit.clone(), None, input, plan, epoch, false).unwrap();
+        let ms = |t: Duration| t.as_secs_f64() * 1000.;
+        let (mut at_once, mut at_tick) = (vec![], vec![]);
+        while at_once.len() < 240 && epoch.elapsed() < Duration::from_secs(20) {
+            let waited = tokio::time::timeout(Duration::from_secs(5), capture.encoded()).await;
+            assert!(waited.is_ok(), "no picture");
+            let now = epoch.elapsed();
+            for packet in capture.packets() {
+                let taken = Duration::from_micros(packet.at_us);
+                at_once.push(ms(now - taken));
+                at_tick.push((ms(now) / 20.).ceil() * 20. - ms(taken));
+            }
+        }
+        permit.stop();
+        let [once, tick] = [at_once, at_tick].map(|mut waits| {
+            // The encoder starts with a key frame.
+            waits.drain(..60);
+            waits.sort_by(f64::total_cmp);
+            [50, 95].map(|p| waits[p * (waits.len() - 1) / 100])
+        });
+        eprintln!(
+            "from taken to sent, p50 and p95 in ms: {once:.1?} once encoded, {tick:.1?} at the tick"
+        );
+        assert!(once[0] <= tick[0], "{once:?} {tick:?}");
     }
 
     /// ScreenCaptureKit hands its pictures over on a thread of its own,

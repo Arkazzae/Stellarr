@@ -609,6 +609,20 @@ async fn hand_over(decoders: &mut [Remote], generation: u64, out: &outbox::Outbo
     }
 }
 
+/// Waits until the camera or the screen has a picture to send.
+async fn encoded(captures: &[Option<video::Capture>; 2]) {
+    let [camera, screen] = captures.each_ref().map(|capture| async move {
+        match capture {
+            Some(capture) => capture.encoded().await,
+            None => std::future::pending().await,
+        }
+    });
+    tokio::select! {
+        _ = camera => {}
+        _ = screen => {}
+    }
+}
+
 /// A voice's packet for its jitter buffer: an Opus packet is one RTP packet,
 /// so its first sequence number is its own.
 fn arrived(data: &str0m::media::MediaData, payload: Vec<u8>) -> audio::Packet {
@@ -761,6 +775,8 @@ pub(super) async fn run(
     let mut last_message = Instant::now();
     let mut media_ms = 0;
     let mut captures: [Option<video::Capture>; 2] = [None, None];
+    // Whether one gave a picture that did not go out; the tick ends it.
+    let mut refused = [false; 2];
     // How often each was started, and whether its pictures are taken.
     let mut starts = [0; 2];
     let mut taken = [false; 2];
@@ -1309,6 +1325,24 @@ pub(super) async fn run(
             // Not at the tick, which comes 50 times a second: a stream may
             // have more pictures than that.
             _=news.notified(), if active=>hand_over(&mut decoders,target.generation,out).await,
+            // Nor do those of this side wait for it: it held each back by
+            // another time and sent some in pairs. It sees to the first ones,
+            // which the others are told of.
+            _=encoded(&captures), if active=>{
+                let up=session_up && (!target.direct || link.directory.ready());
+                let permits=[&current.capture,&current.sharing];
+                for (i,kind) in [Source::Camera,Source::Screen].into_iter().enumerate(){
+                    let Some(capture)=captures[i].as_mut().filter(|_|published[i].is_some()) else {continue};
+                    for packet in capture.packets(){
+                        if permits[i].as_ref().is_none_or(|permit|permit.revoked()){break}
+                        if i==0{shown.packet(&packet)}
+                        if up{
+                            let captured=clock+Duration::from_micros(packet.at_us);
+                            refused[i]|=peer.video(kind,packet,captured).is_err();
+                        }
+                    }
+                }
+            }
             answer=async{asked.as_mut().unwrap().await}, if asked.is_some()=>{
                 asked=None;
                 // The chat has no connection yet either: asked again later.
@@ -1450,7 +1484,7 @@ pub(super) async fn run(
                             continue
                         }
                         let monitor=if i==0{current.routes.monitor}else{current.share_monitor};
-                        let mut failed=false;
+                        let mut failed=std::mem::take(&mut refused[i]) && captures[i].is_some();
                         // The preset follows the menu while the camera or
                         // share goes on.
                         let plan=video::Plan::new(kind,&current.routes,peer.crypto.is_some(),peer.simulcast);
