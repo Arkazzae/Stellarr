@@ -210,7 +210,7 @@ fn cards_follow_the_web_geometry_in_every_window() {
     assert_eq!(tall(window(500, 800, false)), [95.375, 120.1875]);
     // A file over the limit, or of no length, stays a file card.
     let huge = Attachment {
-        size: media::fetch::MAX_VIDEO + 1,
+        size: media::fetch::MAX + 1,
         ..wide.clone()
     };
     assert_eq!(card_size(&huge, 700, desk), None);

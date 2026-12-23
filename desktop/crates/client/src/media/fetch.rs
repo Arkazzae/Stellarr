@@ -7,7 +7,10 @@
 //! One out of an encrypted message is the exception. It is sealed as one
 //! piece, so nothing of it is known to be genuine before all of it is here,
 //! and it plays only then.
-use super::incoming::{self, Reading};
+use super::{
+    Kind,
+    incoming::{self, Reading},
+};
 use crate::{
     Event,
     chat_ops::{Attachment, ResultView},
@@ -20,18 +23,21 @@ use std::sync::Arc;
 
 type ResultWire<T> = Result<T, &'static str>;
 
-/// The server's default upload limits: 25 MiB of sound, 100 MiB of video.
-/// A larger file stays a download.
-pub const MAX_SOUND: u64 = 25 * 1024 * 1024;
-pub const MAX_VIDEO: u64 = 100 * 1024 * 1024;
+/// The most a file that plays takes of the disk. A larger one stays a
+/// download. A server takes 25 MiB of sound and 100 MiB of video unless its
+/// owner says otherwise.
+pub const MAX: u64 = 512 * 1024 * 1024;
+/// Sound of more than this is kept on the disk while it plays.
+const MEMORY: u64 = 25 * 1024 * 1024;
 /// A file this client will not play, as opposed to one that failed to
 /// arrive.
 pub const UNPLAYABLE: &str = "Nie można odtworzyć tego pliku.";
 pub(super) const SPOOL: &str = "Nie udało się przygotować pliku do odtworzenia.";
 pub(super) const INCOMPLETE: &str = "Plik dotarł niepełny.";
 
-/// A file ready to play. Sound is kept in memory and a video in a file of its
-/// own for FFmpeg; one out of an encrypted message is in memory too.
+/// A file ready to play. Sound is kept in memory unless it is long, and a
+/// video in a file of its own for FFmpeg; one out of an encrypted message is
+/// in memory too.
 #[derive(Clone)]
 pub enum Source {
     Sound(Arc<[u8]>),
@@ -79,19 +85,9 @@ pub struct Fetched {
 /// Whether this client plays the file in place: sound or video within the
 /// limits. Anything else is a file card.
 pub fn playable(file: &Attachment) -> bool {
-    let limit = if file.content_type.starts_with("video/") {
-        MAX_VIDEO
-    } else if file.content_type.starts_with("audio/") {
-        MAX_SOUND
-    } else {
-        return false;
-    };
-    let limit = if file.id.starts_with(SEALED) {
-        limit.min(shelf::LIMIT)
-    } else {
-        limit
-    };
-    file.size > 0 && file.size <= limit
+    let sealed = file.id.starts_with(SEALED);
+    let limit = if sealed { shelf::LIMIT } else { MAX };
+    Kind::of(&file.content_type).is_some() && (1..=limit).contains(&file.size)
 }
 
 /// Starts the download and answers at once that it is under way. The file
@@ -148,7 +144,7 @@ async fn open(api: &Api, shelf: &Shelf, id: &str, file: &Attachment) -> ResultWi
     if !playable(file) {
         return Err(UNPLAYABLE);
     }
-    let bytes = shelf.open(api, id, MAX_VIDEO).await?;
+    let bytes = shelf.open(api, id, shelf::LIMIT).await?;
     let bytes: Arc<[u8]> = bytes.as_slice().into();
     Ok(if file.content_type.starts_with("video/") {
         Source::Video(Input::Memory(bytes))
@@ -163,8 +159,9 @@ pub(crate) async fn fetch(api: &Api, file: &Attachment) -> ResultWire<Source> {
         return Err(UNPLAYABLE);
     }
     let video = file.content_type.starts_with("video/");
+    let disk = video || file.size > MEMORY;
     // Never a URL from the message: the file's own path on this server.
-    let coming = incoming::begin(api, &file.id, file.size, video).await?;
+    let coming = incoming::begin(api, &file.id, file.size, disk).await?;
     Ok(if video {
         Source::Video(Input::Coming(coming))
     } else {

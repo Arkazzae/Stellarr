@@ -386,8 +386,8 @@ async fn all(source: Source) -> Vec<u8> {
 async fn files_it_will_not_play_are_never_requested() {
     let (api, seen) = stand_in(vec![0; 16], 16);
     for file in [
-        upload("0f0e-12", "audio/ogg", fetch::MAX_SOUND as usize + 1),
-        upload("0f0e-13", "video/mp4", fetch::MAX_VIDEO as usize + 1),
+        upload("0f0e-12", "audio/ogg", fetch::MAX as usize + 1),
+        upload("0f0e-13", "video/mp4", fetch::MAX as usize + 1),
         upload("0f0e-14", "application/pdf", 16),
         upload("0f0e-15", "audio/ogg", 0),
         upload("../x", "audio/ogg", 16),
@@ -398,6 +398,21 @@ async fn files_it_will_not_play_are_never_requested() {
         );
     }
     assert!(seen.lock().unwrap().is_empty());
+}
+
+/// A server may take larger files than it does by default.
+#[tokio::test]
+async fn long_sound_is_kept_on_the_disk() {
+    for (size, disk) in [(4096, false), (25 * 1024 * 1024 + 1, true)] {
+        let (api, _) = stand_in(vec![7; size], size);
+        let file = upload("0f0e-18", "audio/ogg", size);
+        let source = fetch::fetch(&api, &file).await.unwrap();
+        let Source::Coming(coming) = source.clone() else {
+            panic!("{source:?}")
+        };
+        assert_eq!(all(source).await.len(), size);
+        assert_eq!(coming.spool().is_some(), disk, "{size} bytes");
+    }
 }
 
 #[tokio::test]

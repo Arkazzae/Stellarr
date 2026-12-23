@@ -102,7 +102,7 @@ Known differences:
 - A YouTube video kept only in H.264, as some live streams are, shows YouTube's own message in its card.
 - On Ubuntu 24.04 and later the AppImage opens YouTube videos in the browser, as the system refuses it the engine's sandbox; the deb plays them.
 - A YouTube player takes a finger as a mouse. A tap clicks, but a push does not move along the film: over a card it scrolls the messages.
-- Sound over 25 MiB and a video over 100 MiB, or over 64 MiB in an encrypted message, stay files to download. The web plays them at any size.
+- Sound and a video over 64 MiB in an encrypted message, or over 512 MiB on an instance that takes such files, stay files to download. The web plays them at any size.
 - A video is decoded by the processor alone, where a browser also uses the graphics card. Where that is too slow for a large file, half of its pictures are shown.
 - A video of more than 8,847,360 px a picture, such as 8K, does not play.
 - An HDR video looks paler than in Chrome, as its brightness is not fitted to the screen, and the wider colours of BT.2020 and PAL are shown as those of the screen.
