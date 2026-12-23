@@ -173,7 +173,7 @@ fn vp9_superframes_are_read_frame_by_frame() {
 /// without asking.
 #[test]
 fn a_track_asks_for_a_key_frame_to_start_on() {
-    let mut v = Viewer::new();
+    let mut v = Viewer::new(Default::default());
     assert!(v.push(Codec::Vp8, &VP8_INTER));
     assert!(!v.push(Codec::Vp8, &VP8_INTER));
     v.asked = Some(Instant::now() - ASK);
@@ -209,25 +209,25 @@ fn ended(shown: bool) -> Decoder {
 /// the next key frame, asked for at once.
 #[test]
 fn a_decoder_that_never_showed_a_picture_waits_before_the_next() {
-    let mut v = Viewer::new();
+    let mut v = Viewer::new(Default::default());
     v.decoder = Some(ended(false));
     assert!(v.picture().is_none());
     assert!(v.decoder.is_none() && v.retry.is_some());
     assert!(!v.push(Codec::Vp8, &VP8_INTER));
     assert!(!v.push(Codec::Vp8, &vp8_key((640, 360))) && v.decoder.is_none());
 
-    let mut v = Viewer::new();
+    let mut v = Viewer::new(Default::default());
     v.decoder = Some(ended(false));
     assert!(!v.push(Codec::Vp8, &VP8_INTER));
     assert!(v.decoder.is_none() && v.retry.is_some());
 
-    let mut v = Viewer::new();
+    let mut v = Viewer::new(Default::default());
     v.decoder = Some(ended(true));
     assert!(v.picture().is_none());
     assert!(v.decoder.is_none() && v.retry.is_none());
     assert!(v.push(Codec::Vp8, &VP8_INTER));
 
-    let mut v = Viewer::new();
+    let mut v = Viewer::new(Default::default());
     v.decoder = Some(ended(true));
     assert!(v.push(Codec::Vp8, &VP8_INTER));
     assert!(v.decoder.is_none() && v.retry.is_none());
@@ -291,7 +291,7 @@ fn synthetic_video_decodes_at_the_stream_size() {
         };
         let large = encoded(codec, "color=red:s=1280x720:r=30", 6);
         let small = encoded(codec, "color=blue:s=320x180:r=30", 6);
-        let mut v = Viewer::new();
+        let mut v = Viewer::new(Default::default());
         // Between key frames: asked for one, nothing started.
         assert!(v.push(kind, &large[1]) && v.decoder.is_none());
         // A push that starts a decoder runs on the call's tick.
@@ -355,7 +355,7 @@ fn synthetic_video_cost_per_frame() {
             Codec::Vp9
         };
         let frames = encoded(codec, &format!("testsrc2=s={size}:r=30"), 150);
-        let mut v = Viewer::new();
+        let mut v = Viewer::new(Default::default());
         assert!(!v.push(kind, &frames[0]));
         wait(&mut v);
         let pid = {

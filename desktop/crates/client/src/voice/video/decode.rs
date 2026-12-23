@@ -6,6 +6,7 @@
 //! one.
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::Notify;
 
 /// The most pixels a decoder takes, 4096 × 2160, as FFmpeg is told.
 const PIXELS: u32 = 4096 * 2160;
@@ -224,12 +225,26 @@ pub(super) struct Decoder {
 struct Shared {
     latest: Mutex<Option<Arc<Picture>>>,
     ended: AtomicBool,
+    /// Told of each picture, and of the decoder's end.
+    news: Arc<Notify>,
+}
+
+impl Shared {
+    fn end(&self) {
+        self.ended.store(true, Ordering::Release);
+        self.news.notify_one();
+    }
 }
 
 impl Decoder {
     /// Its pictures are `width` × `height`: a frame of another size is
     /// scaled to it, so the pipe never loses its place.
-    pub fn start(codec: Codec, (width, height): (u32, u32), stream: u64) -> ResultWire<Self> {
+    pub fn start(
+        codec: Codec,
+        (width, height): (u32, u32),
+        stream: u64,
+        news: Arc<Notify>,
+    ) -> ResultWire<Self> {
         let fourcc = match codec {
             Codec::Vp8 => b"VP80",
             Codec::Vp9 => b"VP90",
@@ -278,7 +293,10 @@ impl Decoder {
         let process = Process(Default::default());
         let permit = process.0.clone();
         let (input, rx) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            news,
+            ..Default::default()
+        });
         let out = shared.clone();
         // FFmpeg starts on this thread, not on the call's tick, which
         // starting a process could hold up for milliseconds. Frames wait
@@ -296,7 +314,7 @@ impl Decoder {
                     Some(writer)
                 });
                 let Some(writer) = started else {
-                    out.ended.store(true, Ordering::Release);
+                    out.end();
                     return;
                 };
                 drop(out);
@@ -400,8 +418,9 @@ fn pictures(
             break;
         };
         *out.latest.lock().unwrap() = Some(Arc::new(picture));
+        out.news.notify_one();
     }
-    out.ended.store(true, Ordering::Release);
+    out.end();
 }
 
 /// One watched track's pictures: a decoder started on a key frame at the
@@ -415,16 +434,19 @@ pub(in crate::voice) struct Viewer {
     retry: Option<Instant>,
     /// When a key frame was last asked for.
     asked: Option<Instant>,
+    news: Arc<Notify>,
 }
 
 impl Viewer {
-    pub fn new() -> Self {
+    /// `news` is told whenever [Self::picture] has something to say.
+    pub fn new(news: Arc<Notify>) -> Self {
         Self {
             stream: Picture::stream_id(),
             sizer: Sizer::default(),
             decoder: None,
             retry: None,
             asked: None,
+            news,
         }
     }
 
@@ -449,7 +471,7 @@ impl Viewer {
             let Some(size) = size.filter(|_| key) else {
                 return self.ask();
             };
-            match Decoder::start(codec, size, self.stream) {
+            match Decoder::start(codec, size, self.stream, self.news.clone()) {
                 Ok(decoder) => {
                     self.decoder = Some(decoder);
                     self.retry = None;

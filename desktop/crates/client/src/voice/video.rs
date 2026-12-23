@@ -435,7 +435,8 @@ fn synthetic_video_round_trip() {
         .and_then(|h| h.size)
         .unwrap();
     assert_eq!(size, (320, 240));
-    let mut dec = decode::Decoder::start(Codec::Vp8, size, Picture::stream_id()).unwrap();
+    let mut dec =
+        decode::Decoder::start(Codec::Vp8, size, Picture::stream_id(), Default::default()).unwrap();
     for data in &frames {
         assert!(dec.push(data));
         let sent = Instant::now();

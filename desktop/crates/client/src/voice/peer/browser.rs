@@ -174,7 +174,7 @@ fn chromium_stage() {
                             camera_continued = true;
                         }
                         if !decoders.iter().any(|d| d.track == *t) {
-                            decoders.push(Remote::new(t.clone()))
+                            decoders.push(Remote::new(t.clone(), &Default::default()))
                         }
                         let remote = decoders.iter_mut().find(|d| d.track == *t).unwrap();
                         // As the call does: a track that starts between key

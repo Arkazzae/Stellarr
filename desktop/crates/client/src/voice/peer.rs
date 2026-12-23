@@ -24,6 +24,7 @@ use str0m::{
 };
 use tokio::{
     net::UdpSocket,
+    sync::Notify,
     time::{MissedTickBehavior, interval, sleep_until},
 };
 use video::allocator::{Ask, Change};
@@ -581,10 +582,11 @@ struct Remote {
     viewer: video::Viewer,
 }
 impl Remote {
-    fn new(track: Track) -> Self {
+    /// `news` is told whenever [Self::picture] has something to say.
+    fn new(track: Track, news: &Arc<Notify>) -> Self {
         Self {
             track,
-            viewer: video::Viewer::new(),
+            viewer: video::Viewer::new(news.clone()),
         }
     }
     /// True when the sender should be asked for a key frame.
@@ -594,6 +596,16 @@ impl Remote {
     /// The newest picture, once, at the stream's own size and rate.
     fn picture(&mut self) -> Option<Arc<video::Picture>> {
         self.viewer.picture()
+    }
+}
+
+/// Hands the window what came out of the decoders since the last time.
+async fn hand_over(decoders: &mut [Remote], generation: u64, out: &outbox::Outbox) {
+    for remote in decoders {
+        if let Some(picture) = remote.picture() {
+            let update = Update::Picture(generation, remote.track.clone(), picture);
+            out.emit(Event::Voice(update)).await;
+        }
     }
 }
 
@@ -767,6 +779,7 @@ pub(super) async fn run(
     // The run of the camera and of the screen that the others were told of.
     let mut published = [None; 2];
     let mut decoders: Vec<Remote> = vec![];
+    let news = Arc::new(Notify::new());
     let mut sources = vec![];
     let mut streams = Streams::default();
     // One throttle per source, so the camera never starves the screen.
@@ -1168,7 +1181,7 @@ pub(super) async fn run(
         decoders.retain(|r| peer.wanted.contains(&r.track));
         for track in &peer.wanted {
             if !decoders.iter().any(|r| r.track == *track) {
-                decoders.push(Remote::new(track.clone()));
+                decoders.push(Remote::new(track.clone(), &news));
             }
         }
         tokio::select! {
@@ -1293,6 +1306,9 @@ pub(super) async fn run(
                 }
             }
             _=sleep_until(deadline.into())=>lost|=peer.look(Instant::now()).is_err(),
+            // Not at the tick, which comes 50 times a second: a stream may
+            // have more pictures than that.
+            _=news.notified(), if active=>hand_over(&mut decoders,target.generation,out).await,
             answer=async{asked.as_mut().unwrap().await}, if asked.is_some()=>{
                 asked=None;
                 // The chat has no connection yet either: asked again later.
@@ -1528,11 +1544,9 @@ pub(super) async fn run(
                     if !link.away() && let Some(offer)=peer.offer(runs(&current,&captures,starts)){
                         link.signal("offer",offer).await?;
                     }
-                    for remote in &mut decoders{
-                        if let Some(picture)=remote.picture(){
-                            out.emit(Event::Voice(Update::Picture(target.generation,remote.track.clone(),picture))).await;
-                        }
-                    }
+                    // A decoder that stalls says nothing, so it is looked at
+                    // here too.
+                    hand_over(&mut decoders,target.generation,out).await;
                     media_ms+=20;
                 }
             }

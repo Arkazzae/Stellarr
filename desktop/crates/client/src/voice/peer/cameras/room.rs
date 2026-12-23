@@ -306,6 +306,7 @@ impl Room {
                         return Some(());
                     }
                 }
+                _ = link.news.notified() => link.show(&self.showcase),
                 _ = tick.tick() => {
                     if !*connected && start.elapsed() > CONNECTING
                         || ice_lost.is_some_and(|at| at.elapsed() >= ICE_GRACE)
@@ -370,6 +371,8 @@ struct Link {
     listed: Option<Vec<String>>,
     /// The cameras shown, in the order of the directory.
     watched: Vec<(Camera, video::Viewer)>,
+    /// Told when one of them has a picture.
+    news: Arc<Notify>,
 }
 impl Link {
     fn new(local: SocketAddr, now: Instant) -> ResultWire<Self> {
@@ -389,6 +392,7 @@ impl Link {
             cameras: vec![],
             listed: Some(vec![]),
             watched: vec![],
+            news: Default::default(),
         })
     }
     /// Offers what this side sends now, once the last offer is answered.
@@ -491,7 +495,7 @@ impl Link {
             // A section that carries someone else now starts afresh.
             let viewer = match watched.iter().position(same) {
                 Some(at) => watched.swap_remove(at).1,
-                None => video::Viewer::new(),
+                None => video::Viewer::new(self.news.clone()),
             };
             self.watched.push((camera.clone(), viewer));
         }
