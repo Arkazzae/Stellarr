@@ -45,7 +45,7 @@ fn read(class: &Path, told: &Path) -> Vec<Plugged> {
             *claims.entry(place.clone()).or_default() += 1;
         }
         let name = text(&device.join("name")).unwrap_or_default();
-        if gives_pictures(&device, &udev) {
+        if gives_pictures(&device, &udev) && !needs_others(&name) {
             let path = format!("/dev/video{number}");
             let label = match called(&name) {
                 "" => path.clone(),
@@ -87,6 +87,16 @@ fn gives_pictures(device: &Path, udev: &str) -> bool {
         // Without udev: a webcam's first device is the one for pictures.
         None => text(&device.join("index")).is_none_or(|index| index == "0"),
     }
+}
+
+/// Whether the device is one of the many of Intel's image units, which hand
+/// a laptop's camera on as its sensor gives it, and only once all of them are
+/// set up for each other. What a person can use of such a camera is another
+/// device, that a program of the system's feeds.
+fn needs_others(name: &str) -> bool {
+    ["Intel IPU", "ipu3-"]
+        .iter()
+        .any(|unit| name.starts_with(unit))
 }
 
 /// A webcam's name is its product's and its function's, which are often one,
@@ -254,6 +264,28 @@ mod tests {
         let both = pc.cameras();
         assert!(both[1].name().ends_with("|/dev/video2"));
         assert_eq!(chosen(&both, &both[1].name()), Some(&both[1]));
+    }
+
+    #[test]
+    fn a_laptops_camera_behind_intels_image_unit_is_the_one_that_works() {
+        let pc = Computer::new();
+        for number in 0..8 {
+            pc.plug(number, 0, &format!("Intel IPU6 ISYS Capture {number}"));
+            pc.note(
+                number,
+                ":capture:",
+                &["by-path/pci-0000:00:05.0-video-index0"],
+            );
+        }
+        pc.plug(8, 0, "ipu3-cio2 0");
+        pc.note(8, ":capture:", &[]);
+        assert_eq!(pc.shown(), []);
+        // The system's own program feeds what an app can use.
+        pc.plug(9, 0, "Intel MIPI Camera");
+        fs::remove_dir(pc.device(9).join("device")).unwrap();
+        pc.note(9, ":video_output:", &[]);
+        assert_eq!(pc.shown(), shown(&[("/dev/video9", "Intel MIPI Camera")]));
+        assert_eq!(pc.cameras()[0].name(), "Intel MIPI Camera|/dev/video9");
     }
 
     #[test]
