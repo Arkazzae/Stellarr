@@ -81,7 +81,11 @@ Channels, threads and private conversations share one row painter, so formatting
 
 Known differences:
 
-- The web's translation of messages is missing.
+- **Translation** runs the web's models in an engine of the app's own, so the same message comes out in the same words, but for a sentence of more than about 90: the app cuts it in two and translates both halves, where the web loses its end.
+- With **Tłumacz automatycznie** on, the app translates by itself only what it takes for the other of the two languages. The web takes a message in a third one for that as well and puts nonsense in its place; the app leaves **Przetłumacz** under it.
+- **Przetłumacz** does not stand under a message that is in the reader's language already, where on the web the button only goes away. A message with a block of code has one such line under it, not one for each part. A message that could not be translated automatically offers **Przetłumacz** again instead of an error.
+- In a translation only the links and the mentions of the original can be pressed, and one that lost the marks of a spoiler is not shown.
+- Translations stay in memory, up to 1,000 of channels and as many of the open conversation, and are made again after a restart. The web also stores them in the browser.
 - A message on its way offers only **Kopiuj tekst** before the server has it, where the web's other actions ask the server for an ID it does not know. A channel sends one message at a time.
 - A message inside a thread does not offer **Wątek**. The thread it opens on the web can never hold an answer.
 - A selection keeps the blank lines of a copied code block, which the web loses. A drag that begins on a link selects its words, where Chrome drags the link. Files, cards and players inside a selection leave nothing in the copied text. Chinese and Japanese words are taken sign by sign. Shift with the arrow keys goes on past the place where the selection began, where Chrome stops; Shift with Page Up or Page Down only scrolls. Ctrl+A with a profile card open takes the messages or, where there are none, the words on the card; the web takes both.
@@ -213,7 +217,7 @@ Known differences:
 - **Motyw z BetterDiscord** asks the theme's site directly, over HTTPS and public addresses only, where the web reads it through the server. That site sees the person's address, and a system proxy is not used.
 - A wallpaper is sent as JPEG, where the web sends WebP, and an AVIF picture cannot be picked. It is hidden while the screen is shared.
 - The app does not enrol in Web Push, so nothing arrives once it is closed. While it runs, it shows system notices itself.
-- The language pane has no message translation. The web runs an engine of its own on models it takes from the server.
+- The language pane says in words of its own where messages are translated and what is stored, as the web's speak of the browser. Where the server does not have the model of this version of the app, it says so under **Ta para języków jest niedostępna.**
 - **Zaawansowane** also says the app's version and where its log is.
 - The up and down arrows go from control to control, where a browser scrolls the pane.
 
