@@ -36,7 +36,7 @@ Known differences:
 - The pages that ask for the instance's address and to trust a certificate have no web counterpart: a browser has an address bar and keeps certificates itself. See [servers the client accepts](../packaging/README.md#servers-the-client-accepts).
 - An identity provider signs in through the system browser and the instance's approval page for the desktop, since the API has no return to a loopback address for native clients. Registration through a provider is finished in the browser, which asks for the invite link again.
 - On Linux without a Secret Service, and on macOS when the app is refused its key in the keychain, neither the session nor the mark of a remembered device is kept after the app quits. macOS asks about that key again after each update.
-- On macOS there are no passkeys, neither to sign in with nor to add: the system gives them only to an app signed with an Apple certificate.
+- On macOS a passkey is on a USB security key only, to sign in with and to add. A browser there also has Touch ID, iCloud and a phone, which the system gives only to an app signed with an Apple certificate. A key with several accounts of one instance signs in to none of them by itself, where a browser lets you choose.
 - A mark of a remembered device that the instance no longer takes stays sealed until a newer one replaces it, where a browser drops an expired cookie. The instance then does not offer **Kontynuuj na tym urządzeniu**.
 - Nothing is copied or cut out of a password, a token, a PIN or a code, not even while the password is shown, where a browser copies both. A drag held still past the end of a long value does not scroll on.
 - In a low window the scene beside the form shrinks to fit, where the web cuts off its lower part.
