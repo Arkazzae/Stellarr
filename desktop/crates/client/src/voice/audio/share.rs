@@ -8,6 +8,11 @@ use super::{
     *,
 };
 use crate::voice::video::Permit;
+#[cfg(windows)]
+use cpal::{
+    Device, SampleFormat, Stream, StreamConfig,
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+};
 use std::thread;
 
 /// The rate of a shared sound, in bits a second. It stays whatever the link:

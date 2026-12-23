@@ -9,6 +9,7 @@
 use super::{
     Flag,
     plugged::{Listing, plugged, tidy},
+    port::{Port, Stream},
     sink::Sink,
     source::Source,
 };
@@ -144,8 +145,8 @@ pub(in crate::voice) struct Opener<O, M> {
 }
 
 /// The thread every call's devices open on.
-pub(in crate::voice) static DEVICES: Opener<Opened, fn() -> Cpal> =
-    Opener::new(system as fn() -> Cpal, EVERY);
+pub(in crate::voice) static DEVICES: Opener<Opened, fn() -> Hardware> =
+    Opener::new(system as fn() -> Hardware, EVERY);
 
 /// Asks the calls' thread for a device. On macOS the person first says
 /// whether the app may hear a microphone.
@@ -363,26 +364,25 @@ fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>, every: Opti
     }
 }
 
-/// The system's devices, through CPAL.
-pub(in crate::voice) struct Cpal;
+/// The system's own devices.
+pub(in crate::voice) struct Hardware;
 
-fn system() -> Cpal {
-    Cpal
+fn system() -> Hardware {
+    Hardware
 }
 
-impl Backend for Cpal {
-    type Stream = cpal::Stream;
+impl Backend for Hardware {
+    type Stream = Stream;
     type Opened = Opened;
-    fn open(&mut self, ask: &Ask, held: Held) -> Option<(cpal::Stream, Opened)> {
+    fn open(&mut self, ask: &Ask, held: Held) -> Option<(Stream, Opened)> {
         let request = &ask.request;
-        let (dev, config) =
-            super::device(request.device.as_deref(), ask.input, &request.denied).ok()?;
+        let port = Port::find(request.device.as_deref(), ask.input, &request.denied).ok()?;
         let failed = request.failed.clone();
         if ask.input {
-            let (stream, source) = Source::open(dev, config, failed, &request.denied, held).ok()?;
+            let (stream, source) = Source::open(port, failed, &request.denied, held).ok()?;
             Some((stream, Opened::Microphone(source)))
         } else {
-            let (stream, sink) = Sink::open(dev, config, failed, held, ask.everywhere).ok()?;
+            let (stream, sink) = Sink::open(port, failed, held, ask.everywhere).ok()?;
             Some((stream, Opened::Speaker(sink)))
         }
     }

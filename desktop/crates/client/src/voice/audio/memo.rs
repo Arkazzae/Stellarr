@@ -240,13 +240,9 @@ impl Controller {
                 if aborted.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
                     return Err(Fault::Short);
                 }
-                let stream = start(
-                    routes.selected[0].as_deref(),
-                    true,
-                    samples.clone(),
-                    failed.clone(),
-                )
-                .map_err(|_| Fault::Closed)?;
+                let chosen = routes.selected[0].as_deref();
+                let stream =
+                    start(chosen, samples.clone(), failed.clone()).map_err(|_| Fault::Closed)?;
                 tell.lock().unwrap().open = true;
                 #[cfg(target_os = "macos")]
                 let _exact = crate::voice::timers::Exact::keep();

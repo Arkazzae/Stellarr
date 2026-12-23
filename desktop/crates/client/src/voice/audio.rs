@@ -8,6 +8,7 @@ pub mod memo;
 mod opener;
 pub mod player;
 mod plugged;
+mod port;
 mod processing;
 mod ring;
 mod share;
@@ -25,10 +26,6 @@ use super::{
         jitter::{Jitter, Stereo},
         route::{Failure, Route},
     },
-};
-use cpal::{
-    Device, SampleFormat, Stream, StreamConfig,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use opener::{Answer, Ask, Opened, Request};
 pub(super) use plugged::{Known, Listing, plugged, tidy};
@@ -293,18 +290,49 @@ impl Devices {
         self.microphone.stream.as_mut().map(source::Source::frames)
     }
 }
-/// A stream outside a call, as a voice message's or the device test's, fed
-/// from or into `samples` at 48 kHz.
-fn start(name: Option<&str>, input: bool, samples: Samples, failed: Flag) -> ResultWire<Stream> {
+/// A microphone outside a call, as a voice message's, into `samples` at
+/// 48 kHz.
+fn start(name: Option<&str>, samples: Samples, failed: Flag) -> ResultWire<port::Stream> {
     #[cfg(target_os = "macos")]
-    if input && !super::permission::allowed(&super::permission::MICROPHONE, || true) {
+    if !super::permission::allowed(&super::permission::MICROPHONE, || true) {
         return Err(DEVICE);
     }
-    let (dev, config) = device(name, input, &Flag::default())?;
-    if input {
-        capture(dev, config, samples, failed)
-    } else {
-        playback(dev, config, samples, failed)
+    let denied = Flag::default();
+    let port = port::Port::find(name, true, &denied)?;
+    let queued = Queued {
+        samples,
+        rate: port.rate,
+        channels: port.channels,
+        phase: 0,
+    };
+    port.record(queued, failed, &denied)
+}
+/// A microphone's first channel on its way into a queue, as many samples as
+/// 48 kHz takes.
+struct Queued {
+    samples: Samples,
+    rate: u32,
+    channels: usize,
+    phase: u32,
+}
+impl port::Records for Queued {
+    fn take<T: cpal::SizedSample>(&mut self, data: &[T])
+    where
+        f32: cpal::FromSample<T>,
+    {
+        let Ok(mut q) = self.samples.try_lock() else {
+            return;
+        };
+        for frame in data.chunks_exact(self.channels) {
+            self.phase += 48000;
+            while self.phase >= self.rate {
+                self.phase -= self.rate;
+                if q.len() == N * 6 {
+                    q.pop_front();
+                }
+                q.push_back(frame[0].to_sample::<f32>());
+            }
+        }
     }
 }
 /// Whether the system refused the device, as Windows does while its privacy
@@ -321,142 +349,6 @@ fn failing<E: std::fmt::Display>(denied: &Flag) -> impl Fn(E) -> &'static str {
         }
         DEVICE
     }
-}
-/// A device by name, or the system's, with its default configuration.
-/// `denied` is raised when the system keeps it from the app.
-fn device(
-    name: Option<&str>,
-    input: bool,
-    denied: &Flag,
-) -> ResultWire<(Device, cpal::SupportedStreamConfig)> {
-    let host = cpal::default_host();
-    let dev = if let Some(name) = name {
-        if input {
-            host.input_devices()
-                .map_err(|_| DEVICE)?
-                .find(|d| d.name().is_ok_and(|n| n == name))
-        } else {
-            host.output_devices()
-                .map_err(|_| DEVICE)?
-                .find(|d| d.name().is_ok_and(|n| n == name))
-        }
-    } else if input {
-        host.default_input_device()
-    } else {
-        host.default_output_device()
-    }
-    .ok_or(DEVICE)?;
-    let config = if input {
-        dev.default_input_config()
-    } else {
-        dev.default_output_config()
-    }
-    .map_err(failing(denied))?;
-    Ok((dev, config))
-}
-fn capture(
-    dev: Device,
-    config: cpal::SupportedStreamConfig,
-    samples: Samples,
-    failed: Flag,
-) -> ResultWire<Stream> {
-    if config.channels() == 0 || !(8000..=192000).contains(&config.sample_rate().0) {
-        return Err(DEVICE);
-    }
-    let stream = match config.sample_format() {
-        SampleFormat::F32 => build::<f32>,
-        SampleFormat::I16 => build::<i16>,
-        SampleFormat::U16 => build::<u16>,
-        SampleFormat::I32 => build::<i32>,
-        _ => return Err(DEVICE),
-    }(&dev, config.config(), samples, failed)?;
-    stream.play().map_err(|_| DEVICE)?;
-    Ok(stream)
-}
-fn playback(
-    dev: Device,
-    config: cpal::SupportedStreamConfig,
-    samples: Samples,
-    failed: Flag,
-) -> ResultWire<Stream> {
-    if config.channels() == 0 || !(8000..=192000).contains(&config.sample_rate().0) {
-        return Err(DEVICE);
-    }
-    let stream = match config.sample_format() {
-        SampleFormat::F32 => play::<f32>,
-        SampleFormat::I16 => play::<i16>,
-        SampleFormat::U16 => play::<u16>,
-        SampleFormat::I32 => play::<i32>,
-        _ => return Err(DEVICE),
-    }(&dev, config.config(), samples, failed)?;
-    stream.play().map_err(|_| DEVICE)?;
-    Ok(stream)
-}
-fn play<T>(dev: &Device, config: StreamConfig, samples: Samples, failed: Flag) -> ResultWire<Stream>
-where
-    T: cpal::SizedSample + cpal::FromSample<f32>,
-{
-    let err = move |_| failed.store(true, Ordering::Relaxed);
-    let channels = config.channels as usize;
-    let rate = config.sample_rate.0;
-    let mut phase = 0;
-    let mut current = 0.;
-    dev.build_output_stream(
-        &config,
-        move |data: &mut [T], _| {
-            let Ok(mut q) = samples.try_lock() else {
-                data.fill(T::EQUILIBRIUM);
-                return;
-            };
-            for frame in data.chunks_exact_mut(channels) {
-                phase += 48000;
-                while phase >= rate {
-                    phase -= rate;
-                    current = q.pop_front().unwrap_or_default();
-                }
-                frame.fill(T::from_sample(current));
-            }
-        },
-        err,
-        None,
-    )
-    .map_err(|_| DEVICE)
-}
-fn build<T>(
-    dev: &Device,
-    config: StreamConfig,
-    samples: Samples,
-    failed: Flag,
-) -> ResultWire<Stream>
-where
-    T: cpal::SizedSample,
-    f32: cpal::FromSample<T>,
-{
-    let err = move |_| failed.store(true, Ordering::Relaxed);
-    let channels = config.channels as usize;
-    let rate = config.sample_rate.0;
-    let mut phase = 0;
-    dev.build_input_stream(
-        &config,
-        move |data: &[T], _| {
-            let Ok(mut q) = samples.try_lock() else {
-                return;
-            };
-            for frame in data.chunks_exact(channels) {
-                phase += 48000;
-                while phase >= rate {
-                    phase -= rate;
-                    if q.len() == N * 6 {
-                        q.pop_front();
-                    }
-                    q.push_back(frame[0].to_sample::<f32>());
-                }
-            }
-        },
-        err,
-        None,
-    )
-    .map_err(|_| DEVICE)
 }
 fn active_voice(samples: &[f32]) -> bool {
     samples.iter().map(|x| x * x).sum::<f32>() > 0.0001 * samples.len() as f32

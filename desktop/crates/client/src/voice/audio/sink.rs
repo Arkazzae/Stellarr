@@ -9,14 +9,11 @@
 //! device.
 use super::{
     super::media::resample::Resampler,
-    DEVICE, Flag, N, ResultWire,
+    Flag, N, ResultWire,
     opener::Held,
+    port::{Plays, Port, Stream},
     ring::{Reader, Writer, ring},
     sound::Pair,
-};
-use cpal::{
-    Device, SampleFormat, Stream, StreamConfig,
-    traits::{DeviceTrait, StreamTrait},
 };
 use std::{
     sync::{
@@ -70,36 +67,24 @@ impl Sink {
     /// the call feeds it through. With `everywhere`, a device's channels
     /// past the first two play the mean instead of nothing.
     pub fn open(
-        dev: Device,
-        config: cpal::SupportedStreamConfig,
+        port: Port,
         failed: Flag,
         held: Held,
         everywhere: bool,
     ) -> ResultWire<(Stream, Self)> {
-        let rate = config.sample_rate().0;
-        let channels = usize::from(config.channels());
-        if channels == 0 || !(8000..=192_000).contains(&rate) {
-            return Err(DEVICE);
-        }
+        let (rate, channels) = (port.rate, port.channels);
         let (ring, from) = ring(2 * rate as usize * RING_MS / 1000);
         let shared = Arc::new(Shared::default());
         // A guess until the device first asks: 10 ms.
         shared.request.store(rate as usize / 100, Ordering::Relaxed);
-        let stream = match config.sample_format() {
-            SampleFormat::F32 => build::<f32>,
-            SampleFormat::I16 => build::<i16>,
-            SampleFormat::U16 => build::<u16>,
-            SampleFormat::I32 => build::<i32>,
-            _ => return Err(DEVICE),
-        }(
-            &dev,
-            config.config(),
+        let feeder = Feeder {
             from,
-            shared.clone(),
-            failed,
+            shared: shared.clone(),
+            channels,
             everywhere,
-        )?;
-        stream.play().map_err(|_| DEVICE)?;
+            primed: false,
+        };
+        let stream = port.play(feeder, failed)?;
         Ok((stream, Self::new(held, ring, shared, rate, channels)))
     }
     fn new(held: Held, ring: Writer, shared: Arc<Shared>, rate: u32, channels: usize) -> Self {
@@ -199,42 +184,34 @@ fn interleave(
     });
 }
 
-fn build<T>(
-    dev: &Device,
-    config: StreamConfig,
-    mut from: Reader,
+/// The device's end of the ring, which its callback reads.
+struct Feeder {
+    from: Reader,
     shared: Arc<Shared>,
-    failed: Flag,
+    channels: usize,
     everywhere: bool,
-) -> ResultWire<Stream>
-where
-    T: cpal::SizedSample + cpal::FromSample<f32>,
-{
-    let channels = config.channels as usize;
-    let err = move |_| failed.store(true, Ordering::Relaxed);
-    // The ring is short only once it was ever full enough: the start is not.
-    let mut primed = false;
-    dev.build_output_stream(
-        &config,
-        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
-            let frames = data.len() / channels;
-            shared.request.fetch_max(frames, Ordering::Relaxed);
-            let stamp = info.timestamp();
-            if let Some(latency) = stamp.playback.duration_since(&stamp.callback) {
-                let micros = latency.as_micros().min(u128::from(u32::MAX)) as u32;
-                shared.latency.store(micros, Ordering::Relaxed);
-            }
-            if from.available() >= frames * 2 {
-                primed = true;
-            } else if primed {
-                shared.starved.fetch_add(1, Ordering::Relaxed);
-            }
-            fill(&mut from, data, channels, everywhere);
-        },
-        err,
-        None,
-    )
-    .map_err(|_| DEVICE)
+    /// The ring is short only once it was ever full enough: the start is not.
+    primed: bool,
+}
+impl Plays for Feeder {
+    fn fill<T: cpal::SizedSample + cpal::FromSample<f32>>(
+        &mut self,
+        data: &mut [T],
+        latency: Option<Duration>,
+    ) {
+        let frames = data.len() / self.channels;
+        self.shared.request.fetch_max(frames, Ordering::Relaxed);
+        if let Some(latency) = latency {
+            let micros = latency.as_micros().min(u128::from(u32::MAX)) as u32;
+            self.shared.latency.store(micros, Ordering::Relaxed);
+        }
+        if self.from.available() >= frames * 2 {
+            self.primed = true;
+        } else if self.primed {
+            self.shared.starved.fetch_add(1, Ordering::Relaxed);
+        }
+        fill(&mut self.from, data, self.channels, self.everywhere);
+    }
 }
 
 /// Fills `data`, interleaved for `channels`, with what the ring holds. What

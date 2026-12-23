@@ -115,7 +115,7 @@ fn measure(input: Option<&str>, meter: &Meter, stop: &Flag) -> ResultWire<()> {
         return Ok(());
     }
     let (samples, failed) = (queue(), Flag::default());
-    let open = |name| start(name, true, samples.clone(), failed.clone());
+    let open = |name| start(name, samples.clone(), failed.clone());
     let _stream = match input {
         Some(name) => open(Some(name)).or_else(|_| open(None)),
         None => open(None),

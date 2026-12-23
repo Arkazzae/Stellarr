@@ -5,15 +5,11 @@
 //! call.
 use super::{
     super::media::{downmix::Downmix, resample::Resampler},
-    DEVICE, Flag, ResultWire, failing,
+    Flag, ResultWire,
     opener::Held,
+    port::{Port, Records, Stream},
     ring::{Reader, Writer, ring},
 };
-use cpal::{
-    Device, SampleFormat, Stream, StreamConfig,
-    traits::{DeviceTrait, StreamTrait},
-};
-use std::sync::atomic::Ordering;
 
 /// The ring holds a second at 48 kHz: far more than the call lets wait.
 const RING: usize = 48_000;
@@ -27,26 +23,10 @@ pub(in crate::voice) struct Source {
 impl Source {
     /// Starts the device's stream, which stays with the caller, and what
     /// the call reads it through.
-    pub fn open(
-        dev: Device,
-        config: cpal::SupportedStreamConfig,
-        failed: Flag,
-        denied: &Flag,
-        held: Held,
-    ) -> ResultWire<(Stream, Self)> {
-        let rate = config.sample_rate().0;
-        if config.channels() == 0 || !(8000..=192_000).contains(&rate) {
-            return Err(DEVICE);
-        }
+    pub fn open(port: Port, failed: Flag, denied: &Flag, held: Held) -> ResultWire<(Stream, Self)> {
         let (into, ring) = ring(RING);
-        let stream = match config.sample_format() {
-            SampleFormat::F32 => build::<f32>,
-            SampleFormat::I16 => build::<i16>,
-            SampleFormat::U16 => build::<u16>,
-            SampleFormat::I32 => build::<i32>,
-            _ => return Err(DEVICE),
-        }(&dev, config.config(), into, failed, denied)?;
-        stream.play().map_err(failing(denied))?;
+        let intake = Intake::new(port.rate, port.channels, into);
+        let stream = port.record(intake, failed, denied)?;
         Ok((stream, Self { _held: held, ring }))
     }
     /// A microphone that hears what a test puts in the ring.
@@ -61,50 +41,57 @@ impl Source {
     }
 }
 
-fn build<T>(
-    dev: &Device,
-    config: StreamConfig,
-    mut into: Writer,
-    failed: Flag,
-    denied: &Flag,
-) -> ResultWire<Stream>
-where
-    T: cpal::SizedSample,
-    f32: cpal::FromSample<T>,
-{
-    let channels = usize::from(config.channels);
-    let mut downmix = Downmix::new(channels);
-    let mut resampler = Resampler::new(config.sample_rate.0, 48_000);
+/// The device's end of the ring, which its callback writes.
+struct Intake {
+    downmix: Downmix,
+    resampler: Resampler,
     // Room for one recorded frame, and for samples on their way to the
-    // ring, made here so the callback allocates nothing.
-    let mut frame = vec![0f32; channels];
-    let mut out = [0f32; 256];
-    let err = move |_| failed.store(true, Ordering::Relaxed);
-    dev.build_input_stream(
-        &config,
-        move |data: &[T], _| {
-            let mut filled = 0;
-            for recorded in data.chunks_exact(channels) {
-                for (f, x) in frame.iter_mut().zip(recorded) {
-                    *f = x.to_sample::<f32>();
-                }
-                downmix.process(&frame, |mono| {
-                    resampler.process(&[mono], |s| {
-                        out[filled] = s;
-                        filled += 1;
-                        if filled == out.len() {
-                            // What does not fit is lost; the call keeps
-                            // the ring far from full.
-                            into.write(&out);
-                            filled = 0;
-                        }
-                    })
-                });
+    // ring, made beforehand so the callback allocates nothing.
+    frame: Vec<f32>,
+    out: [f32; 256],
+    into: Writer,
+}
+impl Intake {
+    fn new(rate: u32, channels: usize, into: Writer) -> Self {
+        Self {
+            downmix: Downmix::new(channels),
+            resampler: Resampler::new(rate, 48_000),
+            frame: vec![0.; channels],
+            out: [0.; 256],
+            into,
+        }
+    }
+}
+impl Records for Intake {
+    fn take<T: cpal::SizedSample>(&mut self, data: &[T])
+    where
+        f32: cpal::FromSample<T>,
+    {
+        let Self {
+            downmix,
+            resampler,
+            frame,
+            out,
+            into,
+        } = self;
+        let mut filled = 0;
+        for recorded in data.chunks_exact(frame.len()) {
+            for (f, x) in frame.iter_mut().zip(recorded) {
+                *f = x.to_sample::<f32>();
             }
-            into.write(&out[..filled]);
-        },
-        err,
-        None,
-    )
-    .map_err(failing(denied))
+            downmix.process(&frame[..], |mono| {
+                resampler.process(&[mono], |s| {
+                    out[filled] = s;
+                    filled += 1;
+                    if filled == out.len() {
+                        // What does not fit is lost; the call keeps the
+                        // ring far from full.
+                        into.write(&out[..]);
+                        filled = 0;
+                    }
+                })
+            });
+        }
+        into.write(&out[..filled]);
+    }
 }
