@@ -1,19 +1,32 @@
-//! Native WebAuthn client. Only server options cross HTTP. The PIN is local
-//! to libfido2, and the private credential never enters the client.
-#![cfg_attr(not(any(test, windows, target_os = "linux")), allow(dead_code))]
+//! Native WebAuthn client. Only server options cross HTTP. The PIN goes to
+//! libfido2 or to the key itself, and the private credential never enters
+//! the client.
 use super::*;
 use data_encoding::BASE64URL_NOPAD as B64;
 use ring::digest::{SHA256, digest};
 use serde_json::Value;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
-#[cfg(test)]
+#[cfg(any(test, target_os = "macos"))]
+mod at_work;
+#[cfg(any(test, target_os = "macos"))]
 mod ctap;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "macos")]
+pub use at_work::let_security_keys_go;
 
 /// The server did not take the answer.
 const REJECTED: &str = "Ten klucz dostępu nie został przyjęty.";
@@ -21,10 +34,6 @@ const REJECTED: &str = "Ten klucz dostępu nie został przyjęty.";
 const CLOSED: &str = "Nie użyto klucza dostępu. Spróbuj ponownie albo wybierz inny sposób.";
 const ORIGIN: &str = "Klucz dostępu wymaga zgodnej domeny HTTPS instancji.";
 const UNAVAILABLE: &str = "Klucze dostępu nie działają na tym serwerze.";
-/// macOS gives an app its passkeys only with a signature this one lacks.
-#[cfg(not(any(windows, target_os = "linux")))]
-const NOT_HERE: &str =
-    "Stellarr na macOS nie obsługuje jeszcze kluczy dostępu. Wybierz inny sposób.";
 /// What a second step says when a key did not confirm it, as the web's
 /// `passkeyMessage`: the key's own reasons stay, the rest is a try that failed.
 pub(super) fn said(error: &'static str) -> &'static str {
@@ -32,6 +41,38 @@ pub(super) fn said(error: &'static str) -> &'static str {
         crate::LIMITED => step::TOO_MANY,
         NETWORK | INVALID | crate::ACCESS | crate::REFUSED => step::FAILED,
         own => own,
+    }
+}
+/// Why a key was not used, and what that leaves the page with.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+enum Fail {
+    /// The step is over.
+    End(&'static str),
+    /// The person can mend it, and try again on the same page.
+    Mend(&'static str),
+    /// One try of the PIN is left, and none was sent now. The number is the
+    /// key's: only a PIN typed again after this is let through to it.
+    LastTry(&'static str, u64),
+}
+/// When to let a key go: nobody waits for it any more, or the time ran out.
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+struct Watch {
+    stop: Arc<AtomicBool>,
+    until: Instant,
+}
+#[cfg(any(test, target_os = "macos"))]
+impl Watch {
+    fn over(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || Instant::now() >= self.until
+    }
+}
+/// Stops what is watched once the page that waits for it is gone, whatever
+/// took it away.
+struct Leave(Arc<AtomicBool>);
+impl Drop for Leave {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -51,11 +92,13 @@ pub(crate) enum Kind {
     },
 }
 
+#[derive(Clone)]
 struct User {
     id: Vec<u8>,
     name: String,
     display: String,
 }
+#[derive(Clone)]
 struct Options {
     rp: String,
     client: Vec<u8>,
@@ -243,24 +286,34 @@ unsafe fn buffer<'a>(ptr: *const u8, len: usize) -> ResultWire<&'a [u8]> {
     Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
-fn native(options: Options, pin: Secret) -> ResultWire<Value> {
+/// One try with a key. `consent` is the key whose last try the person has been
+/// told of and typed the PIN again for.
+fn native(
+    options: Options,
+    pin: Secret,
+    consent: Option<u64>,
+    watch: &Watch,
+) -> Result<Value, Fail> {
     #[cfg(test)]
     if options.rp == "localhost" {
-        return tests::answer(options, pin);
+        return tests::answer(&options, &pin, consent, watch);
     }
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
     {
-        drop(pin);
-        windows::perform(options)
+        macos::perform(&options, &pin, consent, watch)
     }
-    #[cfg(target_os = "linux")]
+    // These systems wait for the key themselves, and count its tries.
+    #[cfg(not(target_os = "macos"))]
     {
-        linux::perform(options, pin)
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        let _ = (options, pin);
-        Err(NOT_HERE)
+        let _ = (consent, watch);
+        #[cfg(windows)]
+        let answer = {
+            drop(pin);
+            windows::perform(options)
+        };
+        #[cfg(target_os = "linux")]
+        let answer = linux::perform(options, pin);
+        answer.map_err(Fail::End)
     }
 }
 
@@ -303,31 +356,65 @@ pub(crate) async fn perform(
         Kind::Login { .. } => false,
         Kind::Second { remember } | Kind::Create { remember } => remember,
     };
+    let until = Instant::now() + deadline;
     let response = timeout(deadline, async {
         out.emit(Event::Enrollment(Enrollment::Key(origin.into())))
             .await;
-        let pin = loop {
-            match rx.recv().await {
-                Some(Command::Enroll(Enroll::UseKey(pin))) => break pin,
-                Some(Command::Enroll(Enroll::Remember(on))) => {
-                    remember = on && !matches!(kind, Kind::Login { .. });
-                }
-                None | Some(Command::Enroll(Enroll::Cancel)) => return Err(CLOSED),
-                _ => continue,
-            }
-        };
-        let mut job = tokio::task::spawn_blocking(move || native(options, pin));
-        // Closing the native dialog is platform-specific. On local cancel,
-        // discard even an already queued result before committing to HTTP.
+        let mut told = None;
         loop {
-            tokio::select! {
-                biased;
-                command=rx.recv()=>if matches!(command,None|Some(Command::Enroll(Enroll::Cancel))){
-                    job.abort();
-                    return Err(CLOSED);
-                },
-                result=&mut job=>return result.map_err(|_|REJECTED)?,
+            let pin = loop {
+                match rx.recv().await {
+                    Some(Command::Enroll(Enroll::UseKey(pin))) => break pin,
+                    Some(Command::Enroll(Enroll::Remember(on))) => {
+                        remember = on && !matches!(kind, Kind::Login { .. });
+                    }
+                    None | Some(Command::Enroll(Enroll::Cancel)) => return Err(CLOSED),
+                    _ => continue,
+                }
+            };
+            // An empty field says yes to nothing.
+            let consent = if pin.reveal().is_empty() {
+                None
+            } else {
+                told.take()
+            };
+            let stop = Arc::default();
+            let _leave = Leave(Arc::clone(&stop));
+            let (options, watch) = (options.clone(), Watch { stop, until });
+            let mut job =
+                tokio::task::spawn_blocking(move || native(options, pin, consent, &watch));
+            // Closing the native dialog is platform-specific. On local cancel,
+            // discard even an already queued result before committing to HTTP.
+            let made = loop {
+                tokio::select! {
+                    biased;
+                    command=rx.recv()=>if matches!(command,None|Some(Command::Enroll(Enroll::Cancel))){
+                        job.abort();
+                        return Err(CLOSED);
+                    },
+                    result=&mut job=>break result.map_err(|_|REJECTED)?,
+                }
+            };
+            let why = match made {
+                Ok(answer) => return Ok(answer),
+                Err(Fail::End(why)) => return Err(why),
+                Err(Fail::Mend(why)) => why,
+                Err(Fail::LastTry(why, key)) => {
+                    told = Some(key);
+                    why
+                }
+            };
+            // A press from before this is said is no answer to it.
+            while let Ok(command) = rx.try_recv() {
+                match command {
+                    Command::Enroll(Enroll::Cancel) => return Err(CLOSED),
+                    Command::Enroll(Enroll::Remember(on)) => {
+                        remember = on && !matches!(kind, Kind::Login { .. });
+                    }
+                    _ => {}
+                }
             }
+            out.emit(Event::Enrollment(Enrollment::Again(why))).await;
         }
     })
     .await

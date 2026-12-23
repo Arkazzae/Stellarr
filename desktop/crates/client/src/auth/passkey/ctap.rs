@@ -6,10 +6,6 @@ use aws_lc_rs::agreement::{ECDH_P256, PrivateKey};
 use cbor::{Item, Writer};
 use channel::{Channel, LONGEST};
 use pin::{Point, Protocol, Shared};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 use zeroize::Zeroizing;
 
 mod cbor;
@@ -20,9 +16,9 @@ mod pin;
 #[cfg(test)]
 mod tests;
 
-pub(super) use channel::{Lost, Watch, Wire};
+pub(super) use channel::{Lost, Wire};
 
-const NO_KEY: &str = "Podłącz klucz sprzętowy do portu USB i spróbuj ponownie. Na Macu nie działa tu Touch ID ani klucze z iCloud.";
+pub(super) const NO_KEY: &str = "Podłącz klucz sprzętowy do portu USB i spróbuj ponownie. Na Macu nie działa tu Touch ID ani klucze z iCloud.";
 const UNPLUGGED: &str = "Klucz sprzętowy został odłączony. Podłącz go i spróbuj ponownie.";
 const BUSY: &str = "Klucza używa teraz inny program. Zamknij go i spróbuj ponownie.";
 const BROKEN: &str = "Klucz sprzętowy nie odpowiada, jak powinien. Odłącz go, podłącz ponownie i spróbuj jeszcze raz.";
@@ -50,26 +46,8 @@ const LEFT: [&str; 6] = [
     "Błędny PIN klucza. Zostało prób: 7.",
 ];
 const WRONG: &str = "Błędny PIN klucza. Kolejne błędy mogą zablokować klucz.";
-const LAST: &str = "Została ostatnia próba PIN-u. Kolejny błędny PIN zablokuje klucz, a wyzerowanie go usunie wszystkie zapisane na nim klucze dostępu. Wpisz PIN jeszcze raz tylko wtedy, gdy masz pewność.";
+pub(super) const LAST: &str = "Została ostatnia próba PIN-u. Kolejny błędny PIN zablokuje klucz, a wyzerowanie go usunie wszystkie zapisane na nim klucze dostępu. Wpisz PIN jeszcze raz tylko wtedy, gdy masz pewność.";
 
-/// Why a key was not used, and what that leaves the page with.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Fail {
-    /// The step is over.
-    End(&'static str),
-    /// The person can mend it, and try again on the same page.
-    Mend(&'static str),
-    /// One try of the PIN is left, and none was sent now. The number is the
-    /// key's: only a PIN typed again after this is let through to it.
-    LastTry(&'static str, u64),
-}
-impl Fail {
-    pub(super) fn say(self) -> &'static str {
-        match self {
-            Self::End(why) | Self::Mend(why) | Self::LastTry(why, _) => why,
-        }
-    }
-}
 /// Why a request came to nothing: the way to the key, or its own refusal.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum No {

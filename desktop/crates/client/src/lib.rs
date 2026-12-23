@@ -4,6 +4,8 @@ pub mod age;
 pub mod attention;
 mod auth;
 pub mod awake;
+#[cfg(target_os = "macos")]
+pub use auth::passkey::let_security_keys_go;
 pub use auth::{Access, Enroll, Enrollment, Qr, Recovery, Someone, Way, WayKind};
 pub mod badge;
 mod beside;

@@ -41,6 +41,9 @@ impl Making {
     }
 }
 
+/// macOS lends an app no passkeys of its own: there they are on USB keys only.
+const ON_MAC: bool = cfg!(target_os = "macos");
+
 /// A passkey is asked for.
 pub(super) struct Prompt {
     /// The page it was asked for on.
@@ -247,6 +250,19 @@ impl Login {
                 self.focus.focused = self
                     .rect(Id::Field(Field::Pin))
                     .map(|_| Id::Field(Field::Pin));
+            }
+            Enrollment::Again(why) => {
+                // Given up meanwhile, which its own answer will say.
+                if self.prompt.as_ref().is_some_and(|prompt| !prompt.closed) {
+                    self.answered();
+                    wipe(self.draft_mut(Field::Pin));
+                    self.problem = Some((None, language::worker_message(why).to_owned()));
+                    let pin = Id::Field(Field::Pin);
+                    if self.rect(pin).is_some() {
+                        self.focus.focused = Some(pin);
+                        self.reveal(pin);
+                    }
+                }
             }
             Enrollment::Enter(secret, qr) => {
                 if let Some(making) = &mut self.making {
@@ -628,11 +644,19 @@ impl Login {
         self.header(p, title, description);
         let submit = match making.way {
             PASSKEY => {
-                p.note(tr!(
-                    "System zapyta, gdzie zapisać klucz: na tym urządzeniu, w telefonie albo na kluczu sprzętowym.",
-                    "Your system will ask where to save the passkey: on this device, on your phone or on a security key.",
-                    "Ihr System fragt, wo der Passkey gespeichert werden soll: auf diesem Gerät, auf Ihrem Telefon oder auf einem Sicherheitsschlüssel."
-                ));
+                p.note(if ON_MAC {
+                    tr!(
+                        "Klucz dostępu zapisze się na kluczu sprzętowym USB, a nie na tym Macu ani w iCloud.",
+                        "The passkey will be saved on a USB security key, not on this Mac or in iCloud.",
+                        "Der Passkey wird auf einem USB-Sicherheitsschlüssel gespeichert, nicht auf diesem Mac oder in iCloud."
+                    )
+                } else {
+                    tr!(
+                        "System zapyta, gdzie zapisać klucz: na tym urządzeniu, w telefonie albo na kluczu sprzętowym.",
+                        "Your system will ask where to save the passkey: on this device, on your phone or on a security key.",
+                        "Ihr System fragt, wo der Passkey gespeichert werden soll: auf diesem Gerät, auf Ihrem Telefon oder auf einem Sicherheitsschlüssel."
+                    )
+                });
                 p.space(16);
                 self.method_name_field(p);
                 Some(web!("auth.enroll.createPasskey"))
@@ -738,7 +762,15 @@ impl Login {
         p.plate(&lines, 0);
         p.say(top, Kind::Copy, &lines.concat());
         p.space(16);
-        if cfg!(target_os = "linux") {
+        if ON_MAC {
+            p.note(tr!(
+                "Podłącz klucz sprzętowy USB. Na Macu nie działa tu Touch ID ani klucze z iCloud.",
+                "Plug in a USB security key. On a Mac, Touch ID and iCloud passkeys do not work here.",
+                "Schließen Sie einen USB-Sicherheitsschlüssel an. Auf dem Mac funktionieren Touch ID und iCloud-Passkeys hier nicht."
+            ));
+            p.space(16);
+        }
+        if cfg!(target_os = "linux") || ON_MAC {
             let pin = tr!(
                 "PIN klucza (puste dla biometrii)",
                 "Key PIN (leave blank for biometrics)",
@@ -754,14 +786,24 @@ impl Login {
             );
             p.button(Id::Submit, more, Look::Plain, None);
         } else {
-            self.primary(
-                p,
-                tr!("Użyj klucza", "Use the key", "Schlüssel verwenden"),
+            let pending = if ON_MAC {
+                tr!(
+                    "Dotknij klucza, gdy miga…",
+                    "Touch the key when it blinks…",
+                    "Schlüssel berühren, wenn er blinkt…"
+                )
+            } else {
                 tr!(
                     "Potwierdź na kluczu…",
                     "Confirm on your key…",
                     "Am Schlüssel bestätigen…"
-                ),
+                )
+            };
+            self.problem(p);
+            self.primary(
+                p,
+                tr!("Użyj klucza", "Use the key", "Schlüssel verwenden"),
+                pending,
             );
         }
         self.way_out(p);
@@ -797,6 +839,13 @@ impl Login {
 
 /// Where a passkey may be, in the words of a page outside a browser.
 fn key_from() -> &'static str {
+    if ON_MAC {
+        return tr!(
+            "Użyj klucza dostępu z klucza sprzętowego USB. Na Macu nie działa tu Touch ID ani klucze z iCloud.",
+            "Use a passkey from a USB security key. On a Mac, Touch ID and iCloud passkeys do not work here.",
+            "Verwenden Sie einen Passkey von einem USB-Sicherheitsschlüssel. Auf dem Mac funktionieren Touch ID und iCloud-Passkeys hier nicht."
+        );
+    }
     tr!(
         "Użyj klucza dostępu z tego urządzenia, telefonu albo klucza sprzętowego.",
         "Use a passkey from this device, your phone or a security key.",
@@ -807,6 +856,13 @@ fn key_name() -> &'static str {
     web!("auth.mfa.wayPasskey")
 }
 fn key_detail() -> &'static str {
+    if ON_MAC {
+        return tr!(
+            "Z klucza sprzętowego USB",
+            "From a USB security key",
+            "Von einem USB-Sicherheitsschlüssel"
+        );
+    }
     web!("auth.mfa.wayPasskeyDetail")
 }
 type Row<'a> = (Id, &'a str, &'a str, String);

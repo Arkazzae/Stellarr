@@ -2602,6 +2602,9 @@ impl ApplicationHandler<Wake> for App {
         if let Some(served) = &self.served {
             served.quit()
         }
+        // A security key that waits for a touch would blink on for nobody.
+        #[cfg(target_os = "macos")]
+        stellarr_client::let_security_keys_go(Duration::from_millis(700));
         // An activity's helper closes with the app rather than being cut off.
         if let Some(s) = &mut self.state {
             s.place.settle(&s.main.window, true);

@@ -1,6 +1,6 @@
 use super::memory::{Key, Memory, Touch};
 use super::*;
-use std::{sync::Mutex, thread, time::Instant};
+use std::{sync::Mutex, thread};
 
 const RP: &str = "chat.example";
 
@@ -361,6 +361,28 @@ fn a_key_is_let_go_when_it_is_no_longer_wanted() {
             }
         }
     }
+    // The app ends: it waits for the key, and no longer than that.
+    let key = Memory::new(Key {
+        touch: Touch::Never,
+        ..Key::new()
+    });
+    let started = Instant::now();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let watch = watch();
+            let _work = at_work::AtWork::new(&watch);
+            let wires: Vec<Box<dyn Wire>> = vec![Box::new(key.clone())];
+            let ended = run(wires, &make, &Secret::new("2580".into()), None, &watch);
+            assert_eq!(ended, Err(Fail::End(CLOSED)));
+        });
+        while key.key().asked(1) == 0 {
+            thread::sleep(Duration::from_millis(1));
+        }
+        at_work::let_security_keys_go(Duration::from_secs(15));
+        assert_eq!(key.key().cancelled, 1);
+        at_work::let_security_keys_go(Duration::from_secs(15));
+    });
+    assert!(started.elapsed() < Duration::from_secs(15));
     // Pulled out while it blinks.
     let key = Memory::new(Key {
         touch: Touch::Never,

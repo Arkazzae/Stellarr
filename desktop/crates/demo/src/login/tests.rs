@@ -495,6 +495,64 @@ fn a_passkey_is_used_only_after_its_address_was_shown() {
 }
 
 #[test]
+fn a_key_that_was_not_used_keeps_its_page_for_another_try() {
+    let mut login = signing_in(320, 640);
+    login.challenge_with_key(vec![way(WayKind::Recovery, "")]);
+    click(&mut login, Id::Submit);
+    login.enrollment(Enrollment::Key("https://chat.example".into()));
+    let with_pin = cfg!(any(target_os = "linux", target_os = "macos"));
+    let used = |action| match action {
+        Some(LoginAction::Enroll(Enroll::UseKey(pin))) => pin.reveal().to_owned(),
+        _ => panic!("the key is used"),
+    };
+    for _ in 0..2 {
+        let pin = if with_pin { "2580" } else { "" };
+        if with_pin {
+            type_in(&mut login, Field::Pin, pin);
+        }
+        assert_eq!(used(click(&mut login, Id::Submit)), pin);
+        // The key has it now; a second press says nothing more.
+        assert!(login.event(Event::Key(Key::Enter)).is_none());
+        login.enrollment(Enrollment::Again("Wymagany PIN klucza FIDO2."));
+        assert!(login.page == Page::Key && login.problem.is_some());
+        // The PIN is typed anew, not sent again by one more press.
+        assert!(login.value(Field::Pin).is_empty());
+        let pin = with_pin.then_some(Id::Field(Field::Pin));
+        assert_eq!(login.focus.focused, pin);
+    }
+    // Given up, it is not brought back by an answer on its way.
+    login.event(Event::Key(Key::Escape));
+    login.enrollment(Enrollment::Again("Wymagany PIN klucza FIDO2."));
+    assert!(login.problem.is_none());
+    login.challenge_message("Nie użyto klucza dostępu.");
+    assert_eq!(login.page, Page::Challenge);
+}
+
+#[test]
+fn all_a_security_key_may_say_is_translated() {
+    let own = [
+        include_str!("../../../client/src/auth/passkey/ctap.rs"),
+        include_str!("../../../client/src/auth/passkey/ctap/pin.rs"),
+    ];
+    let mut said = 0;
+    for source in own {
+        for words in source.split('"').skip(1).step_by(2) {
+            if !words.ends_with('.') || !words.contains(' ') {
+                continue;
+            }
+            said += 1;
+            let words: &'static str = Box::leak(words.to_owned().into());
+            for locale in [language::Locale::En, language::Locale::De] {
+                language::sign_in(locale);
+                assert_ne!(language::worker_message(words), words);
+            }
+        }
+    }
+    language::sign_in(language::Locale::Pl);
+    assert!(said > 25, "{said} found");
+}
+
+#[test]
 fn a_second_step_opens_on_the_passkey_and_comes_back_from_it() {
     let origin = "https://chat.example";
     let mut login = signing_in(320, 640);
@@ -1701,6 +1759,7 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     for (name, state) in [
         ("preparing", None),
         ("key", Some(Enrollment::Key(origin()))),
+        ("key-again", Some(Enrollment::Key(origin()))),
         ("totp", Some(key())),
         (
             "codes",
@@ -1717,6 +1776,10 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
         login.trusted_device(14, false);
         if let Some(state) = state {
             login.enrollment(state);
+        }
+        if name == "key-again" {
+            // The longest there is.
+            login.enrollment(Enrollment::Again("Została ostatnia próba PIN-u. Kolejny błędny PIN zablokuje klucz, a wyzerowanie go usunie wszystkie zapisane na nim klucze dostępu. Wpisz PIN jeszcze raz tylko wtedy, gdy masz pewność."));
         }
         named.push((name, login));
     }

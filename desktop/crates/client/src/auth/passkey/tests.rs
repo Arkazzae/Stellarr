@@ -1,24 +1,21 @@
 use super::*;
-use ctap::memory::{Key, Memory};
-use std::{
-    sync::{Arc, Mutex},
-    time::Instant,
-};
+use ctap::memory::{Key, Memory, Touch};
+use std::sync::Mutex;
 
 /// The test server's key. It is in memory only, and so are its passkeys.
 static KEY: Mutex<Option<Memory>> = Mutex::new(None);
 const PIN: &str = "2580";
-pub(super) fn answer(options: Options, pin: Secret) -> ResultWire<Value> {
-    let key = KEY
-        .lock()
-        .unwrap()
-        .get_or_insert_with(|| Memory::new(Key::new()))
-        .clone();
-    let watch = ctap::Watch {
-        stop: Arc::default(),
-        until: Instant::now() + Duration::from_millis(options.timeout.into()),
-    };
-    ctap::run(vec![Box::new(key)], &options, &pin, None, &watch).map_err(ctap::Fail::say)
+fn key() -> Memory {
+    let mut key = KEY.lock().unwrap();
+    key.get_or_insert_with(|| Memory::new(Key::new())).clone()
+}
+pub(super) fn answer(
+    options: &Options,
+    pin: &Secret,
+    consent: Option<u64>,
+    watch: &Watch,
+) -> Result<Value, Fail> {
+    ctap::run(vec![Box::new(key())], options, pin, consent, watch)
 }
 
 #[test]
@@ -95,7 +92,8 @@ async fn passkey_loopback() {
     };
     let (_server, origin, code) = fixture::localhost();
     let password = format!("Qa7!{}", crate::new_message_id());
-    let run = |access, first: bool, second: bool| {
+    // `typed` is each PIN in turn, after what the page says before it.
+    let run = |access, first: bool, second: bool, typed: &'static [(&str, &str)]| {
         let origin = origin.clone();
         let credentials = Credentials {
             origin: origin.clone(),
@@ -118,6 +116,13 @@ async fn passkey_loopback() {
             let client =
                 crate::Client::connect(credentials, access, move || signal.notify_one()).unwrap();
             let mut used = false;
+            let mut typed = typed.iter();
+            let mut answer = |said: &str| {
+                let (after, pin) = typed.next().expect("no more to type");
+                assert_eq!(said, *after);
+                let pin = Secret::new((*pin).into());
+                assert!(client.command(Command::Enroll(Enroll::UseKey(pin))));
+            };
             let mut saved = false;
             let mut removed = false;
             let mut channel = String::new();
@@ -154,10 +159,9 @@ async fn passkey_loopback() {
                                 assert_eq!(site, origin);
                                 assert!(!used);
                                 used = true;
-                                assert!(client.command(Command::Enroll(Enroll::UseKey(
-                                    Secret::new(PIN.into())
-                                ))));
+                                answer("");
                             }
+                            Event::Enrollment(Enrollment::Again(why)) => answer(why),
                             Event::Enrollment(Enrollment::Save(codes)) => {
                                 assert_eq!(codes.len(), 10);
                                 saved = true;
@@ -196,8 +200,54 @@ async fn passkey_loopback() {
         },
         true,
         false,
+        &[("", "1111"), ("Błędny PIN klucza. Zostało prób: 7.", PIN)],
     )
     .await;
-    run(Access::Password, false, true).await;
-    run(Access::Passkey, false, false).await;
+    // The last try waits for a PIN typed after the page has said so. A press
+    // with an empty field in between is no such thing, and takes nothing back.
+    key().replug(1);
+    let again = &[
+        ("", PIN),
+        (ctap::LAST, ""),
+        ("Wymagany PIN klucza FIDO2.", PIN),
+    ];
+    run(Access::Password, false, true, again).await;
+    assert_eq!(key().key().tries, 8);
+    run(Access::Passkey, false, false, &[("", PIN)]).await;
+
+    // Given up while the key blinks: the key is let go.
+    key().key().touch = Touch::Never;
+    let credentials = Credentials {
+        origin,
+        username: String::new(),
+        password: String::new(),
+        server_id: None,
+        cache_dir: None,
+    };
+    let client = crate::Client::connect(credentials, Access::Passkey, || {}).unwrap();
+    let asked = key().key().asked(2);
+    timeout(Duration::from_secs(30), async {
+        let mut given_up = false;
+        loop {
+            match client.try_recv() {
+                Some(Event::Enrollment(Enrollment::Key(_))) => {
+                    let pin = Secret::new(PIN.into());
+                    assert!(client.command(Command::Enroll(Enroll::UseKey(pin))));
+                }
+                Some(Event::Ended(why)) => {
+                    assert_eq!(why, CLOSED);
+                    break;
+                }
+                _ => sleep(Duration::from_millis(5)).await,
+            }
+            if !given_up && key().key().asked(2) > asked {
+                given_up = client.command(Command::Enroll(Enroll::Cancel));
+            }
+        }
+        while key().key().cancelled == 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
 }

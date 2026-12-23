@@ -2,7 +2,6 @@
 //! programs may talk to the same key, and the system shows every program all
 //! that the key says.
 use super::*;
-use std::time::Instant;
 
 const INIT: u8 = 0x06;
 const CBOR: u8 = 0x10;
@@ -46,18 +45,6 @@ pub(crate) enum Lost {
     Broken,
     /// It speaks no CTAP2.
     Old,
-}
-
-/// When to let the key go.
-#[derive(Clone)]
-pub(crate) struct Watch {
-    pub(crate) stop: Arc<AtomicBool>,
-    pub(crate) until: Instant,
-}
-impl Watch {
-    pub(super) fn over(&self) -> bool {
-        self.stop.load(Ordering::Relaxed) || Instant::now() >= self.until
-    }
 }
 
 pub(super) struct Channel {

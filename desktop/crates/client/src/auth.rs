@@ -551,6 +551,9 @@ pub enum Enrollment {
         account: String,
     },
     Key(String),
+    /// The key was not used, for a reason the person can mend: the page stays
+    /// for another try, with the PIN typed anew.
+    Again(&'static str),
     /// A new key for an authenticator app, and its QR code.
     Enter(Secret, Option<Qr>),
     Save(Vec<Secret>),

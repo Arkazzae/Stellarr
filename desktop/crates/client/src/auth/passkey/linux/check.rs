@@ -6,11 +6,7 @@ use super::{
     *,
 };
 use ctap::Wire;
-use std::{
-    cell::RefCell,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::cell::RefCell;
 
 #[repr(C)]
 struct Io {
@@ -68,7 +64,7 @@ unsafe extern "C" fn write(key: Obj, data: Data, length: usize) -> c_int {
     }
 }
 
-fn theirs(f: &Fido, key: &Memory, options: &Options, pin: &str) -> ResultWire<Value> {
+fn theirs(f: &Fido, key: &Memory, options: &Options, pin: &str) -> Result<Value, Fail> {
     loop {
         let (heard, astray) = {
             let key = key.key();
@@ -85,7 +81,7 @@ fn theirs(f: &Fido, key: &Memory, options: &Options, pin: &str) -> ResultWire<Va
         key.heard.truncate(heard);
     }
 }
-fn once(f: &Fido, key: &Memory, options: &Options, pin: &str) -> ResultWire<Value> {
+fn once(f: &Fido, key: &Memory, options: &Options, pin: &str) -> Result<Value, Fail> {
     const IO: Io = Io {
         open,
         close,
@@ -119,17 +115,17 @@ fn once(f: &Fido, key: &Memory, options: &Options, pin: &str) -> ResultWire<Valu
         };
         (f.dev_close)(dev);
         (f.dev_free)(&mut dev);
-        answer
+        answer.map_err(Fail::End)
     }
 }
-fn ours(key: &Memory, options: &Options, pin: &str) -> ResultWire<Value> {
-    let watch = ctap::Watch {
+fn ours(key: &Memory, options: &Options, pin: &str) -> Result<Value, Fail> {
+    let watch = Watch {
         stop: Arc::default(),
         until: Instant::now() + Duration::from_secs(20),
     };
     let wire = Box::new(key.clone());
     let pin = Secret::new(pin.into());
-    ctap::run(vec![wire], options, &pin, None, &watch).map_err(ctap::Fail::say)
+    ctap::run(vec![wire], options, &pin, None, &watch)
 }
 fn options(make: bool, ids: &[Vec<u8>]) -> Options {
     Options {
