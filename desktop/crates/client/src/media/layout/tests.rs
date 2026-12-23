@@ -108,6 +108,7 @@ fn a_film_goes_on_from_the_whole_picture_before_the_wanted_second() {
         pieces: pictures.iter().map(|p| (1, p.clone())).collect(),
         kind: Kind::Pictures {
             codec: *b"vp08",
+            setup: vec![],
             size: (320, 180),
             rate: 2,
             sizes: vec![LONG as u32; 80],

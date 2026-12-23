@@ -22,6 +22,8 @@ pub(crate) enum Kind {
     Pictures {
         /// `vp08`, for one.
         codec: [u8; 4],
+        /// What else describes the codec, as an atom, or nothing.
+        setup: Vec<u8>,
         size: (u16, u16),
         rate: u32,
         /// Bytes in each picture.
@@ -68,7 +70,9 @@ impl Track {
                 let about = atom(b"smhd", &[&[0; 8]]);
                 (b"soun", about, atom(b"sowt", &[&entry]), (0, 0))
             }
-            Kind::Pictures { codec, size, .. } => {
+            Kind::Pictures {
+                codec, setup, size, ..
+            } => {
                 let mut entry = vec![0, 0, 0, 0, 0, 0, 0, 1];
                 entry.extend([0; 16]);
                 entry.extend(size.0.to_be_bytes());
@@ -77,6 +81,7 @@ impl Track {
                 entry.extend([0, 1]);
                 entry.extend([0; 32]);
                 entry.extend([0, 24, 0xff, 0xff]);
+                entry.extend(setup);
                 let about = atom(b"vmhd", &[&[0, 0, 0, 1], &[0; 8]]);
                 (b"vide", about, atom(codec, &[&entry]), *size)
             }
@@ -169,6 +174,124 @@ pub(crate) fn mp4(tracks: &[Track], order: Order) -> Vec<u8> {
     } else {
         [kind, index, media].concat()
     }
+}
+
+/// The frames of an AV1 stream in IVF as MP4 and AVIF hold them, without
+/// the mark of time before each, and the atom that describes them.
+pub(crate) fn av1(ivf: &[u8]) -> (Vec<Vec<u8>>, Vec<u8>) {
+    let (mut frames, mut rest) = (Vec::new(), &ivf[32..]);
+    while let [a, b, c, d, ..] = *rest {
+        let end = 12 + u32::from_le_bytes([a, b, c, d]) as usize;
+        frames.push(rest[14..end].to_vec());
+        rest = &rest[end..];
+    }
+    // The first frame begins with what is said of all of them.
+    let whole = &frames[0][..2 + usize::from(frames[0][1])];
+    let setup = atom(b"av1C", &[&[0x81, 0, 0x0c, 0], whole]);
+    (frames, setup)
+}
+/// How an AVIF picture is put together.
+#[derive(Clone, Copy)]
+pub(crate) struct Still {
+    /// Width and height of the coded frame.
+    pub size: (u32, u32),
+    /// The same frame this many times side by side and one below another,
+    /// and the size that is cut out of them.
+    pub tiles: Option<([u8; 2], (u32, u32))>,
+    /// The frame's light says how solid the picture is.
+    pub clear: bool,
+    /// Quarter turns against the clock.
+    pub turn: u8,
+}
+pub(crate) fn avif((frames, setup): &(Vec<Vec<u8>>, Vec<u8>), still: Still) -> Vec<u8> {
+    const WHOLE: u16 = 1;
+    const CLEAR: u16 = 2;
+    let frame = &frames[0];
+    let (count, size) = match still.tiles {
+        Some(([across, down], size)) => (u16::from(across) * u16::from(down), size),
+        None => (0, still.size),
+    };
+    let grid: Vec<u8> = still.tiles.map_or(vec![], |([across, down], (w, h))| {
+        let sides = [(w as u16).to_be_bytes(), (h as u16).to_be_bytes()];
+        [&[0, 0, down - 1, across - 1][..], sides.as_flattened()].concat()
+    });
+    let tiles = 3..3 + count;
+    // Number, whether it is the grid, and whether it stays hidden.
+    let mut items = vec![(WHOLE, count > 0, false)];
+    items.extend(still.clear.then_some((CLEAR, false, true)));
+    items.extend(tiles.clone().map(|n| (n, false, true)));
+    let short = |n: u16| n.to_be_bytes();
+    let list = |all: &[u16]| {
+        all.iter()
+            .flat_map(|n| n.to_be_bytes())
+            .collect::<Vec<u8>>()
+    };
+    let kind = atom(b"ftyp", &[b"avif\0\0\0\0avifmif1miaf"]);
+    let index = |start: usize| {
+        let mut places = vec![0, 0, 0, 0, 0x44, 0];
+        places.extend(short(items.len() as u16));
+        let mut named = vec![0; 4];
+        named.extend(short(items.len() as u16));
+        for (n, joined, hidden) in &items {
+            let (at, long) = match joined {
+                true => (start, grid.len()),
+                false => (start + grid.len(), frame.len()),
+            };
+            places.extend(list(&[*n, 0, 1]));
+            places.extend(words(&[at as u32, long as u32]));
+            let kind = if *joined { b"grid" } else { b"av01" };
+            let about = [2, 0, 0, u8::from(*hidden)];
+            named.extend(atom(b"infe", &[&about, &list(&[*n, 0]), kind, &[0]]));
+        }
+        // What the items are like, each by its place from one on.
+        let extent = |(w, h): (u32, u32)| atom(b"ispe", &[&words(&[0, w, h])]);
+        let like = [
+            extent(size),
+            extent(still.size),
+            setup.clone(),
+            atom(b"pixi", &[&[0, 0, 0, 0, 3, 8, 8, 8]]),
+            atom(b"irot", &[&[still.turn]]),
+            atom(
+                b"auxC",
+                &[b"\0\0\0\0urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0"],
+            ),
+        ];
+        let mut has = words(&[0, items.len() as u32]);
+        for (n, joined, _) in &items {
+            has.extend(short(*n));
+            has.extend(match *n {
+                WHOLE if *joined => &[3u8, 1, 4, 0x85][..],
+                WHOLE => &[4, 1, 0x83, 4, 0x85],
+                CLEAR => &[4, 1, 0x83, 0x85, 0x86],
+                _ => &[3, 2, 0x83, 4],
+            });
+        }
+        let mut leads = vec![0; 4];
+        if count > 0 {
+            let to = list(&tiles.clone().collect::<Vec<_>>());
+            leads.extend(atom(b"dimg", &[&list(&[WHOLE, count]), &to]));
+        }
+        if still.clear {
+            leads.extend(atom(b"auxl", &[&list(&[CLEAR, 1, WHOLE])]));
+        }
+        let hdlr = atom(b"hdlr", &[&[0; 8], b"pict", &[0; 13]]);
+        let main = atom(b"pitm", &[&[0; 4], &short(WHOLE)]);
+        let like = atom(
+            b"iprp",
+            &[&atom(b"ipco", &[&like.concat()]), &atom(b"ipma", &[&has])],
+        );
+        let all = [
+            hdlr,
+            main,
+            atom(b"iloc", &[&places]),
+            atom(b"iinf", &[&named]),
+            atom(b"iref", &[&leads]),
+            like,
+        ];
+        atom(b"meta", &[&[0; 4], &all.concat()])
+    };
+    let start = kind.len() + index(0).len() + 8;
+    [kind, index(start), atom(b"mdat", &[&grid, frame])].concat()
 }
 
 /// Seconds of sound, each with a tone of its own as in `memo::scale`, left

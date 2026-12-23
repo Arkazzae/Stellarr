@@ -43,6 +43,13 @@ impl ChatScene {
         self.appearance.profile.browsing = Some(WALLPAPER);
         self.action = Some(Action::BrowseImage);
     }
+    /// The endings of the pictures that may be chosen now, for the window
+    /// that lists files. Only a wallpaper may be an AVIF, as on the web.
+    pub fn picture_endings(&self) -> &'static [&'static str] {
+        const ALL: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "avif"];
+        let wallpaper = self.appearance.profile.browsing == Some(WALLPAPER);
+        &ALL[..if wallpaper { 6 } else { 5 }]
+    }
     pub(crate) fn wallpaper_picked(&mut self, path: std::path::PathBuf) {
         self.change_wallpaper(Task::Upload(Source::File(path), None));
     }
@@ -149,7 +156,9 @@ mod tests {
         let mut c = scene(1280, 800);
         c.looks_action(Knob::Choose);
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
+        assert!(c.picture_endings().contains(&"avif"));
         c.image_selected("/tmp/view.png".into(), || {});
+        assert!(!c.picture_endings().contains(&"avif"));
         let source = Source::File("/tmp/view.png".into());
         assert_eq!(picture(&mut c), Some(Request::Wallpaper(Some(source))));
         // One change at a time, and nothing is recorded before the answer.

@@ -1408,10 +1408,7 @@ impl Session {
             Action::BrowseImage => {
                 if let Some(path) = rfd::FileDialog::new()
                     .set_title(tr!("Wybierz obraz", "Choose image", "Bild auswählen"))
-                    .add_filter(
-                        tr!("Obraz", "Image", "Bild"),
-                        &["png", "jpg", "jpeg", "webp", "gif"],
-                    )
+                    .add_filter(tr!("Obraz", "Image", "Bild"), chat.picture_endings())
                     .pick_file()
                 {
                     let wake = self.wake.clone();

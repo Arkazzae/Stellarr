@@ -5,7 +5,7 @@
 //! carried besides its pixels, a phone photo's location included.
 use super::super::appearance::Theme;
 use super::*;
-use crate::images::measured;
+use crate::{images::measured, voice::clip::still};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use std::{io::Cursor, sync::Arc};
 
@@ -98,6 +98,14 @@ fn opened(data: &[u8]) -> ResultWire<(impl ImageDecoder + '_, ImageFormat)> {
     }
     Ok((decoder, format))
 }
+/// The picture upright, and whether it is the first of an animation.
+fn decoded(data: &[u8]) -> ResultWire<(DynamicImage, bool)> {
+    let (mut decoder, format) = opened(data)?;
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| UNDECODABLE)?;
+    picture.apply_orientation(turn);
+    Ok((picture, animated(data, format)))
+}
 /// The picture as it goes up.
 struct Prepared {
     /// Upright, inside the longest edge and as a JPEG.
@@ -115,10 +123,13 @@ fn prepare(source: Source) -> ResultWire<Prepared> {
     if vector(&data) {
         return Err(VECTOR);
     }
-    let (mut decoder, format) = opened(&data)?;
-    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| UNDECODABLE)?;
-    picture.apply_orientation(turn);
+    let (mut picture, first_frame) = match still::moves(&data) {
+        Some(moves) => {
+            let picture = still::read(&data).ok_or(UNDECODABLE)?;
+            (DynamicImage::ImageRgba8(picture), moves)
+        }
+        None => decoded(&data)?,
+    };
     if picture.width().max(picture.height()) > EDGE {
         picture = picture.thumbnail(EDGE, EDGE);
     }
@@ -129,7 +140,7 @@ fn prepare(source: Source) -> ResultWire<Prepared> {
     Ok(Prepared {
         file: out,
         stand_in: measured::stand_in(&picture).map(Into::into),
-        first_frame: animated(&data, format),
+        first_frame,
     })
 }
 /// Puts the picture on the account, or takes it away without one. Answers

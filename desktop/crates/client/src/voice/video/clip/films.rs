@@ -39,6 +39,7 @@ fn film(seconds: usize, order: Order) -> Vec<u8> {
         pieces: pieces.map(|p| (p.len() as u32, p.concat())).collect(),
         kind: Kind::Pictures {
             codec: *b"vp08",
+            setup: vec![],
             size: (320, 180),
             rate: 24,
             sizes: frames.iter().map(|f| f.len() as u32).collect(),
@@ -48,7 +49,28 @@ fn film(seconds: usize, order: Order) -> Vec<u8> {
     let sound = made::sound(SOUND, &made::scale(SOUND, seconds));
     made::mp4(&[pictures, sound], order)
 }
-/// The same source in Matroska, written by FFmpeg.
+/// Two pictures in AV1 over and over, 24 a second, in an MP4. They are a
+/// test stream of the Alliance for Open Media (av1-1-b8-01-size-226x226,
+/// BSD-2-Clause).
+fn av1(seconds: usize) -> Vec<u8> {
+    let (frames, setup) = made::av1(include_bytes!("av1.ivf"));
+    let sizes = frames.iter().map(|f| f.len() as u32);
+    let count = seconds * 24;
+    let pictures = Track {
+        pieces: vec![(12, frames.concat().repeat(6)); seconds * 2],
+        kind: Kind::Pictures {
+            codec: *b"av01",
+            setup,
+            size: (226, 226),
+            rate: 24,
+            sizes: sizes.cycle().take(count).collect(),
+            whole: (1..=count as u32).step_by(2).collect(),
+        },
+    };
+    let sound = made::sound(SOUND, &made::scale(SOUND, seconds));
+    made::mp4(&[pictures, sound], Order::default())
+}
+/// The same source as the first film's in Matroska, written by FFmpeg.
 fn matroska(seconds: u32) -> Vec<u8> {
     let made = Spool::adopt(synthetic(&std::env::temp_dir(), seconds).unwrap());
     std::fs::read(made.path()).unwrap()
@@ -342,6 +364,7 @@ fn broken_films_end_as_they_come() {
             },
         ),
         matroska(2),
+        av1(2),
     ];
     let play = |bytes: &[u8], seed| {
         let served = Served::new(made::broken(bytes, seed), FAST);
@@ -365,6 +388,40 @@ fn broken_films_end_as_they_come() {
         matches!(said, Some(Err(UNSUPPORTED | UNREADABLE))),
         "{said:?}"
     );
+}
+
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn av1_plays_in_mp4_and_matroska() {
+    let film = Spool::adopt(std::env::temp_dir().join(crate::new_message_id()));
+    std::fs::write(film.path(), av1(4)).unwrap();
+    // The same pictures in another file.
+    let name = format!("av1-{}.mkv", crate::new_message_id());
+    let other = Spool::adopt(std::env::temp_dir().join(name));
+    let mut cmd = command().unwrap();
+    cmd.arg("-i").arg(film.path()).args(["-c", "copy"]);
+    assert!(cmd.arg(other.path()).status().unwrap().success());
+    let plays = |file: Spool| {
+        let file = Input::File(Arc::new(file));
+        let mut show = Show::of(file.clone(), 0.);
+        assert_eq!(show.until(|_| false), Some(Ok(())));
+        let seen = show.seen;
+        assert!(seen.pictures.len() > 80, "{}", seen.pictures.len());
+        let first = seen.first.unwrap();
+        assert_eq!((first.width, first.height), (226, 226));
+        let light = first.rgba.iter().step_by(4);
+        let (low, high) = (light.clone().min().unwrap(), light.max().unwrap());
+        assert!(high - low > 60, "{low} to {high} is no picture");
+        let mut late = Show::of(file, 2.5);
+        late.second();
+        assert_eq!(late.seen.pictures[0].0, 2.5);
+        assert!(differ(late.seen.first.as_ref().unwrap(), &first) < 12.);
+    };
+    thread::scope(|all| {
+        for file in [film, other] {
+            all.spawn(move || plays(file));
+        }
+    });
 }
 
 /// From the press to the first picture and the first sound, for a file

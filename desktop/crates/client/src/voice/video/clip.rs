@@ -6,6 +6,8 @@
 //! The FFmpeg shipped with the app reads the codecs the web plays. A file
 //! it has no decoder for, such as HEVC, is tried with the system's FFmpeg
 //! when there is one, and is otherwise offered as a file to download.
+pub(crate) mod still;
+
 use super::{command, command_at, input::Input, programs};
 use crate::{
     media::incoming::Halt,
@@ -794,6 +796,13 @@ fn length(line: &str) -> Option<f64> {
 /// One picture in the portable arbitrary map format: a short text header
 /// and then the pixels, four bytes each. None at the end of the stream.
 fn read_pam(reader: &mut impl BufRead) -> std::io::Result<Option<(u32, u32, Vec<u8>)>> {
+    read_pam_of(reader, 2048)
+}
+/// The same for a picture of at most `side` px along either edge.
+fn read_pam_of(
+    reader: &mut impl BufRead,
+    side: u32,
+) -> std::io::Result<Option<(u32, u32, Vec<u8>)>> {
     let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let (mut width, mut height, mut depth) = (0u32, 0u32, 0u32);
     let mut line = String::new();
@@ -822,7 +831,7 @@ fn read_pam(reader: &mut impl BufRead) -> std::io::Result<Option<(u32, u32, Vec<
             _ => {}
         }
     }
-    if depth != 4 || width == 0 || height == 0 || width > 2048 || height > 2048 {
+    if depth != 4 || width == 0 || height == 0 || width > side || height > side {
         return Err(bad());
     }
     let mut rgba = vec![0; (4 * width * height) as usize];
