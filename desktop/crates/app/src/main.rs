@@ -1212,6 +1212,7 @@ impl State {
                 }
             }
             _ if mode == Mode::Interactive => {
+                self.scene.hold_shift(main.input.shift());
                 let actions = main
                     .input
                     .route(event, main.scale(), self.scene.shortcut_scene());
@@ -1296,6 +1297,7 @@ impl State {
                 let scale = win.scale();
                 let input = &mut win.input;
                 // The talk key and the call's shortcuts work here as well.
+                self.scene.hold_shift(input.shift());
                 let actions = self
                     .scene
                     .shortcut_scene()

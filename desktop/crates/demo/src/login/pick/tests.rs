@@ -102,6 +102,41 @@ fn a_second_press_takes_a_word_and_a_third_the_field() {
 }
 
 #[test]
+fn a_press_with_shift_goes_on_from_the_caret_or_what_is_selected() {
+    let f = Field::Origin;
+    let mut login = addressed(1280, ORIGIN);
+    let to = |login: &mut Login, at, shift| {
+        over(login, f, at);
+        login.hold_shift(shift);
+        press(login);
+        picked(login, f).to_owned()
+    };
+    assert_eq!(to(&mut login, 8, false), "");
+    assert_eq!(to(&mut login, 12, true), "czat");
+    assert_eq!(to(&mut login, 20, true), "czat.example");
+    // Past where it began it goes the other way.
+    assert_eq!(to(&mut login, 3, true), "ps://");
+    // A word taken whole stays whole.
+    to(&mut login, 14, false);
+    press(&mut login);
+    assert_eq!(picked(&login, f), "example");
+    assert_eq!(to(&mut login, 9, true), "czat.example");
+    // In a field that had no keyboard there is nothing to go on from.
+    login.focus.focused = None;
+    assert_eq!(to(&mut login, 12, true), "");
+    // Dots go letter by letter, and tell nothing of what they stand for.
+    let mut login = Login::new(1280, 800, "https://example.test".into());
+    let f = Field::Password;
+    click(&mut login, Id::Field(f));
+    login.event(Event::Text("żółty kotek".into()));
+    over(&mut login, f, "żółty".len());
+    login.hold_shift(true);
+    press(&mut login);
+    assert_eq!(picked(&login, f), " kotek");
+    assert_eq!(taken(&mut login, Key::Copy), None);
+}
+
+#[test]
 fn words_part_as_in_chrome() {
     let at = |text: &'static str, at| &text[word_at(text, at)];
     assert_eq!(at("192.168.1.5:3000", 4), "192.168.1.5");

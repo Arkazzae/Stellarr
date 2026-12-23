@@ -38,7 +38,7 @@ Known differences:
 - On Linux without a Secret Service, and on macOS when the app is refused its key in the keychain, neither the session nor the mark of a remembered device is kept after the app quits. macOS asks about that key again after each update.
 - On macOS there are no passkeys, neither to sign in with nor to add: the system gives them only to an app signed with an Apple certificate.
 - A mark of a remembered device that the instance no longer takes stays sealed until a newer one replaces it, where a browser drops an expired cookie. The instance then does not offer **Kontynuuj na tym urządzeniu**.
-- Nothing is copied or cut out of a password, a token, a PIN or a code, not even while the password is shown, where a browser copies both. Shift with a click does not extend a selection, and a drag held still past the end of a long value does not scroll on.
+- Nothing is copied or cut out of a password, a token, a PIN or a code, not even while the password is shown, where a browser copies both. A drag held still past the end of a long value does not scroll on.
 - In a low window the scene beside the form shrinks to fit, where the web cuts off its lower part.
 
 ## Server and channel rails

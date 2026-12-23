@@ -7,6 +7,11 @@ use crate::editor::Under;
 use std::ops::Range;
 
 impl Login {
+    /// Whether Shift is held, with which a press selects from where the caret
+    /// was, or goes on from what is selected.
+    pub fn hold_shift(&mut self, held: bool) {
+        self.clicks.hold_shift(held);
+    }
     /// Whether `f` is the six cells, whose caret is always after the last
     /// digit. What is picked in them does not show, as on the web.
     pub(super) fn in_cells(&self, f: Field) -> bool {
@@ -71,15 +76,22 @@ impl Login {
         let at = input.script.caret_at(&shown.0, x);
         let past = input.script.caret_x(&shown.0, at) > x;
         let at = body.floor_char_boundary(self.typed_at(f, at));
-        Some(Under::new(body, 0, at, past).masked(self.dotted(f)))
+        let held = self.draft(f).held();
+        Some(
+            Under::new(body, 0, at, past)
+                .masked(self.dotted(f))
+                .held(held),
+        )
     }
     /// A press in `f`, which had the keyboard before it if `on`.
     pub(super) fn press_field(&mut self, f: Field, on: bool) {
         if !on {
-            // Until then a field shows its start.
+            // Until then a field shows its start, and nothing selected for
+            // Shift to go on from.
             let d = self.draft_mut(f);
             (d.caret, d.anchor) = (0, None);
             self.slid = 0;
+            self.clicks.hold_shift(false);
         }
         self.point_field(f, false)
     }

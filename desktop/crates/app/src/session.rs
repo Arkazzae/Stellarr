@@ -450,6 +450,16 @@ impl Session {
         self.chat.as_mut()
     }
 
+    /// Whether Shift is held, with which a press goes on from what is selected
+    /// in whatever shows.
+    pub fn hold_shift(&mut self, held: bool) {
+        match (&mut self.login, &mut self.chat) {
+            (Some(login), _) => login.hold_shift(held),
+            (None, Some(chat)) => chat.hold_shift(held),
+            _ => {}
+        }
+    }
+
     /// What has to stay on, given whether the main window and the stage's own
     /// one show.
     pub fn awake(&self, main: bool, popout: bool) -> Need {

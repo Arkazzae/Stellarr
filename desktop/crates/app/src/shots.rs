@@ -122,9 +122,7 @@ impl State {
                 input(vec![Event::Move(x, y), Event::Secondary])
             }
             "shift" => {
-                if let Some(chat) = self.scene.shortcut_scene() {
-                    chat.hold_shift(rest == "on");
-                }
+                self.scene.hold_shift(rest == "on");
                 Ok(String::new())
             }
             "leave" => input(vec![Event::Leave]),
