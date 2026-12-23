@@ -11,7 +11,7 @@ pub type Instance = [f32; 18];
 
 pub struct Quads {
     pipeline: w::RenderPipeline,
-    atlas: Option<(w::Texture, w::Texture, w::BindGroup, u64)>,
+    textures: Option<Textures>,
     instances: Vec<Instance>,
     buffer: w::Buffer,
     /// Bytes the last frame wrote to the GPU: atlas rows, sprites and
@@ -22,6 +22,55 @@ pub struct Quads {
     blurs: Blurs,
     /// The revision of the kept pictures the sprite texture holds.
     kept: u64,
+}
+
+/// What every shape, letter and picture is drawn from.
+struct Textures {
+    /// The masks, and the revision of them it holds.
+    atlas: w::Texture,
+    revision: u64,
+    art: w::Texture,
+    /// The frame's own pictures, and below them the kept ones.
+    sprites: w::Texture,
+    group: w::BindGroup,
+}
+
+/// A texture for the frame's own pictures and `kept` rows of kept ones.
+fn sprites(device: &w::Device, kept: u32) -> w::Texture {
+    device.create_texture(&w::TextureDescriptor {
+        label: Some("Dynamic RGBA sprites"),
+        size: w::Extent3d {
+            width: SPRITE_SIDE,
+            height: SPRITE_ROWS + kept,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: w::TextureDimension::D2,
+        format: w::TextureFormat::Rgba8Unorm,
+        usage: w::TextureUsages::TEXTURE_BINDING
+            | w::TextureUsages::COPY_DST
+            | w::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// What the shader reads the three from.
+fn group(
+    device: &w::Device,
+    pipeline: &w::RenderPipeline,
+    textures: [&w::Texture; 3],
+) -> w::BindGroup {
+    let views = textures.map(|texture| texture.create_view(&Default::default()));
+    let entries = [0, 1, 2].map(|i| w::BindGroupEntry {
+        binding: i as u32,
+        resource: w::BindingResource::TextureView(&views[i]),
+    });
+    device.create_bind_group(&w::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &entries,
+    })
 }
 
 impl Quads {
@@ -35,7 +84,7 @@ impl Quads {
         );
         Self {
             pipeline,
-            atlas: None,
+            textures: None,
             instances: Vec::new(),
             buffer: vertex_buffer(device, 65536),
             uploaded: 0,
@@ -47,7 +96,7 @@ impl Quads {
     }
 
     pub fn reset(&mut self) {
-        self.atlas = None;
+        self.textures = None;
         self.kept = u64::MAX;
     }
 
@@ -74,10 +123,9 @@ impl Quads {
                 * u64::from(t.height())
                 * u64::from(t.format().block_copy_size(None).unwrap_or(4))
         };
-        let art = u64::from(ART_WIDTH) * u64::from(ART_HEIGHT) * 4;
         self.buffer.size()
-            + self.atlas.as_ref().map_or(0, |(atlas, sprites, ..)| {
-                texture(atlas) + texture(sprites) + art
+            + self.textures.as_ref().map_or(0, |s| {
+                texture(&s.atlas) + texture(&s.art) + texture(&s.sprites)
             })
             + self.videos.bytes()
             + self.layers.bytes()
@@ -95,13 +143,46 @@ impl Quads {
         self.uploaded = 0;
         let (data, width, height) = list.atlas();
         let (kept, kept_rows, kept_used, kept_revision) = list.kept();
-        // Kept pictures outgrew the sprite texture: all of it starts over.
-        if let Some((_, sprites, ..)) = &self.atlas
-            && sprites.height() != SPRITE_ROWS + kept_rows
+        // Another height for the kept pictures takes a new sprite texture.
+        // The masks and the artwork stay where they are, and pictures that
+        // the last frame left there move over on the GPU.
+        if let Some(textures) = &mut self.textures
+            && textures.sprites.height() != SPRITE_ROWS + kept_rows
         {
-            self.reset();
+            let old = std::mem::replace(&mut textures.sprites, sprites(device, kept_rows));
+            textures.group = group(
+                device,
+                &self.pipeline,
+                [&textures.atlas, &textures.art, &textures.sprites],
+            );
+            let (clean, written) = list.kept_rows();
+            if self.kept == clean {
+                let kept = |texture| w::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: w::Origin3d {
+                        x: 0,
+                        y: SPRITE_ROWS,
+                        z: 0,
+                    },
+                    aspect: w::TextureAspect::All,
+                };
+                // What this frame wrote goes in before the copy.
+                let rows = written.start.min(old.height() - SPRITE_ROWS);
+                if rows > 0 {
+                    encoder.copy_texture_to_texture(
+                        kept(&old),
+                        kept(&textures.sprites),
+                        w::Extent3d {
+                            width: SPRITE_SIDE,
+                            height: rows,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+            }
         }
-        let (atlas, sprites, group, revision) = self.atlas.get_or_insert_with(|| {
+        let textures = self.textures.get_or_insert_with(|| {
             let atlas = device.create_texture(&w::TextureDescriptor {
                 label: Some("Glyph atlas"),
                 size: w::Extent3d {
@@ -140,54 +221,27 @@ impl Quads {
                 },
                 art.size(),
             );
-            let sprites = device.create_texture(&w::TextureDescriptor {
-                label: Some("Dynamic RGBA sprites"),
-                size: w::Extent3d {
-                    width: SPRITE_SIDE,
-                    height: SPRITE_ROWS + kept_rows,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: w::TextureDimension::D2,
-                format: w::TextureFormat::Rgba8Unorm,
-                usage: w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let group = device.create_bind_group(&w::BindGroupDescriptor {
-                label: None,
-                layout: &self.pipeline.get_bind_group_layout(0),
-                entries: &[
-                    w::BindGroupEntry {
-                        binding: 2,
-                        resource: w::BindingResource::TextureView(
-                            &sprites.create_view(&Default::default()),
-                        ),
-                    },
-                    w::BindGroupEntry {
-                        binding: 0,
-                        resource: w::BindingResource::TextureView(
-                            &atlas.create_view(&Default::default()),
-                        ),
-                    },
-                    w::BindGroupEntry {
-                        binding: 1,
-                        resource: w::BindingResource::TextureView(
-                            &art.create_view(&Default::default()),
-                        ),
-                    },
-                ],
-            });
-            (atlas, sprites, group, u64::MAX)
+            let sprites = sprites(device, kept_rows);
+            Textures {
+                group: group(device, &self.pipeline, [&atlas, &art, &sprites]),
+                atlas,
+                art,
+                sprites,
+                revision: u64::MAX,
+            }
         });
-        if *revision != list.atlas_revision() {
+        if textures.revision != list.atlas_revision() {
             // Holding the revision this frame started from, the texture
-            // needs only the rows the frame wrote.
+            // needs only the rows the frame wrote. No mask lies further down
+            // than the atlas is used.
             let (clean, rows) = list.atlas_rows();
-            let all = 0..height;
-            let rows = if *revision == clean { rows } else { vec![all] };
-            for rows in rows {
-                let mut dest = atlas.as_image_copy();
+            let rows = if textures.revision == clean {
+                rows
+            } else {
+                std::iter::once(0..list.atlas_used()).collect()
+            };
+            for rows in rows.into_iter().filter(|rows| !rows.is_empty()) {
+                let mut dest = textures.atlas.as_image_copy();
                 dest.origin.y = rows.start;
                 self.uploaded += u64::from(rows.len() as u32 * width);
                 queue.write_texture(
@@ -204,7 +258,7 @@ impl Quads {
                     },
                 );
             }
-            *revision = list.atlas_revision();
+            textures.revision = list.atlas_revision();
         }
         let data = list.sprites();
         let stride = 2048 * 4;
@@ -213,7 +267,7 @@ impl Quads {
             if width == 0 || height == 0 {
                 continue;
             }
-            let mut dest = sprites.as_image_copy();
+            let mut dest = textures.sprites.as_image_copy();
             dest.origin.y = start as u32;
             self.uploaded += (width * height * 4) as u64;
             queue.write_texture(
@@ -241,7 +295,7 @@ impl Quads {
             };
             let row = SPRITE_SIDE as usize * 4;
             if !rows.is_empty() {
-                let mut dest = sprites.as_image_copy();
+                let mut dest = textures.sprites.as_image_copy();
                 dest.origin.y = SPRITE_ROWS + rows.start;
                 self.uploaded += (rows.len() * row) as u64;
                 queue.write_texture(
@@ -379,7 +433,7 @@ impl Quads {
         queue.write_buffer(&self.buffer, 0, bytes);
         let frame = Frame {
             pipeline: &self.pipeline,
-            group,
+            group: &textures.group,
             buffer: &self.buffer,
             videos: &self.videos,
             layers: &self.layers,
@@ -1512,7 +1566,9 @@ mod tests {
             quads.uploaded() - (list.commands().len() * size_of::<Instance>()) as u64
         };
         let atlas = 2048 * 2048;
-        assert!(frame("Zażółć gęślą jaźń", false) >= atlas);
+        // The artwork, and of the atlas what lies in it.
+        let first = frame("Zażółć gęślą jaźń", false) - ART.len() as u64;
+        assert!(first > 0 && first < atlas / 4, "{first}");
         assert_eq!(frame("Zażółć gęślą jaźń", false), 0);
         // New letters upload the shelves they lie on, not all between.
         let few = frame("Zażółć gęślą jaźń 0123", false);
@@ -1562,12 +1618,12 @@ mod tests {
             let own = quads.instances.len() * size_of::<Instance>() + list.sprites().len();
             quads.uploaded() - own as u64
         };
-        // A new texture takes the artwork, the whole glyph atlas and every
-        // kept row that holds a picture.
+        // A new texture takes the artwork, and of the glyph atlas and the
+        // kept rows those that hold something.
         let whole = |list: &Surface| {
-            let (_, width, height) = list.atlas();
+            let (_, width, _) = list.atlas();
             let used = u64::from(list.kept().2);
-            ART.len() as u64 + u64::from(width * height) + used * ROW
+            ART.len() as u64 + u64::from(width * list.atlas_used()) + used * ROW
         };
         let mut quads = Quads::new(&device);
         let mut shown = Shown {
@@ -1600,10 +1656,13 @@ mod tests {
         );
         assert_eq!(frame(&mut fresh, &mut list, &shown, "new device again"), 0);
         // A picture the space has no room for grows it: the texture is made
-        // again, larger, and takes it all.
+        // again, larger, and takes that picture from here and the others
+        // from the one before.
         let (rows, held) = (list.kept().1, fresh.bytes());
         shown.huge = Some(photo(1024, 1024, 200));
-        assert_eq!(frame(&mut fresh, &mut list, &shown, "grown"), whole(&list));
+        let written = frame(&mut fresh, &mut list, &shown, "grown");
+        assert_eq!(written, list.kept_rows().1.len() as u64 * ROW);
+        assert!(written < whole(&list));
         assert!(list.kept().1 > rows);
         assert_eq!(
             fresh.bytes() - held,

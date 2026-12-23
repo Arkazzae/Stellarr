@@ -463,6 +463,11 @@ impl Surface {
         (rec.clean, rows)
     }
 
+    /// The first row of the atlas under every mask.
+    pub fn atlas_used(&self) -> u32 {
+        self.recording.as_ref().expect("requires recorder").bottom
+    }
+
     /// Pictures this frame left out because the sprite space was full.
     pub fn refused_images(&self) -> usize {
         self.recording.as_ref().expect("requires recorder").refused
