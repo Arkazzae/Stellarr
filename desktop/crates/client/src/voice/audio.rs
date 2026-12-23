@@ -1,10 +1,13 @@
 //! CPAL streams for negotiated calls and explicit local capture. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
+#[cfg(target_os = "linux")]
+mod cards;
 pub(super) mod check;
 pub mod level;
 pub mod memo;
 mod opener;
 pub mod player;
+mod plugged;
 mod processing;
 mod ring;
 mod share;
@@ -27,8 +30,8 @@ use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-pub(super) use opener::names;
-use opener::{Answer, Ask, Listing, Opened, Request};
+use opener::{Answer, Ask, Opened, Request};
+pub(super) use plugged::{Known, Listing, plugged, tidy};
 #[cfg(test)]
 pub(super) use processing::room_then_voice;
 pub(super) use processing::{Noise, Tuning};
@@ -230,6 +233,7 @@ impl Devices {
                 Answer::Listed(Listing {
                     names: [inputs, outputs],
                     defaults: [input, output],
+                    ..
                 }) => {
                     let mut ask = asking(answer, true);
                     self.microphone

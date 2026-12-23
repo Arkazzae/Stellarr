@@ -95,13 +95,14 @@ impl Watcher {
     }
 }
 /// Lists the devices until `stopped`, telling only what changed. `list`
-/// takes the cameras of the time before, or lists them too.
+/// takes the cameras of the time before, or lists them too; where it cannot
+/// say, the list before stands.
 fn follow_devices(
     fresh: &Mutex<Option<Choices>>,
     stopped: &mpsc::Receiver<()>,
     every: Duration,
     mut hardware: impl FnMut() -> Option<Vec<String>>,
-    mut list: impl FnMut(Option<Vec<String>>) -> Choices,
+    mut list: impl FnMut(Option<Vec<String>>) -> Option<Choices>,
 ) {
     let mut last: Option<(Option<Vec<String>>, Choices)> = None;
     for turn in 0u32.. {
@@ -111,11 +112,12 @@ fn follow_devices(
             let cameras = (marks.is_none() && !turn.is_multiple_of(CAMERAS))
                 .then(|| last.as_ref().map(|(_, c)| c.names[2].clone()))
                 .flatten();
-            let now = list(cameras);
-            if last.as_ref().is_none_or(|(_, before)| *before != now) {
-                *fresh.lock().unwrap() = Some(now.clone());
+            if let Some(now) = list(cameras) {
+                if last.as_ref().is_none_or(|(_, before)| *before != now) {
+                    *fresh.lock().unwrap() = Some(now.clone());
+                }
+                last = Some((marks, now));
             }
-            last = Some((marks, now));
         }
         if !matches!(
             stopped.recv_timeout(every),
@@ -444,7 +446,17 @@ impl Controller {
         self.listed(Choices {
             names: names.map(|list| list.iter().map(|n| n.to_string()).collect()),
             defaults: defaults.map(|n| (!n.is_empty()).then(|| n.to_owned())),
+            ..Default::default()
         });
+    }
+    /// What the devices staged last are shown as, by name, where Linux tells
+    /// the two apart.
+    #[cfg(feature = "fixtures")]
+    pub fn stage_labels(&mut self, kind: DeviceKind, labels: &[(&str, &str)]) {
+        let mut choices = self.choices.clone().unwrap_or_default();
+        let own = |(name, label): &(&str, &str)| (name.to_string(), label.to_string());
+        choices.known.labels[kind as usize] = labels.iter().map(own).collect();
+        self.listed(choices);
     }
 }
 
@@ -484,14 +496,14 @@ mod tests {
                 if asked.len() == 7 {
                     stop = None;
                 }
-                Choices {
+                Some(Choices {
                     names: [
                         vec![if asked.len() < 4 { "Built-in" } else { "USB" }.into()],
                         vec![],
                         cameras.unwrap_or_else(|| vec!["Camera".into()]),
                     ],
                     ..Default::default()
-                }
+                })
             },
         );
         assert_eq!(asked, [true, false, false, false, false, true, false]);
@@ -516,10 +528,11 @@ mod tests {
             |cameras| {
                 assert!(cameras.is_none());
                 lists += 1;
-                Choices::default()
+                // The system could not say at first, and is asked again.
+                (lists > 1).then(Choices::default)
             },
         );
-        assert_eq!((turns, lists), (6, 2));
+        assert_eq!((turns, lists), (6, 3));
     }
 
     struct Lens(Arc<Permit>, bool);

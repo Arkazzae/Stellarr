@@ -549,11 +549,12 @@ impl ChatScene {
             id: id.into(),
         };
         let mut rows = vec![row(system, "")];
-        rows.extend(v.devices(kind).iter().map(|name| row(name, name)));
+        let devices = v.devices(kind).into_iter();
+        rows.extend(devices.map(|(name, label)| row(label, name)));
         let chosen = v.chosen_device(kind).unwrap_or_default();
         Offer {
             chosen: rows.iter().position(|row| row.id == chosen),
-            hint: chosen.into(),
+            hint: v.chosen_label(kind).unwrap_or_default().into(),
             rows,
         }
     }

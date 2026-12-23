@@ -6,10 +6,14 @@
 //! feeds and reads them through the rings it is handed, and a stream closes
 //! here once the call lets go of what it was handed. One thread serves every
 //! call in turn, so one call's devices close before the next call's open.
-use super::{Flag, sink::Sink, source::Source};
+use super::{
+    Flag,
+    plugged::{Listing, plugged, tidy},
+    sink::Sink,
+    source::Source,
+};
 #[cfg(any(target_os = "macos", test))]
 use crate::voice::permission::{Keeper, Leave, allowed};
-use cpal::traits::{DeviceTrait, HostTrait};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
@@ -63,27 +67,6 @@ pub(in crate::voice) enum Answer<O> {
         opened: Option<O>,
     },
     Listed(Listing),
-}
-
-/// The devices plugged in, microphones then speakers, by name and sorted,
-/// and the system's own of each.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(in crate::voice) struct Listing {
-    pub names: [Vec<String>; 2],
-    pub defaults: [Option<String>; 2],
-}
-
-/// The names of `devices` as the device menu lists them.
-pub(in crate::voice) fn names(devices: impl Iterator<Item = cpal::Device>) -> Vec<String> {
-    let mut names: Vec<String> = devices.filter_map(|d| d.name().ok()).take(128).collect();
-    tidy(&mut names);
-    names
-}
-
-fn tidy(names: &mut Vec<String>) {
-    names.retain(|n| !n.is_empty() && n.len() < 512);
-    names.sort();
-    names.dedup();
 }
 
 /// What a call is handed for an open device.
@@ -404,18 +387,7 @@ impl Backend for Cpal {
         }
     }
     fn list(&mut self) -> Option<Listing> {
-        let host = cpal::default_host();
-        let name = |device: Option<cpal::Device>| device.and_then(|d| d.name().ok());
-        Some(Listing {
-            names: [
-                names(host.input_devices().ok()?),
-                names(host.output_devices().ok()?),
-            ],
-            defaults: [
-                name(host.default_input_device()),
-                name(host.default_output_device()),
-            ],
-        })
+        plugged()
     }
 }
 
@@ -650,6 +622,7 @@ mod tests {
         let system = Listing {
             names: [names(&["Built-in"]), names(&["Speakers"])],
             defaults: [Some("Built-in".into()), Some("Speakers".into())],
+            ..Listing::default()
         };
         *world.listing.lock().unwrap() = Some(system.clone());
         let devices = opener(world.clone());

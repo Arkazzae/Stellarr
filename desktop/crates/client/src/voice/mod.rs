@@ -253,6 +253,8 @@ pub struct Controller {
     playing: Vec<(String, Instant, Duration)>,
     plays: Vec<board::Play>,
     choices: Option<devices::Choices>,
+    /// What the chosen devices are shown as, where that is not their name.
+    labels: [Option<String>; 3],
     /// The microphone's level for an activity, and the microphone open for
     /// it while there is no call.
     meter: Option<Arc<level::Meter>>,
@@ -372,6 +374,7 @@ fn fresh_controller(
             file: None,
             keeper: Default::default(),
             choices: None,
+            labels: Default::default(),
             meter: None,
             gauge: None,
             cameras: vec![],

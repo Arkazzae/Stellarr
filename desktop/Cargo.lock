@@ -4759,6 +4759,7 @@ dependencies = [
 name = "stellarr-client"
 version = "0.1.0"
 dependencies = [
+ "alsa",
  "ashpd",
  "audiopus_sys",
  "aws-lc-rs",

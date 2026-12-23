@@ -1,8 +1,9 @@
 //! Discovery runs only on request, off the real-time media loop. Device
-//! names are resolved again at open. A device that is missing or lost gives
-//! way to the system's, as on the web, and the microphone's switch is told.
+//! names are resolved again at open, and stand for the devices in the saved
+//! settings; what a person reads is the label, which on Linux is another. A
+//! device that is missing or lost gives way to the system's, as on the web,
+//! and the microphone's switch is told.
 use super::*;
-use cpal::traits::{DeviceTrait, HostTrait};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceKind {
@@ -27,39 +28,44 @@ pub enum Fallback {
     /// forgets it.
     Forgotten,
 }
-/// The microphones, speakers and cameras plugged in, by name, and the
-/// system's own microphone and speaker.
+/// The microphones, speakers and cameras plugged in, by name, the system's
+/// own microphone and speaker, and what else is known of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Choices {
     pub(super) names: [Vec<String>; 3],
     pub(super) defaults: [Option<String>; 2],
+    pub(super) known: audio::Known,
 }
 impl Choices {
-    pub(super) fn scan() -> Self {
+    pub(super) fn scan() -> Option<Self> {
         Self::with_cameras(video::cameras())
     }
     /// The audio devices as they are now, beside cameras listed before:
-    /// listing those can take seconds.
-    pub(super) fn with_cameras(cameras: Vec<String>) -> Self {
-        let host = cpal::default_host();
-        let name = |device: Option<cpal::Device>| device.and_then(|d| d.name().ok());
-        let mut names = [
-            audio::names(host.input_devices().ok().into_iter().flatten()),
-            audio::names(host.output_devices().ok().into_iter().flatten()),
-            cameras,
-        ];
-        for list in &mut names {
-            list.retain(|n| !n.is_empty() && n.len() < 512);
-            list.sort();
-            list.dedup();
-        }
-        Self {
-            names,
-            defaults: [
-                name(host.default_input_device()),
-                name(host.default_output_device()),
-            ],
-        }
+    /// listing those can take seconds. None where Linux cannot say.
+    pub(super) fn with_cameras(mut cameras: Vec<String>) -> Option<Self> {
+        let sound = audio::plugged();
+        let audio::Listing {
+            names: [microphones, speakers],
+            defaults,
+            known,
+        } = if cfg!(target_os = "linux") {
+            sound?
+        } else {
+            sound.unwrap_or_default()
+        };
+        audio::tidy(&mut cameras);
+        Some(Self {
+            names: [microphones, speakers, cameras],
+            defaults,
+            known,
+        })
+    }
+    /// What a device is shown as.
+    fn label<'a>(&'a self, kind: DeviceKind, name: &'a str) -> &'a str {
+        let labels = self.known.labels.get(kind as usize);
+        labels
+            .and_then(|labels| labels.get(name))
+            .map_or(name, String::as_str)
     }
 }
 #[derive(Debug, Clone, Default)]
@@ -79,11 +85,15 @@ impl Controller {
         // Detached fixtures exercise the UI without opening hardware.
         self.tx.is_closed() || cfg!(any(windows, target_os = "linux", target_os = "macos"))
     }
-    /// The devices listed last, by name.
-    pub fn devices(&self, kind: DeviceKind) -> &[String] {
-        self.choices
-            .as_ref()
-            .map_or(&[], |c| &c.names[kind as usize])
+    /// The devices listed last: the name each is chosen by, and its label.
+    pub fn devices(&self, kind: DeviceKind) -> Vec<(&str, &str)> {
+        let Some(choices) = &self.choices else {
+            return vec![];
+        };
+        let names = choices.names[kind as usize].iter();
+        names
+            .map(|n| (n.as_str(), choices.label(kind, n)))
+            .collect()
     }
     /// Whether the devices have been listed yet.
     pub fn devices_listed(&self) -> bool {
@@ -93,14 +103,32 @@ impl Controller {
     pub fn chosen_device(&self, kind: DeviceKind) -> Option<&str> {
         self.routes.selected[kind as usize].as_deref()
     }
+    /// What the chosen device is shown as, also before the devices have been
+    /// listed.
+    pub fn chosen_label(&self, kind: DeviceKind) -> Option<&str> {
+        let name = self.chosen_device(kind)?;
+        Some(self.labels[kind as usize].as_deref().unwrap_or(name))
+    }
     /// What the system's microphone or speaker is now, where it has a name
     /// of its own.
     pub fn system_device(&self, kind: DeviceKind) -> Option<&str> {
-        let defaults = &self.choices.as_ref()?.defaults;
-        defaults
-            .get(kind as usize)?
-            .as_deref()
-            .filter(|name| *name != "default")
+        let choices = self.choices.as_ref()?;
+        let name = choices.defaults.get(kind as usize)?.as_deref()?;
+        (name != "default").then(|| choices.label(kind, name))
+    }
+    /// Takes over the label the chosen device is listed under, which is kept
+    /// beside its name. Whether that is news.
+    fn relabel(&mut self, kind: DeviceKind) -> bool {
+        let label = match (&self.choices, self.chosen_device(kind)) {
+            (_, None) => None,
+            (Some(c), Some(name)) if c.names[kind as usize].iter().any(|n| n == name) => {
+                Some(c.label(kind, name).to_owned()).filter(|label| label != name)
+            }
+            _ => return false,
+        };
+        let kept = &mut self.labels[kind as usize];
+        let before = std::mem::replace(kept, label);
+        *kept != before
     }
     /// Why no microphone opens for the call, so that nobody hears you.
     pub fn without_mic(&self) -> Option<&'static str> {
@@ -116,6 +144,8 @@ impl Controller {
             return;
         }
         self.routes.selected[kind as usize] = name.map(str::to_owned);
+        self.labels[kind as usize] = None;
+        self.relabel(kind);
         if kind == DeviceKind::Camera && self.camera_pending() {
             self.revoke(Source::Camera);
             self.capture = Some(Arc::new(video::Permit::publish(false)));
@@ -126,14 +156,19 @@ impl Controller {
     /// for the system's, as on the web; in a call its own switch says so.
     pub(super) fn listed(&mut self, next: Choices) {
         let before = self.choices.replace(next);
-        if self.current.is_some() {
-            return;
-        }
-        for kind in [
+        let kinds = [
             DeviceKind::Microphone,
             DeviceKind::Speaker,
             DeviceKind::Camera,
-        ] {
+        ];
+        let renamed = kinds.map(|kind| self.relabel(kind)).contains(&true);
+        if renamed {
+            self.note_settings();
+        }
+        if self.current.is_some() {
+            return;
+        }
+        for kind in kinds {
             let Some(name) = self.chosen_device(kind).map(str::to_owned) else {
                 continue;
             };
@@ -153,6 +188,7 @@ impl Controller {
         match change {
             Fallback::Switched | Fallback::Forgotten => {
                 self.routes.selected[kind as usize] = None;
+                self.labels[kind as usize] = None;
                 // Where no microphone opens, the system's has yet to.
                 if mic && change == Fallback::Switched && self.silent.is_none() {
                     self.problem = Some(problem::Problem::device(problem::SWITCHED));
@@ -285,4 +321,51 @@ fn menus_choose_listed_parameters_within_range() {
     }
     v.choose(0, 1);
     assert_eq!(v.choice(0), 0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEADSET: &str = "sysdefault:CARD=Headset";
+    const SCREEN: &str = "hdmi:CARD=NVidia,DEV=0";
+
+    fn beside_a_call() -> Controller {
+        fresh_controller(vec![], HashMap::new()).0
+    }
+    /// Two speakers, one shown as `headset`.
+    fn told(headset: &str) -> Choices {
+        let labels = [(HEADSET, headset), (SCREEN, "Screen (HDMI)")];
+        let labels = labels.map(|(name, label)| (name.to_string(), label.to_string()));
+        Choices {
+            names: [vec![], vec![HEADSET.into(), SCREEN.into()], vec![]],
+            defaults: [None, Some(HEADSET.into())],
+            known: audio::Known {
+                labels: [Default::default(), labels.into()],
+            },
+        }
+    }
+
+    #[test]
+    fn the_label_is_kept_with_the_choice_and_follows_the_systems() {
+        let mut v = beside_a_call();
+        v.listed(told("USB Headset"));
+        let speaker = DeviceKind::Speaker;
+        assert_eq!(v.devices(speaker)[0], (HEADSET, "USB Headset"));
+        assert_eq!(v.system_device(speaker), Some("USB Headset"));
+        assert_eq!(v.chosen_label(speaker), None);
+        v.choose_device(speaker, Some(HEADSET));
+        let kept = v.keeper.settings().0;
+        assert_eq!(kept.devices[1].as_deref(), Some(HEADSET));
+        assert_eq!(kept.labels[1].as_deref(), Some("USB Headset"));
+        // At the next start it is read before any device has been listed.
+        let mut next = beside_a_call();
+        next.adopt(kept);
+        assert_eq!(next.chosen_label(speaker), Some("USB Headset"));
+        // Somebody renames it in the system's own settings.
+        next.listed(told("Office"));
+        assert_eq!(next.chosen_label(speaker), Some("Office"));
+        let kept = next.keeper.settings().0;
+        assert_eq!(kept.labels[1].as_deref(), Some("Office"));
+    }
 }

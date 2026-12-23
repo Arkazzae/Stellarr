@@ -31,6 +31,9 @@ pub(super) struct Settings {
     pub screen_quality: u8,
     pub soundboard_volume: u8,
     pub devices: [Option<String>; 3],
+    /// What those are shown as, where that is not their name.
+    #[serde(default)]
+    pub labels: [Option<String>; 3],
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -41,6 +44,7 @@ impl Default for Settings {
             screen_quality: 0,
             soundboard_volume: 100,
             devices: Default::default(),
+            labels: Default::default(),
         }
     }
 }
@@ -72,6 +76,7 @@ impl Settings {
             && self
                 .devices
                 .iter()
+                .chain(&self.labels)
                 .flatten()
                 .all(|n| !n.is_empty() && n.len() < 512 && !n.chars().any(char::is_control))
     }
@@ -452,6 +457,7 @@ impl Controller {
         r.tuning = settings.tuning;
         r.ptt = settings.push_to_talk;
         r.selected = settings.devices;
+        self.labels = settings.labels;
         (r.quality, r.screen_quality) = (settings.camera_quality, settings.screen_quality);
         self.board_level = settings.soundboard_volume;
         self.board.volume = settings.soundboard_volume;
@@ -466,6 +472,7 @@ impl Controller {
             screen_quality: r.screen_quality,
             soundboard_volume: self.board_level,
             devices: r.selected.clone(),
+            labels: self.labels.clone(),
         });
     }
     /// Writes a change still waiting to be written, as when the settings

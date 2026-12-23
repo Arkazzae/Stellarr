@@ -138,6 +138,30 @@ fn a_device_is_picked_from_the_list_by_pointer_and_by_keyboard() {
 }
 
 #[test]
+fn a_device_reads_as_its_label_and_is_kept_by_its_name() {
+    const NAME: &str = "alsa_input.usb-HyperX.mono-fallback";
+    let mut c = sheet(Page::Voice, 1280);
+    let v = c.voice.as_mut().unwrap();
+    v.stage_devices([&[NAME, "Kamera HD"], &[], &[]], [NAME, ""]);
+    v.stage_labels(MIC, &[(NAME, "Słuchawki USB HyperX")]);
+    let field = Knob::Device(MIC);
+    let offer = c.offer(field);
+    let rows: Vec<_> = offer.rows.iter().map(|r| (&*r.label, &*r.id)).collect();
+    assert_eq!(
+        rows[1..],
+        [("Słuchawki USB HyperX", NAME), ("Kamera HD", "Kamera HD")]
+    );
+    let v = c.voice.as_mut().unwrap();
+    assert_eq!(v.system_device(MIC), Some("Słuchawki USB HyperX"));
+    v.choose_device(MIC, Some(NAME));
+    let offer = c.offer(field);
+    assert_eq!(
+        (offer.chosen, &*offer.hint),
+        (Some(1), "Słuchawki USB HyperX")
+    );
+}
+
+#[test]
 fn tab_stops_once_in_a_ladder_and_never_at_what_is_off() {
     let mut c = sheet(Page::Voice, 1280);
     let v = c.voice.as_mut().unwrap();
