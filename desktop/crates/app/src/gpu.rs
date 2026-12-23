@@ -321,6 +321,14 @@ impl Gpu {
         self.shared.queue.submit([encoder.finish()]);
     }
 
+    /// Prepares what the first dialog needs, off the UI thread. OpenGL has
+    /// one thread at a time in its context, so the first dialog makes it.
+    pub fn ahead(&mut self) {
+        if self.shared.adapter.get_info().backend != w::Backend::Gl {
+            self.quads.ahead(&self.shared.device)
+        }
+    }
+
     /// What this window holds on the GPU, in bytes: its canvas, atlases
     /// and the swap chain's images.
     pub fn bytes(&self) -> u64 {

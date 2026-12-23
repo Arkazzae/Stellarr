@@ -56,6 +56,11 @@ impl Quads {
         self.uploaded
     }
 
+    /// Makes the pipelines of the blur before a dialog needs them.
+    pub fn ahead(&mut self, device: &w::Device) {
+        self.blurs.ahead(device)
+    }
+
     /// Whether the last frame left a blur for the next one to make, which
     /// is due though nothing else changes.
     pub fn unfinished(&self) -> bool {
@@ -1879,6 +1884,38 @@ mod tests {
         (shown.sheet, shown.question) = (None, None);
         frame(&mut quads, &shown);
         assert_eq!(quads.blurs.bytes(), 0);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn a_blur_comes_however_its_pipelines_were_made() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let (photo, page) = (photo(64, 64, 40), photo(90, 60, 90));
+        let film = picture(1280, 720, 1, 1);
+        let mut list = Surface::recorder(ROOM.width, ROOM.height);
+        let shown = Dialogs {
+            photo: &photo,
+            version: 1,
+            page: &page,
+            film: &film,
+            badge: Color::rgb(250, 60, 67),
+            sheet: Some(1.),
+            question: None,
+            button: Color::rgb(88, 101, 242),
+            blurs: [Some(SHEET), Some(CONFIRM)],
+        };
+        dialogs(&mut list, &shown);
+        let target = canvas(&device, ROOM.width, ROOM.height);
+        let [mut late, mut ahead, mut foiled] = [(); 3].map(|()| Quads::new(&device));
+        ahead.ahead(&device);
+        foiled.blurs.foiled();
+        let [late, ahead, foiled] = [&mut late, &mut ahead, &mut foiled].map(|quads| {
+            render((&device, &queue), quads, &target, &list);
+            assert!(quads.blurs.bytes() > 0);
+            read(&device, &queue, &target)
+        });
+        assert!(ahead == late && foiled == late);
     }
 
     #[test]

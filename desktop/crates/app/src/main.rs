@@ -1878,6 +1878,9 @@ impl State {
         frame.present();
         let given = Instant::now();
         win.frames += 1;
+        if mode.live() && role == Role::Main && win.frames == 1 {
+            gpu.ahead()
+        }
         if gpu.unfinished() {
             win.window.request_redraw();
         }

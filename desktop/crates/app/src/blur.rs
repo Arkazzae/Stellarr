@@ -1,15 +1,18 @@
 //! What lies behind a dialog, blurred: CSS `backdrop-filter` on the GPU.
 //! Each blur is made in three small passes and kept until something behind
 //! it changes. Where dialogs lie on each other a frame makes one of their
-//! blurs, by turns. Without a dialog there is nothing here: the pipelines
-//! come with the first one, and the pictures go with the last.
+//! blurs, by turns. Without a dialog there is nothing here but the pipelines,
+//! made ahead or with the first one, and the pictures go with the last.
 use crate::quads::{Instance, clip_space, pipeline};
+use std::thread::{Builder, JoinHandle};
 use stellarr_ui::paint::{Behind, Command, Layer, Rect, Shrunk, Surface, Video};
 use wgpu as w;
 
 #[derive(Default)]
 pub struct Blurs {
     tools: Option<Tools>,
+    /// They are being made on another thread.
+    coming: Option<JoinHandle<Option<Tools>>>,
     /// The GPU refused something a blur needs. What lies behind a dialog is
     /// then only darkened, for as long as the device lasts.
     refused: bool,
@@ -268,7 +271,35 @@ impl Blur {
     }
 }
 
+/// An app that ends lets the driver finish first.
+impl Drop for Blurs {
+    fn drop(&mut self) {
+        if let Some(coming) = self.coming.take() {
+            let _ = coming.join();
+        }
+    }
+}
+
 impl Blurs {
+    /// Makes the pipelines on a thread of their own. A driver can take a tenth
+    /// of a second to compile them, for which the first dialog would wait. The
+    /// device has one stack of error scopes, so what the UI thread is refused
+    /// meanwhile can count as theirs: only the UI thread's own try, once this
+    /// one gave none, says that the GPU refuses them.
+    pub fn ahead(&mut self, device: &w::Device) {
+        if self.tools.is_some() {
+            return;
+        }
+        let device = device.clone();
+        let make = move || allowed(&device, || Tools::new(&device));
+        self.coming = Builder::new().name("blur".into()).spawn(make).ok();
+    }
+    /// The other thread took a refusal of something else for its own.
+    #[cfg(test)]
+    pub fn foiled(&mut self) {
+        self.coming = Some(std::thread::spawn(|| None));
+    }
+
     pub fn bytes(&self) -> u64 {
         let pictures = self.kept.iter().flatten().flat_map(|b| &b.pictures);
         pictures
@@ -322,7 +353,12 @@ impl Blurs {
         target: impl Fn(Option<usize>) -> (&'a w::TextureView, Rect),
     ) -> Option<()> {
         if self.tools.is_none() {
-            self.tools = Some(allowed(device, || Tools::new(device))?);
+            let ahead = self.coming.take();
+            let made = ahead.and_then(|ahead| ahead.join().ok().flatten());
+            self.tools = Some(match made {
+                Some(made) => made,
+                None => allowed(device, || Tools::new(device))?,
+            });
         }
         let tools = self.tools.as_ref()?;
         let behinds = list.backdrops();

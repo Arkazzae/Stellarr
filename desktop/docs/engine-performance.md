@@ -71,6 +71,7 @@ A window draws only while something in it changes, and only the window it change
 - **Timed states** tell the frame loop when their next visible change is due: the end of a "copied" label or of a preview, the next second of a recording's clock, and every 50 ms while a device is tested. Local players are also looked at once a second, so an early device error still shows.
 - **Eased scrolling** samples one cubic curve per frame and replays the step as an ordinary pixel scroll. It costs what a direct scroll of that distance costs, and frames stop when it lands. The scroll benchmark runs with easing off.
 - **Updates from the server** draw only the windows they can change. Messages, counts, typing, presence, threads, sends and notices that only the rooms show draw the main window. A read, and a count the rail already shows, draw nothing. A picture of the call draws the windows that show it. Anything else draws both.
+- **First uses that would hold a frame up** are prepared on threads of their own. One looks for the system's fonts from the start of the app; emoji, code and letters outside the bundled face need them. Another makes the pipelines of the blur behind dialogs after the first frame, except on OpenGL. Whoever needs either sooner waits for it. The scripted runs that compare pictures or time a benchmark find them at their first use.
 - **Looking for devices** draws only when it finds a change, and a measurement of the call's link only while the pointer rests on the clock that shows it. The call's clock draws once a second.
 
 ## What stays on the GPU
