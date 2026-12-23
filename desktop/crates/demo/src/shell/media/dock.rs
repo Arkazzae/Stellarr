@@ -367,17 +367,19 @@ impl ChatScene {
     /// The room the server rail keeps for its footer, in its drawer too
     /// while that is shut, so that nothing in it moves as it slides away.
     pub(crate) fn rail_foot(&self) -> u32 {
-        self.rail_activity_tall() + self.dock_tall(false)
+        self.rail_update_tall() + self.rail_activity_tall() + self.dock_tall(false)
     }
-    /// The footer of the rail on screen, over the account row: your own
-    /// activity's row, then the call's dock, as the web's footer stacks them.
+    /// The footer of the rail on screen, over the account row: a new
+    /// version's row, your own activity's, then the call's dock, the last two
+    /// as the web's footer stacks them.
     pub(crate) fn footer_height(&self) -> u32 {
-        self.rail_activity_height() + self.dock_height()
+        self.rail_update_height() + self.rail_activity_height() + self.dock_height()
     }
     pub(super) fn dock_rect(&self) -> Rect {
         let dm = self.social.open;
         let (x, width) = self.footer_span(dm);
-        let top = self.footer_top() + self.rail_activity_height() as i32;
+        let over = self.rail_update_height() + self.rail_activity_height();
+        let top = self.footer_top() + over as i32;
         Rect::new(x, top, width, self.dock_height())
     }
     /// The dock's two groups: what you say and hear, then what you show.

@@ -292,8 +292,10 @@ impl ChatScene {
                 out.push((b, r, t))
             }
         }
-        // Your own activity's row and the call's dock, the server rail's.
+        // The new version's row, your own activity's and the call's dock, the
+        // server rail's.
         let mut footer = vec![];
+        self.rail_update_controls(&mut footer);
         self.rail_activity_controls(&mut footer);
         self.dock_controls(&mut footer);
         self.account_controls(&mut footer);
@@ -356,6 +358,7 @@ impl ChatScene {
             self.paint_column_tile(s, Control::Directory, r);
             self.rail_focus(s, Control::Directory, r);
         }
+        self.paint_rail_update(s);
         self.paint_rail_activity(s);
         self.paint_dock(s);
         self.paint_account(s);

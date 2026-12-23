@@ -52,6 +52,7 @@ impl ChatScene {
             Roster if faces => web!("roster.expand").into(),
             Roster => web!("roster.collapse").into(),
             Person(i) if faces => self.face_words(i)?,
+            RailUpdateClose => self.rail_update_names()?.1.into(),
             Admin => web!("common.openSettings").into(),
             Channel(_) | Occupant(..) | AccountMenu => return self.mark_title(c),
             _ => return None,

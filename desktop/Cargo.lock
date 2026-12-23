@@ -4820,6 +4820,7 @@ dependencies = [
  "stellarr-client",
  "stellarr-engine",
  "stellarr-ui",
+ "stellarr-updater",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",

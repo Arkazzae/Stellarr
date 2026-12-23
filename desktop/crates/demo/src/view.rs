@@ -576,6 +576,7 @@ impl ChatScene {
             // but not its picture, which slides out with the rail.
             let shown = self.footer_shown_at(g.w, false);
             s.again("rail foot", (), shown, |s| {
+                self.paint_rail_update(s);
                 self.paint_rail_activity(s);
                 self.paint_dock(s);
             });
@@ -626,6 +627,7 @@ impl ChatScene {
             self.paint_scene(s);
             self.paint_drop_overlay(s);
             self.paint_menu(s);
+            self.paint_restart(s);
             self.paint_consent(s);
             self.paint_field_menu(s);
             self.draw_incoming(s)

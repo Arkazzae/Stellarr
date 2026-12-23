@@ -31,6 +31,10 @@ pub(super) enum Control {
     OldServerClose,
     Social,
     AccountMenu,
+    /// The row about a new version in the rail's footer.
+    RailUpdate,
+    /// The cross beside that row, which puts it away.
+    RailUpdateClose,
     /// Your own activity's row in the rail's footer: shows its window, or
     /// minimises it while it shows.
     RailActivity,
@@ -918,6 +922,7 @@ impl ChatScene {
             if self.overlay() {
                 list.retain(|(c, _)| !matches!(c, Server(_) | Social | Directory | Launch(_)));
             }
+            self.rail_update_controls(&mut list);
             self.rail_activity_controls(&mut list);
             self.dock_controls(&mut list);
             if self.live.is_some() {
@@ -1081,6 +1086,7 @@ impl ChatScene {
         }
         let foot = |c: Control| match c {
             Call(c) => !c.in_panel(),
+            RailUpdate | RailUpdateClose => true,
             _ => matches!(c, RailActivity | RailActivityClose | AccountMenu | Admin),
         };
         if let Some(from) = list.iter().position(|&(c, _)| foot(c)) {
@@ -1471,6 +1477,8 @@ impl ChatScene {
                 }
             }
             AccountMenu => self.toggle_account(),
+            RailUpdate => self.rail_update_press(),
+            RailUpdateClose => self.rail_update_close(),
             RailActivity => self.rail_activity_press(),
             RailActivityClose => self.rail_activity_close(),
             Latest => self.catch_up(),

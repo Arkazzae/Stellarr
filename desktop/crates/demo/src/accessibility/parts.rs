@@ -48,8 +48,8 @@ impl Part {
             RailMenu(_) => Self::Menu,
             Events | Group(_) | VoiceGroup | Channel(_) | ThreadList(_) | ThreadRow(..)
             | ChannelCog(_) | Voice(_) | VoiceCog(_) | VoiceMark(_) | Occupant(..)
-            | RailSettings(_) | Manage | Invite | RailActivity | RailActivityClose | Call(_)
-            | AccountMenu | Admin => Self::Rail,
+            | RailSettings(_) | Manage | Invite | RailUpdate | RailUpdateClose | RailActivity
+            | RailActivityClose | Call(_) | AccountMenu | Admin => Self::Rail,
             Person(_) | PersonMore(_) => Self::People,
             Roster if members => Self::People,
             _ => Self::Room,

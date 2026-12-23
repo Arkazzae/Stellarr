@@ -114,6 +114,7 @@ impl ChatScene {
                 Some(Ask::Startup(Some(on))) => Some(on),
                 _ => sw.startup,
             },
+            Target::Automatic => self.updates_shown().map(|status| status.automatic),
             _ => None,
         }
     }
@@ -367,7 +368,7 @@ impl ChatScene {
     pub(super) fn paint_switch_item(&self, s: &mut Surface, item: &Item, state: State) -> bool {
         if !matches!(
             item.target,
-            Target::Switch(_) | Target::Giphy | Target::Startup
+            Target::Switch(_) | Target::Giphy | Target::Startup | Target::Automatic
         ) {
             return false;
         }

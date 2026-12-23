@@ -76,6 +76,7 @@ fn rail_row_of(c: Control) -> Control {
         ThreadList(i) | ChannelCog(i) => Channel(i),
         VoiceCog(i) | VoiceMark(i) => Voice(i),
         RailSettings(Some(i)) => Group(i),
+        RailUpdateClose => RailUpdate,
         RailActivityClose => RailActivity,
         other => other,
     }
@@ -309,9 +310,10 @@ impl ChatScene {
                 self.rail_focus_ring(s, r, r.width / 2, 2, false)
             }
             AccountMenu => self.rail_focus_ring(s, r, 10, 2, false),
-            // Your own activity's row and its cross, inside their edge.
-            RailActivity => self.rail_focus_ring(s, r, 10, -2, true),
-            RailActivityClose => self.rail_focus_ring(s, r, 6, -2, true),
+            // A new version's row, your own activity's and their crosses,
+            // inside their edge.
+            RailUpdate | RailActivity => self.rail_focus_ring(s, r, 10, -2, true),
+            RailUpdateClose | RailActivityClose => self.rail_focus_ring(s, r, 6, -2, true),
             Launch(_) | RailMenu(_) => {}
             _ => self.rail_focus_ring(s, r, 6, 2, false),
         }

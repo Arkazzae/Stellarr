@@ -114,6 +114,8 @@ pub(super) enum Target {
     DeleteQuestion(Option<crate::controls::Stop>),
     /// The question over the room, and its answers.
     Question(Option<crate::controls::Stop>),
+    /// The question before a restart, and its answers.
+    Restart(Option<crate::controls::Stop>),
     /// The phone's sheet of a message's actions, and its stops.
     ActionSheet,
     ActionStop(usize),
@@ -335,6 +337,7 @@ impl Item {
             (Target::Ring(decline), None, Some(chat)) => return chat.take_ring(*decline),
             (Target::SheetStop(k), None, Some(chat)) => return chat.server_sheet_focus(*k),
             (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
+            (Target::Restart(Some(stop)), None, Some(chat)) => return chat.restart_focus(*stop),
             (Target::Emoji(stop), None, Some(chat)) => return chat.focus_emoji(stop),
             // Nothing behind the sheet takes a reader's focus, or the click
             // that follows it, while the sheet holds the input.
@@ -459,6 +462,8 @@ impl ChatScene {
     /// read their footers here.
     pub(crate) fn footer_words(&self, c: Control) -> Option<(String, Option<String>)> {
         match c {
+            Control::RailUpdate => Some((self.rail_update_names()?.0, None)),
+            Control::RailUpdateClose => Some((self.rail_update_names()?.1.into(), None)),
             Control::RailActivity | Control::RailActivityClose => {
                 let (row, action, close) = self.rail_activity_words()?;
                 Some(if c == Control::RailActivity {
@@ -751,6 +756,9 @@ impl ChatScene {
         // A question about an activity's device lies over everything.
         if self.consent_open() && !self.in_popout() {
             return self.accessible_activity(tree);
+        }
+        if self.accessible_restart(tree) {
+            return;
         }
         if self.menu_here() {
             return self.accessible_menu(tree);
@@ -1080,7 +1088,8 @@ impl ChatScene {
                     item = self.channel_item_label(entry);
                     &item
                 }
-                RailActivity | RailActivityClose | Call(_) | AccountMenu | Admin => {
+                RailUpdate | RailUpdateClose | RailActivity | RailActivityClose | Call(_)
+                | AccountMenu | Admin => {
                     let Some((name, action)) = self.footer_words(c) else {
                         continue;
                     };

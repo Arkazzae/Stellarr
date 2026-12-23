@@ -442,6 +442,11 @@ impl ChatScene {
             self.chips_moved()
         }
     }
+    /// Whether a recording is being made, or waits to be sent.
+    pub(crate) fn tape_open(&self) -> bool {
+        let tape = |row: &Row| !matches!(row.phase, Phase::Failed) && !row.sending();
+        self.tapes.row.as_ref().is_some_and(tape)
+    }
     /// Whether a voice message is still on its way, which a new session or
     /// server would cut off.
     pub fn tapes_waiting(&self) -> bool {

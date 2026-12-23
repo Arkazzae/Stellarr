@@ -28,6 +28,7 @@ pub(crate) mod rows;
 mod saving;
 mod security;
 mod switches;
+mod version;
 mod voice;
 pub use voice::shortcut_name;
 pub(crate) mod wall;
@@ -498,6 +499,14 @@ impl ChatScene {
             Logs => {
                 a.error = None;
                 self.advanced_logs_pressed()
+            }
+            Update => {
+                a.error = None;
+                self.update_pressed()
+            }
+            Automatic => {
+                a.error = None;
+                self.update_switched()
             }
             Switch(_) | Giphy | Startup | Unblock(_) => {
                 a.error = None;

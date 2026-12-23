@@ -21,6 +21,8 @@ pub(crate) enum Line {
     Notice,
     /// The server is older than the app expects.
     OldServer,
+    /// How far a new version of the app is.
+    Update,
     Edit,
     /// What the channel's field says under itself: why the last message did
     /// not go, or that the words are not kept here.
@@ -180,6 +182,9 @@ impl ChatScene {
         }
         if let Some((_, words)) = self.old_server_words() {
             tree.live(Line::OldServer, words, Live::Polite);
+        }
+        if let Some(words) = self.update_said() {
+            tree.live(Line::Update, words, Live::Polite);
         }
         if !channel {
             return;

@@ -232,6 +232,11 @@ impl Chips {
     pub(crate) fn any(&self, place: impl Into<Place>) -> bool {
         !self.list(place).is_empty()
     }
+    /// Whether a file of any field is on its way to the server.
+    pub(crate) fn uploading(&self) -> bool {
+        let going = |chip: &Chip| matches!(chip.state, State::Uploading { .. });
+        self.rooms.values().flatten().any(going)
+    }
     /// The files waiting at `place`, in their order.
     pub(crate) fn files(&self, place: impl Into<Place>) -> Vec<&Waiting> {
         self.list(place).iter().map(|chip| &chip.file).collect()

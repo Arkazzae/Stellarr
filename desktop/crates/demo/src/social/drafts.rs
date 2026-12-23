@@ -293,6 +293,11 @@ impl Panel {
             parked.field.unsaved = !saved
         }
     }
+    /// Whether this device could not keep the words of a conversation.
+    pub(crate) fn words_unkept(&self) -> bool {
+        let parked = self.parked.values().map(|parked| &parked.field);
+        parked.chain([&self.field]).any(Draft::unkept)
+    }
     /// Whether a message of the open conversation waits for its answer.
     pub(crate) fn sending(&self) -> bool {
         self.pending && self.out.is_some()

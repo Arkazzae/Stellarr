@@ -114,7 +114,7 @@ impl ChatScene {
         self.activity.sessions.both().any(|s| s.consent.is_some())
     }
     /// Over an incoming call, the one thing drawn over the question.
-    fn over_incoming(&self, at: Option<(i32, i32)>) -> bool {
+    pub(crate) fn over_incoming(&self, at: Option<(i32, i32)>) -> bool {
         at.is_some_and(|(x, y)| self.banner().is_some_and(|(r, ..)| r.contains(x, y)))
     }
     /// The pointer's shape while the question is open.

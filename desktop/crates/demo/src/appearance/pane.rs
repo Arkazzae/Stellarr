@@ -41,6 +41,10 @@ pub(super) enum Target {
     Sound,
     /// Shows a system notification now.
     TestPopup,
+    /// What there is to do about a new version, and whether the app looks
+    /// for new ones by itself.
+    Update,
+    Automatic,
     /// Saves the app's log as one file, then shows it in its folder.
     Logs,
     /// A control of a pane drawn in its own file: see `security.rs` and
@@ -475,6 +479,7 @@ impl ChatScene {
             TestPopup => return Some((self.popup_button(item.label), false)),
             Sound => button(Look::Quiet).icon("play", 15),
             Unpicture(_) | Reload | Unblock(_) | Logs => button(Look::Plain),
+            Update => return Some((button(Look::Plain).small(), self.update_busy())),
             _ => return None,
         };
         Some((sheet.small(), false))

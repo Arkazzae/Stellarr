@@ -78,6 +78,8 @@ mod smooth;
 pub use settings_security::{Ceremony, Page as SecurityPage, Told as SecurityTold};
 pub use smooth::smooth_scrolling;
 mod typing;
+mod updates;
+pub use updates::UpdatePress;
 mod view;
 pub use live::{Action, Message};
 mod login;
@@ -328,6 +330,10 @@ impl Draft {
             ..Self::default()
         }
     }
+    /// Words that are only here, which this device could not keep.
+    fn unkept(&self) -> bool {
+        self.unsaved && !self.body.is_empty()
+    }
     /// What stands under a field with this draft: why its last message did
     /// not go, `refusal`, or that its words, or the `files` with them, are
     /// not kept here.
@@ -467,6 +473,7 @@ pub struct ChatScene {
     picked: select::Picked,
     /// Whom an `@name` in a message calls on.
     people: inline::People,
+    updates: updates::Updates,
 }
 
 impl ChatScene {
@@ -557,6 +564,7 @@ impl ChatScene {
             code_turning: None,
             picked: Default::default(),
             people: Default::default(),
+            updates: Default::default(),
         };
         // Account for toolbar space and wrapped placeholders on the first frame.
         scene.resize(width, height);
@@ -661,6 +669,9 @@ impl ChatScene {
     }
     /// The cursor of what lies under the pointer.
     fn cursor_over(&self) -> Cursor {
+        if let Some(cursor) = self.restart_cursor().filter(|_| !self.consent_open()) {
+            return cursor;
+        }
         if let Some(cursor) = self.field_menu_cursor() {
             return cursor;
         }
@@ -834,6 +845,7 @@ impl ChatScene {
             || self.pointer_event(&event)
             || self.ring_key(&event)
             || self.consent_event(&event)
+            || self.restart_event(&event)
         {
             return true;
         }

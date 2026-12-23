@@ -28,9 +28,13 @@ impl ChatScene {
     pub(crate) fn rail_activity_tall(&self) -> u32 {
         if self.activity.rail_row { ROW } else { 0 }
     }
+    /// A new version's row stands over it.
+    fn rail_activity_top(&self) -> i32 {
+        self.footer_top() + self.rail_update_height() as i32
+    }
     /// Where the row starts and how wide it is: beside the room a line runs
     /// down the rail's edge, as next to the account row.
-    fn rail_activity_span(&self) -> (i32, u32) {
+    pub(crate) fn rail_activity_span(&self) -> (i32, u32) {
         let (x, span) = self.footer_span(self.social.open);
         (x, span.saturating_sub(u32::from(self.geometry.w >= 768)))
     }
@@ -43,7 +47,7 @@ impl ChatScene {
         if h == 0 || span < 80 {
             return None;
         }
-        let top = self.footer_top();
+        let top = self.rail_activity_top();
         let end = x + span as i32;
         let close = Rect::new(end - 12 - 28, top + 10, 28, 28);
         let main = Rect::new(x + 6, top + 7, (close.x - 4 - x - 6) as u32, 34);
@@ -126,7 +130,7 @@ impl ChatScene {
             return;
         };
         let (x, span) = self.rail_activity_span();
-        let line = Rect::new(x, self.footer_top(), span, 1);
+        let line = Rect::new(x, self.rail_activity_top(), span, 1);
         s.border_start(line, self.appearance.tones.line_subtle);
         let row = Control::RailActivity;
         self.rail_wash(s, main, 10, OVER, self.rail_hover(row));

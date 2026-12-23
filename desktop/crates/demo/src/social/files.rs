@@ -31,6 +31,11 @@ impl Panel {
         };
         self.files.iter().map(chip).collect()
     }
+    /// Whether a file of any conversation is on its way to the server.
+    pub(crate) fn uploading(&self) -> bool {
+        let going = |how: &Upload| matches!(how, Upload::Going { .. });
+        self.uploads.how.values().any(going)
+    }
     /// Whether every file is on the server: web `attachmentsBlocked`.
     pub(super) fn files_up(&self) -> bool {
         let up = |file: &Waiting| matches!(self.uploads.how.get(&file.id), Some(Upload::Ready(_)));

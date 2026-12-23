@@ -76,7 +76,7 @@ impl ChatScene {
         rows.group(tr!("O aplikacji", "About the app", "Über die App"), |rows| {
             // The web's wording for a desktop release's version.
             let version = tr_fmt!("Wersja {}", "Version {}", "Version {}", version);
-            rows.form(&[(version.as_str(), LABEL)], None, false);
+            self.version_rows(rows, &version);
             let Some(log) = log else { return };
             rows.rule();
             let said = logs.said();

@@ -134,6 +134,13 @@ impl ChatScene {
             Spot::Direct(id) => self.social.draft_saved(id, saved),
         }
     }
+    /// Whether words wait that this device could not keep: they are gone once
+    /// the app closes.
+    pub(crate) fn words_unkept(&self) -> bool {
+        self.rooms.iter().any(|room| room.draft.unkept())
+            || self.threads.drafts().any(|(_, draft)| draft.unkept())
+            || self.social.words_unkept()
+    }
     /// Whether a message waits for the server's answer.
     pub fn sending(&self) -> bool {
         self.live

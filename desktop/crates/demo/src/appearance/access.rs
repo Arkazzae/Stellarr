@@ -157,6 +157,12 @@ impl ChatScene {
                         node.set_disabled()
                     }
                 }
+                Target::Automatic => {
+                    if let Some(on) = self.switch_value(item.target) {
+                        node.set_toggled(Toggled::from(on))
+                    }
+                }
+                Target::Update if self.update_busy() => node.set_disabled(),
                 Target::Slot(Page::Notifications, id) => {
                     if let Some(name) = self.slot_name(id) {
                         node.set_label(name)
@@ -253,9 +259,11 @@ impl ChatScene {
         match target {
             Target::Nav(page) => (Role::Button, named(page.labels().0)),
             Target::Language(_) => (Role::RadioButton, label),
-            Target::Switch(_) | Target::Giphy | Target::Startup | Target::Cell(_) => {
-                (Role::Switch, label)
-            }
+            Target::Switch(_)
+            | Target::Giphy
+            | Target::Startup
+            | Target::Automatic
+            | Target::Cell(_) => (Role::Switch, label),
             Target::Fact(_) => (Role::Label, label),
             Target::Voice(knob) => (super::voice::role(knob), label),
             Target::Looks(knob) => (super::looks::role(knob), label),
@@ -282,6 +290,7 @@ impl ChatScene {
             | Target::Unblock(_)
             | Target::Sound
             | Target::TestPopup
+            | Target::Update
             | Target::Logs
             | Target::Slot(..) => (Role::Button, label),
         }

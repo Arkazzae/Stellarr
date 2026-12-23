@@ -8,6 +8,7 @@ impl ChatScene {
     pub fn page_under(&self, x: i32, y: i32) -> bool {
         self.shell.menu.is_none()
             && !self.consent_open()
+            && !self.restart_asked()
             && !self.under_banner(Some((x, y)))
             && (self.window_page_at(x, y) || self.stage_page_at(x, y))
     }
