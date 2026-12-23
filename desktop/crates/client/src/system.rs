@@ -254,6 +254,35 @@ pub fn attach_console() {
     }
 }
 
+/// What Windows' registry says of its version under `name`, such as
+/// `CurrentBuild`.
+#[cfg(windows)]
+pub(crate) fn windows_version(name: &str) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::ERROR_SUCCESS,
+        System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+    };
+    let key = wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let name = wide(name);
+    let mut text = [0u16; 128];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: names are NUL terminated; the capacity is in bytes.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    let text = text.get(..bytes as usize / 2)?;
+    let end = text.iter().position(|unit| *unit == 0)?;
+    (read == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&text[..end]))
+}
+
 /// The language of Windows' own interface, as a LANGID.
 #[cfg(windows)]
 pub fn ui_language() -> u16 {

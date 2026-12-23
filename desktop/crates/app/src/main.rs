@@ -10,7 +10,6 @@ mod fatal;
 mod gpu;
 mod input;
 mod instance;
-mod journal;
 mod look;
 mod notices;
 mod pacing;
@@ -30,7 +29,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use stellarr_client::awake::Awake;
+use stellarr_client::{awake::Awake, journal};
 use stellarr_demo::{
     Advance, ChatScene, Cursor, Edge, Event, PIP_SIZE, POPOUT_SIZE, PipInput,
     accessibility::Snapshot,
@@ -490,6 +489,9 @@ impl Win {
         window.set_visible(true);
         if maximized && !cfg!(windows) {
             window.set_maximized(true);
+        }
+        if role == Role::Main {
+            journal::fact(journal::Fact::Display, beat::display(&window));
         }
         // A scripted run draws one frame after another.
         let beat = if mode.live() {
@@ -2489,6 +2491,19 @@ fn main() -> std::process::ExitCode {
             let _ = writeln!(std::io::stdout(), "{}", version());
             return std::process::ExitCode::SUCCESS;
         }
+        [arg] if arg == "--logs" => {
+            answer();
+            return match journal::save(env!("CARGO_PKG_VERSION")) {
+                Ok(path) => {
+                    println!("{}", path.display());
+                    std::process::ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    eprintln!("The logs were not saved: {why}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+        }
         [arg] if arg == "--engine-test" => {
             answer();
             return match stellarr_demo::ChatScene::check_engine() {
@@ -2505,12 +2520,12 @@ fn main() -> std::process::ExitCode {
         _ => {
             answer();
             eprintln!(
-                "Usage: stellarr-desktop [--smoke-test | --engine-test | --benchmark | --idle | --pacing | --version]"
+                "Usage: stellarr-desktop [--smoke-test | --engine-test | --benchmark | --idle | --pacing | --logs | --version]"
             );
             return std::process::ExitCode::from(2);
         }
     };
-    let log = journal::start();
+    let log = journal::start(env!("CARGO_PKG_VERSION"));
     fatal::install_hook();
     stellarr_demo::describe_app(
         env!("CARGO_PKG_VERSION"),
@@ -2519,7 +2534,11 @@ fn main() -> std::process::ExitCode {
     // Before any window, so a dialog about a failed start speaks it too.
     session::choose_locale();
     let error = match std::panic::catch_unwind(|| run(mode)) {
-        Ok(Ok(())) => return std::process::ExitCode::SUCCESS,
+        Ok(Ok(())) => {
+            journal::note("closed");
+            journal::flush();
+            return std::process::ExitCode::SUCCESS;
+        }
         Ok(Err(error)) => {
             let plain = fatal::plain(&*error);
             (error.to_string(), plain)
@@ -2557,7 +2576,7 @@ fn settle_pages() {
         ),
         Err(_) => "activity pages could not be checked before the dialog".into(),
     };
-    journal::note(&line);
+    journal::note(line);
 }
 
 fn run(mode: Mode) -> Result<()> {

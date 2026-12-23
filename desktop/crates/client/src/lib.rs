@@ -23,6 +23,7 @@ pub mod gifs;
 mod http;
 pub use http::BAD_ORIGIN;
 pub mod images;
+pub mod journal;
 mod kept;
 pub use kept::{keeps_session, last_instance};
 pub mod language;

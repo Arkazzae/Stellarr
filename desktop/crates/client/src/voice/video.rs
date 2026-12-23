@@ -115,9 +115,15 @@ fn programs() -> Vec<PathBuf> {
     programs
 }
 
+/// The FFmpeg tried first, for the top of the log's copy.
+pub(crate) fn first_ffmpeg() -> Option<PathBuf> {
+    programs().into_iter().next()
+}
+
 /// The first FFmpeg of [`programs`].
 fn command() -> ResultWire<Command> {
-    let program = programs().into_iter().next().ok_or(ERROR)?;
+    let none = || crate::journal::tell("FFmpeg", "no FFmpeg was found");
+    let program = first_ffmpeg().ok_or(ERROR).inspect_err(|_| none())?;
     Ok(command_at(&program))
 }
 

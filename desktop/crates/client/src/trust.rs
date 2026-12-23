@@ -41,13 +41,6 @@ pub struct Refusal {
     pub pinned: Option<[u8; 32]>,
 }
 
-/// Upper-case hex pairs joined by colons, as `openssl x509 -fingerprint`
-/// prints them, so the two can be compared by eye.
-pub fn colon(fingerprint: &[u8; 32]) -> String {
-    let pairs: Vec<String> = fingerprint.iter().map(|b| format!("{b:02X}")).collect();
-    pairs.join(":")
-}
-
 /// Trusts the refused certificate for its address alone, in place of any
 /// certificate trusted there before.
 pub fn trust(refusal: &Refusal) -> Result<(), &'static str> {
@@ -65,6 +58,7 @@ pub fn pinned_key(origin: &str) -> Option<String> {
 
 /// The TLS settings for an instance's pages and hub.
 pub(crate) fn instance(origin: &str) -> ResultWire<ClientConfig> {
+    crate::journal::hide(origin);
     let (host, name) = host(origin).ok_or(NETWORK)?;
     configure(book().clone(), origin, host, name, true, roots()).ok_or(NETWORK)
 }

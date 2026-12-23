@@ -79,6 +79,9 @@ fn turns(offered: &[w::PresentMode], window: &Window) -> w::PresentMode {
     }
 }
 
+/// What the log counts together.
+const ERRORS: &str = "graphics errors";
+
 impl Gpu {
     /// The first window, on a device of its own. `wake` runs when the
     /// device is lost.
@@ -109,7 +112,7 @@ impl Gpu {
         let on = server(&window).map_or(String::new(), |server| format!("{server}, "));
         told += &format!(" • {on}{:?} of {offered:?}", turns(&offered, &window));
         println!("{told}");
-        journal::note(&told);
+        journal::fact(journal::Fact::Graphics, &told);
         let (device, queue) = adapter
             .request_device(&w::DeviceDescriptor {
                 required_limits: w::Limits::downlevel_webgl2_defaults()
@@ -128,7 +131,8 @@ impl Gpu {
         device.set_device_lost_callback({
             let lose = lose.clone();
             move |reason, message| {
-                eprintln!("The GPU device was lost ({reason:?}): {message}");
+                let told = format!("The GPU device was lost ({reason:?}): {message}");
+                journal::warn(ERRORS, &told);
                 lose()
             }
         });
@@ -137,7 +141,7 @@ impl Gpu {
         // internal failure leaves the device unusable, so it goes as a
         // lost one does.
         device.on_uncaptured_error(Box::new(move |error| {
-            eprintln!("GPU error: {error}");
+            journal::warn(ERRORS, &format!("GPU error: {error}"));
             if matches!(
                 error,
                 w::Error::OutOfMemory { .. } | w::Error::Internal { .. }
@@ -264,7 +268,10 @@ impl Gpu {
         self.surface.configure(device, &self.config);
         match pollster::block_on(device.pop_error_scope()) {
             Some(error) => {
-                eprintln!("The window's surface was refused: {error}");
+                journal::warn(
+                    ERRORS,
+                    &format!("The window's surface was refused: {error}"),
+                );
                 false
             }
             None => true,
@@ -294,7 +301,7 @@ impl Gpu {
                 // Lost, out of date or another failure: the window may have
                 // changed since the surface was set, so take its size now.
                 if !matches!(error, w::SurfaceError::Lost | w::SurfaceError::Outdated) {
-                    eprintln!("The window's next frame failed: {error}");
+                    journal::warn(ERRORS, &format!("The window's next frame failed: {error}"));
                 }
                 self.configure(self.window.inner_size());
                 Acquired::Retry

@@ -54,6 +54,21 @@ pub fn refresh(window: &Window) -> Duration {
     Duration::from_secs_f64(1000. / f64::from(rate.unwrap_or(60_000)))
 }
 
+/// The display a window is on, for the log: its scale, size and rate.
+pub fn display(window: &Window) -> String {
+    let scale = window.scale_factor();
+    let Some(monitor) = window.current_monitor() else {
+        return format!("scale {scale}, on a display the system does not name");
+    };
+    let (w, h) = monitor.size().into();
+    let (w, h): (u32, u32) = (w, h);
+    let rate = monitor.refresh_rate_millihertz();
+    let rate = rate.map_or("an unknown rate".into(), |rate| {
+        format!("{} Hz", f64::from(rate) / 1000.)
+    });
+    format!("scale {scale}, {w}x{h}, {rate}")
+}
+
 #[derive(Default)]
 pub struct Beat {
     /// Listens to the display, or stops; None where it does not tell.

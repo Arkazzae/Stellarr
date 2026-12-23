@@ -27,6 +27,7 @@ pub use audio::memo;
 pub use audio::player;
 pub use audio::tap;
 pub use cameras::{Cameras, Shot, Showcase};
+pub(crate) use video::first_ffmpeg;
 pub use video::{clip, input, profile};
 mod directory;
 mod media;

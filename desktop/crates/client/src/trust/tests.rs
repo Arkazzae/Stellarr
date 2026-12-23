@@ -139,16 +139,6 @@ fn pins_outlive_the_app_and_a_damaged_file_asks_again() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn fingerprints_read_as_openssl_prints_them() {
-    let mut fingerprint = [0; 32];
-    fingerprint[0] = 0xab;
-    fingerprint[31] = 0x01;
-    let text = colon(&fingerprint);
-    assert_eq!(text.len(), 95);
-    assert!(text.starts_with("AB:00:") && text.ends_with(":00:01"));
-}
-
 #[tokio::test]
 async fn the_hub_is_held_to_the_same_trust() {
     let (certificate, key) = quick_start();

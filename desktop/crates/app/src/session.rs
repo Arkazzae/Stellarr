@@ -968,12 +968,11 @@ impl Session {
                 Some(LoginAction::Language(locale)) => stellarr_client::language::remember(locale),
                 Some(LoginAction::Trust(refusal)) => match trust::trust(&refusal) {
                     Ok(()) => {
-                        let before = refusal.pinned.as_ref().map_or("none".into(), trust::colon);
-                        crate::journal::note(&format!(
-                            "certificate trusted for {}: {} (before: {before})",
-                            refusal.origin,
-                            trust::colon(&refusal.seen),
-                        ));
+                        // Not which one: its mark names the server.
+                        crate::journal::note(match &refusal.pinned {
+                            Some(_) => "the server's new certificate was trusted",
+                            None => "the server's certificate was trusted",
+                        });
                         let next = login.trusted();
                         self.login_action(next);
                     }
@@ -1597,6 +1596,7 @@ impl Session {
 
     fn end(&mut self, reason: &'static str) {
         self.drop_session();
+        crate::journal::note(format!("session ended: {reason}"));
         if reason == stellarr_client::FAILED {
             // The panic itself is in the log already, from the hook.
             crate::journal::write("The chat worker stopped on a panic; the session ended.");
@@ -1808,12 +1808,10 @@ impl Session {
             }
             Update::Ended(msg) => self.end(msg),
             Update::Certificate(refusal) => {
-                let pinned = refusal.pinned.as_ref().map_or("none".into(), trust::colon);
-                crate::journal::note(&format!(
-                    "certificate refused for {}: {} (trusted: {pinned})",
-                    refusal.origin,
-                    trust::colon(&refusal.seen),
-                ));
+                crate::journal::note(match &refusal.pinned {
+                    Some(_) => "the server's certificate is not the trusted one",
+                    None => "the server's certificate is vouched for by nobody",
+                });
                 // The card takes the place of the form's own retry, which
                 // would only meet the same certificate again.
                 self.drop_session();

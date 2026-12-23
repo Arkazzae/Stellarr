@@ -12,7 +12,8 @@ use stellarr_client::tr;
 pub fn install_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        journal::note(&describe(info));
+        journal::note(describe(info));
+        journal::flush();
         previous(info);
     }));
 }
@@ -66,6 +67,7 @@ pub fn report(
     dialog: impl FnOnce(&str, &str),
 ) {
     journal::write(&format!("fatal: {error}"));
+    journal::flush();
     let mut text = format!(
         "{}\n\n{}",
         tr!(
@@ -122,7 +124,7 @@ mod tests {
     fn a_fatal_error_goes_to_the_log_and_names_it_in_the_dialog() {
         let dir = std::env::temp_dir().join(format!("stellarr-fatal-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let log = journal::open_at(&dir).unwrap();
+        let log = journal::open_at(&dir, "0.0.0").unwrap();
         stellarr_client::language::activate(stellarr_client::language::Locale::En);
         let shown = RefCell::new(None);
         let error: Box<dyn Error> = "Window closed before all frames were presented".into();

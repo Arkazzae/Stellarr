@@ -7,7 +7,7 @@
 //! old one, and nothing is said of it. A server built from source without a
 //! version tells none; that one is old when it does not know what
 //! [EXPECTED] has had since 0.6.2, the GIF search.
-use crate::{Event, Output, http::Api};
+use crate::{Event, Output, http::Api, journal};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -78,9 +78,14 @@ fn remember(origin: &str, age: Age) {
     }
 }
 
-/// The version `about` names, the answer of `/.well-known/stellarr/client`.
+/// The version `about` names, the answer of `/.well-known/stellarr/client`,
+/// which the log gets too.
 fn named(about: &Value) -> Option<Version> {
-    Version::read(about["serverVersion"].as_str()?).filter(|v| *v != UNNUMBERED)
+    let version = Version::read(about["serverVersion"].as_str()?);
+    let version = version.filter(|v| *v != UNNUMBERED);
+    let told = version.map_or("none".into(), |version| version.to_string());
+    journal::fact(journal::Fact::Server, told);
+    version
 }
 
 /// The version of the instance at `origin` when it is too old, from what the
