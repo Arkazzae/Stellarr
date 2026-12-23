@@ -9,6 +9,8 @@
 //! stream's sound is taken and given in the loop's callbacks: they copy, and
 //! never wait for anybody.
 mod library;
+#[cfg(test)]
+mod live;
 mod names;
 use super::{Flag, plugged::Listing};
 use library::*;

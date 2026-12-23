@@ -41,7 +41,7 @@ jobs:
       - name: Install the Linux build and test packages
         if: runner.os == 'Linux'
         timeout-minutes: 15
-        run: bash tools/apt-install.sh cmake libasound2-dev libfido2-1 libpulse-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
+        run: bash tools/apt-install.sh cmake libasound2-dev libfido2-1 libpulse-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire dbus pipewire pipewire-pulse wireplumber pulseaudio pulseaudio-utils
       - name: Test with the bundled Opus the packages link
         if: runner.os != 'Windows'
         run: |
@@ -59,6 +59,12 @@ jobs:
       - name: Check libfido2 ABI without opening any security keys
         if: runner.os == 'Linux'
         run: cargo test --locked -p stellarr-client --lib linux_passkey_symbols -- --ignored
+      # A call's devices on real sound servers, among made-up speakers and
+      # microphones: which one plays, records and gives way.
+      - name: Exercise PipeWire and PulseAudio without hardware
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: bash tools/sound-server-test.sh
       # The FFmpeg the packages carry, built by desktop-ffmpeg.yml. The video
       # tests run on it and nothing else: FFmpeg's options change between
       # versions, and this is the one users get. On macOS it is built here, as

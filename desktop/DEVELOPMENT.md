@@ -64,6 +64,12 @@ cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --noca
 cargo test --locked -p stellarr-client --lib -- --ignored --test-threads=1 video::capture:: video::clip::
 ```
 
+On Linux the client's sound goes through PulseAudio or PipeWire. These tests start each of them in a session of its own, with made-up speakers and microphones that nobody hears, and let a call's own code list, open and lose them. They need the packages the script names:
+
+```sh
+bash tools/sound-server-test.sh
+```
+
 [Activities](docs/activities.md), [threads](docs/threads.md), [profiles](docs/profiles.md), [passkeys](docs/passkeys.md), [encrypted messages](docs/direct-security.md#reproducing-the-checks) and [calls](docs/media.md) name the tests of their own areas.
 
 CI runs these checks when a change touches `desktop/` or the web and API files they depend on: the workspace checks and the video tests on Ubuntu and Windows, the API and encryption tests on Ubuntu. It also builds the [packages](packaging/README.md) and installs, starts and removes them on each system they are tested on.
