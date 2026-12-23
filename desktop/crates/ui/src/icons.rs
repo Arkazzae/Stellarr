@@ -32,7 +32,7 @@ pub(crate) const SLOTS: usize = COUNT * SIZES.len();
 /// bubble's; its bars stay indigo.
 pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color) {
     let Some(id) = find(name) else { return };
-    // Off scale 1, and at a size nothing was baked at, an icon is stroked at
+    // Off scale 1, and at a size nothing was baked at, an icon is drawn at
     // the size it takes, as the browser draws an SVG; the brand's pictures
     // stretch their nearest bake.
     if (s.scale() != 1. || !SIZES.contains(&size))
@@ -44,7 +44,7 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
             let rect = Rect::new(rect.x, rect.y, side, side);
             let key = (TAG, id as u64 | u64::from(side) << 16);
             let color = s.resolve(color);
-            s.device_mask(rect, key, color, || stroke(outline, side));
+            s.device_mask(rect, key, color, || mask(id, outline, side));
         }
         return;
     }
@@ -77,15 +77,11 @@ pub fn draw_turned(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color
     if side == 0 {
         return;
     }
-    let rank = SIZES.iter().position(|&v| v == side);
-    let rank = rank.filter(|_| s.scale() == 1.);
     let rect = Rect::new(rect.x, rect.y, side, side);
     let key = (TAG, id as u64 | u64::from(side) << 16 | TURNED);
     let color = s.resolve(color);
-    s.device_mask(rect, key, color, || match rank {
-        Some(rank) => quarter_back(baked(rank, id), side as usize),
-        None => quarter_back(&stroke(outline, side), side as usize),
-    })
+    let turned = || quarter_back(&mask(id, outline, side), side as usize);
+    s.device_mask(rect, key, color, turned)
 }
 /// The mark in a checked box, as Chrome draws its own: bolder than the icon
 /// of that name, with square ends.
@@ -240,6 +236,15 @@ fn baked(rank: usize, id: usize) -> &'static [u8] {
     let count = area(SIZES[rank]);
     let start = before * COUNT + id * count;
     &MASKS[start..start + count]
+}
+
+/// An icon's mask `side` device pixels square: Chrome's own where one was
+/// baked, whose strokes of up to a pixel are fainter than ours, or else ours.
+fn mask(id: usize, outline: &str, side: u32) -> Vec<u8> {
+    match SIZES.iter().position(|&v| v == side) {
+        Some(rank) => baked(rank, id).to_vec(),
+        None => stroke(outline, side),
+    }
 }
 
 /// An icon's strokes, None for the brand's pictures.
@@ -480,8 +485,8 @@ mod tests {
         }
         // The same strokes, rasterized by another engine. Up to 16 px a
         // stroke is a pixel wide or less, and Chrome draws it as a faded
-        // hairline with about 30% less ink, so those sizes are left out;
-        // off scale 1 only 12 px icons at 125% stroke that thin.
+        // hairline with about 30% less ink, so those sizes are left out:
+        // they are drawn from the bakes at every scale.
         assert!(
             worst.iter().filter(|w| w.0 > 16).all(|w| w.1 < 0.25),
             "worst by size: {worst:.3?}"
