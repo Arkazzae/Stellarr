@@ -186,6 +186,33 @@ async fn done(uploads: &mut Uploads, vault: &mut Vault) -> Upload {
     }
 }
 
+/// Drives `work` until the server is asked for `path`, however long a busy
+/// machine takes over it, and then sees that the work waits there. Gives all
+/// that was asked for.
+async fn waits_at(
+    path: &str,
+    asked: &mpsc::Receiver<(String, Vec<u8>)>,
+    work: impl Future,
+) -> Vec<String> {
+    let mut paths = Vec::<String>::new();
+    let there = async {
+        while !paths.iter().any(|asked| asked == path) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            paths.extend(asked.try_iter().map(|(path, _)| path));
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        paths.extend(asked.try_iter().map(|(path, _)| path));
+    };
+    tokio::select! {
+        biased;
+        _ = work => panic!("ended without waiting at {path}"),
+        came = tokio::time::timeout(Duration::from_secs(20), there) => {
+            came.unwrap_or_else(|_| panic!("never asked for {path}"))
+        }
+    }
+    paths
+}
+
 #[tokio::test]
 async fn a_file_leaves_an_encrypted_conversation_only_sealed_and_only_once() {
     let (place, f) = Place::new();
@@ -323,15 +350,11 @@ async fn an_upload_ends_with_the_keys_or_the_plainness_it_began_under() {
         let started = uploads.start(api, &vault, place.both(), file(), sealed);
         assert_eq!(started, None);
         // The server has the bytes and says nothing.
-        let hung = tokio::task::spawn_blocking(move || {
-            let mut all = asked.iter();
-            all.any(|(path, _)| path.starts_with("/api/uploads/"))
-        });
-        let (hung, _) = tokio::join!(hung, async {
-            let wait = tokio::time::timeout(Duration::from_millis(500), uploads.finished());
-            assert!(wait.await.is_err());
-        });
-        assert!(hung.unwrap());
+        let path = match sealed {
+            true => "/api/uploads/encrypted",
+            false => "/api/uploads/images",
+        };
+        waits_at(path, &asked, uploads.finished()).await;
         if sealed {
             vault.lock();
         } else {
@@ -359,10 +382,8 @@ async fn an_upload_goes_on_over_a_lost_connection() {
         assert_eq!(started, None);
         vault.away();
         if !sealed {
-            let soon = tokio::time::timeout(Duration::from_millis(300), uploads.finished());
-            assert!(soon.await.is_err());
+            let paths = waits_at("/api/social", &asked, uploads.finished()).await;
             assert_eq!(uploads.progress().count(), 0, "a byte left");
-            let paths: Vec<_> = asked.try_iter().map(|(path, _)| path).collect();
             assert_eq!(paths, ["/api/social"]);
             // The other person accepted a request that this device missed.
             place.on.store(on, Ordering::Relaxed);
@@ -426,13 +447,7 @@ async fn files_on_their_way_with_a_message_stop_when_encryption_goes_on() {
         };
         let mut job = social::transfer(api.clone(), op, &vault).unwrap();
         // The server has the bytes and says nothing.
-        let wait = tokio::time::timeout(Duration::from_millis(500), &mut job).await;
-        assert!(wait.is_err());
-        assert!(
-            asked
-                .try_iter()
-                .any(|(path, _)| path == "/api/uploads/images")
-        );
+        waits_at("/api/uploads/images", &asked, &mut job).await;
         let on = json!({"conversationId":place.id,"encryption":{"state":"on","enabledAt":"now"}});
         let view = vault.changed(&api, "DirectEncryptionChanged", &on).await;
         assert!(matches!(view, Some(View::Toggled(..))));
