@@ -1,0 +1,437 @@
+//! Films as messages play them: from memory, and while they still come over
+//! a slow line. All need FFmpeg, which the test machine lacks; CI has the
+//! one of the packages.
+use super::*;
+use crate::{
+    media::{
+        Reading, Source,
+        made::{self, Kind, Order, Track},
+        serve::{FAST, Line, Served, until},
+    },
+    voice::{
+        audio::{
+            player,
+            sound::tests::{near, tone},
+        },
+        video::encoded,
+    },
+};
+use std::{
+    collections::{HashSet, VecDeque},
+    fmt::Write,
+};
+use str0m::format::Codec;
+
+const SOUND: u32 = 16_000;
+
+/// VP8 pictures of an FFmpeg test source, 24 a second, and a sound with
+/// another tone in every second, in an MP4.
+fn film(seconds: usize, order: Order) -> Vec<u8> {
+    let frames = encoded(Codec::Vp8, "testsrc2=s=320x180:r=24", seconds * 24);
+    assert_eq!(frames.len(), seconds * 24);
+    let whole = frames.iter().zip(1..);
+    let whole: Vec<u32> = whole
+        .filter(|(f, _)| f[0] & 1 == 0)
+        .map(|(_, n)| n)
+        .collect();
+    let pieces = frames.chunks(12);
+    let pictures = Track {
+        pieces: pieces.map(|p| (p.len() as u32, p.concat())).collect(),
+        kind: Kind::Pictures {
+            codec: *b"vp08",
+            size: (320, 180),
+            rate: 24,
+            sizes: frames.iter().map(|f| f.len() as u32).collect(),
+            whole,
+        },
+    };
+    let sound = made::sound(SOUND, &made::scale(SOUND, seconds));
+    made::mp4(&[pictures, sound], order)
+}
+/// The same source in Matroska, written by FFmpeg.
+fn matroska(seconds: u32) -> Vec<u8> {
+    let made = Spool::adopt(synthetic(&std::env::temp_dir(), seconds).unwrap());
+    std::fs::read(made.path()).unwrap()
+}
+/// The film as a file on the disk, which FFmpeg reads by itself.
+fn on_disk(bytes: &[u8]) -> Input {
+    let (spool, mut file) = Spool::create().unwrap();
+    std::io::Write::write_all(&mut file, bytes).unwrap();
+    Input::File(Arc::new(spool))
+}
+fn press(served: &Served) -> Reading {
+    match served.press("video/mp4") {
+        Ok(Source::Video(Input::Coming(file))) => file,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What was seen and heard of a film.
+#[derive(Default)]
+struct Seen {
+    /// When each picture was due and when it came.
+    pictures: Vec<(f64, Instant)>,
+    first: Option<Picture>,
+    heard: Vec<Pair>,
+    /// When the first sample came.
+    sounded: Option<Instant>,
+    /// The furthest the pictures and the sound were apart.
+    apart: f64,
+}
+struct Show {
+    player: Player,
+    queue: Arc<Mutex<VecDeque<Pair>>>,
+    from: f64,
+    turned: Instant,
+    seen: Seen,
+}
+impl Show {
+    fn of(input: Input, from: f64) -> Self {
+        let queue: Arc<Mutex<VecDeque<Pair>>> = Arc::default();
+        let route = Some(Route::Held(queue.clone()));
+        Self {
+            player: Player::start(input, from, route, 1.).unwrap(),
+            queue,
+            from,
+            turned: Instant::now(),
+            seen: Seen::default(),
+        }
+    }
+    /// One look at it: a speaker takes as much as it played since the last.
+    fn look(&mut self) -> Option<ResultWire<()>> {
+        if let Some(p) = self.player.picture() {
+            self.seen.pictures.push((p.at, Instant::now()));
+            self.seen.first.get_or_insert(p);
+        }
+        let taken = (self.turned.elapsed().as_secs_f64() * 48_000.) as usize;
+        self.turned = Instant::now();
+        let mut queue = self.queue.lock().unwrap();
+        let taken = taken.min(queue.len());
+        self.seen.heard.extend(queue.drain(..taken));
+        drop(queue);
+        if taken > 0 {
+            self.seen.sounded.get_or_insert_with(Instant::now);
+        }
+        if self.player.sounds() && self.seen.first.is_some() {
+            let sound = self.from + self.seen.heard.len() as f64 / 48_000.;
+            let apart = (self.player.position() - sound).abs();
+            self.seen.apart = self.seen.apart.max(apart);
+        }
+        self.player.poll()
+    }
+    /// Plays until it ends or `enough` says so.
+    #[track_caller]
+    fn until(&mut self, mut enough: impl FnMut(&Seen) -> bool) -> Option<ResultWire<()>> {
+        let started = Instant::now();
+        loop {
+            assert!(started.elapsed() < Duration::from_secs(60), "no end");
+            if let Some(result) = self.look() {
+                return Some(result);
+            }
+            if enough(&self.seen) {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    /// Plays a second of it.
+    #[track_caller]
+    fn second(&mut self) {
+        let ended = self.until(|seen| seen.heard.len() >= 48_000 && seen.pictures.len() > 10);
+        assert!(ended.is_none(), "{ended:?}");
+    }
+}
+/// Whether the second heard first is the film's own `second`.
+#[track_caller]
+fn sounds(name: &str, heard: &[Pair], second: usize) {
+    let hz = |second: usize| (400 + 20 * second) as f32;
+    let heard = &heard[..heard.len().min(48_000)];
+    near(name, tone(heard, 0, hz(second)), 0.3);
+    near(name, tone(heard, 0, hz(second + 1)), 0.);
+}
+/// How much two pictures differ, of 255 at each point.
+fn differ(a: &Picture, b: &Picture) -> f64 {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let all = a.rgba.iter().zip(&b.rgba);
+    all.map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.rgba.len() as f64
+}
+
+/// What this process keeps in the temporary folder.
+fn temporary() -> HashSet<PathBuf> {
+    let files = std::fs::read_dir(std::env::temp_dir()).unwrap();
+    files.filter_map(|f| Some(f.ok()?.path())).collect()
+}
+
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn a_video_in_memory_plays_seeks_and_leaves_no_file() {
+    let bytes: Arc<[u8]> = matroska(3).into();
+    let before = temporary();
+    let mut whole = Show::of(Input::Memory(bytes.clone()), 0.);
+    assert_eq!(whole.until(|_| false), Some(Ok(())));
+    let seen = &whole.seen;
+    assert!(seen.pictures[0].0 == 0. && seen.pictures.len() > 45);
+    assert!(seen.heard.len() > 120_000, "{}", seen.heard.len());
+    let mut late = Show::of(Input::Memory(bytes.clone()), 2.);
+    assert_eq!(late.until(|_| false), Some(Ok(())));
+    let seen = &late.seen;
+    assert!(seen.pictures[0].0 == 2. && seen.pictures.len() < 40);
+    let heard = seen.heard.len();
+    assert!((38_000..58_000).contains(&heard), "{heard}");
+    // Stopped halfway, it lets the file go.
+    let mut stopped = Player::start(Input::Memory(bytes.clone()), 0., None, 1.).unwrap();
+    while stopped.picture().is_none() {
+        assert!(stopped.poll().is_none());
+    }
+    drop((whole, late, stopped));
+    until("still held", || Arc::strong_count(&bytes) == 1);
+    let new: Vec<_> = temporary().difference(&before).cloned().collect();
+    let clips = |p: &&PathBuf| p.to_string_lossy().contains("stellarr-clip-");
+    assert_eq!(new.iter().filter(clips).count(), 0, "{new:?}");
+}
+
+/// The pictures and the sound of a film from memory and over the line are
+/// the ones of the same file on the disk.
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn an_mp4_shows_the_right_second_however_it_is_written_and_comes() {
+    let line = Line {
+        rate: Some(400_000),
+        ..FAST
+    };
+    for (index_last, wide, delay) in [(false, false, 0), (true, false, 0), (true, true, 1)] {
+        let order = Order {
+            index_last,
+            wide,
+            delay,
+        };
+        let bytes = film(45, order);
+        let disk = on_disk(&bytes);
+        let memory: Arc<[u8]> = bytes.clone().into();
+        let shows = |from: f64| {
+            let name = format!("index last {index_last}, wide {wide}, from {from}");
+            let mut right = Show::of(disk.clone(), from);
+            right.second();
+            let served = Served::new(bytes.clone(), line);
+            let coming = press(&served);
+            for input in [Input::Memory(memory.clone()), Input::Coming(coming.clone())] {
+                let mut show = Show::of(input, from);
+                show.second();
+                assert_eq!(show.seen.pictures[0].0, from, "{name}");
+                let off = differ(
+                    show.seen.first.as_ref().unwrap(),
+                    right.seen.first.as_ref().unwrap(),
+                );
+                assert!(off < 3., "{name}: {off}");
+                // FFmpeg leaves out a wait before all of the film.
+                sounds(&name, &show.seen.heard, from as usize);
+            }
+            assert!(!coming.whole(), "{name}: all of it came first");
+            assert!(served.sent() < bytes.len() as u64 / 2, "{name}");
+        };
+        let shows = &shows;
+        thread::scope(|all| {
+            for from in [0., 7., 40.] {
+                all.spawn(move || shows(from));
+            }
+        });
+    }
+}
+
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn a_matroska_plays_while_it_comes_and_goes_to_a_second_by_its_cues() {
+    let bytes = matroska(40);
+    let line = Line {
+        rate: Some(400_000),
+        ..FAST
+    };
+    let (disk, memory) = (on_disk(&bytes), Input::Memory(bytes.clone().into()));
+    for from in [0., 30.] {
+        let mut right = Show::of(disk.clone(), from);
+        right.second();
+        let served = Served::new(bytes.clone(), line);
+        for input in [memory.clone(), Input::Coming(press(&served))] {
+            let mut show = Show::of(input, from);
+            show.second();
+            assert_eq!(show.seen.pictures[0].0, from);
+            let off = differ(
+                show.seen.first.as_ref().unwrap(),
+                right.seen.first.as_ref().unwrap(),
+            );
+            assert!(off < 3., "from {from}: {off}");
+            near("the tone", tone(&show.seen.heard[..48_000], 0, 440.), 0.125);
+        }
+        // Second 30 lies past the first half.
+        let sent = served.sent();
+        assert!(sent < bytes.len() as u64 / 2, "from {from}: {sent} bytes");
+    }
+}
+
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn on_a_line_slower_than_the_film_pictures_and_sound_wait_for_each_other() {
+    let seconds = 6;
+    let bytes = film(seconds, Order::default());
+    // It takes about twice as long to come as to play.
+    let rate = bytes.len() as u64 / (2 * seconds as u64);
+    let line = Line {
+        rate: Some(rate),
+        ..FAST
+    };
+    let served = Served::new(bytes, line);
+    let started = Instant::now();
+    let mut show = Show::of(Input::Coming(press(&served)), 0.);
+    assert_eq!(show.until(|_| false), Some(Ok(())));
+    let (seen, took) = (&show.seen, started.elapsed().as_secs_f64());
+    assert!(took > 1.5 * seconds as f64, "{took}");
+    assert!(seen.apart < 0.6, "{} apart", seen.apart);
+    let wanted = seconds * 48_000;
+    assert!(seen.heard.len().abs_diff(wanted) < 4_800);
+    for second in 0..seconds {
+        sounds("slow", &seen.heard[second * 48_000..], second);
+    }
+    assert!(
+        seen.pictures.len() > seconds * 20,
+        "{}",
+        seen.pictures.len()
+    );
+}
+
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn a_film_goes_on_over_a_broken_line_and_says_when_it_is_lost() {
+    let bytes = film(8, Order::default());
+    let size = bytes.len() as u64;
+    let line = Line {
+        rate: Some(size / 6),
+        ..FAST
+    };
+    let served = Served::new(bytes.clone(), line);
+    served.breaks_after(size / 3);
+    let mut show = Show::of(Input::Coming(press(&served)), 0.);
+    assert_eq!(show.until(|_| false), Some(Ok(())));
+    assert!(show.seen.heard.len().abs_diff(8 * 48_000) < 4_800);
+    assert_eq!(served.asked().len(), 2, "{:?}", served.asked());
+
+    let served = Served::new(bytes, line);
+    let coming = press(&served);
+    let mut show = Show::of(Input::Coming(coming.clone()), 0.);
+    show.second();
+    served.down(true);
+    assert_eq!(show.until(|_| false), Some(Err(crate::NETWORK)));
+    assert!(show.player.lost());
+    // What came plays on, and the rest is asked for again.
+    let at = show.player.position().floor();
+    served.down(false);
+    let mut again = Show::of(Input::Coming(coming), at);
+    again.second();
+    sounds("again", &again.seen.heard, at as usize);
+}
+
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn broken_films_end_as_they_come() {
+    let films = [
+        film(2, Order::default()),
+        film(
+            2,
+            Order {
+                index_last: true,
+                ..Order::default()
+            },
+        ),
+        matroska(2),
+    ];
+    let play = |bytes: &[u8], seed| {
+        let served = Served::new(made::broken(bytes, seed), FAST);
+        if let Ok(Source::Video(input)) = served.press("video/mp4") {
+            let mut show = Show::of(input, (seed % 2) as f64);
+            // It says something or other, but it ends.
+            let _ = show.until(|_| false);
+        }
+    };
+    for bytes in &films {
+        thread::scope(|all| {
+            for seed in 0..12 {
+                all.spawn(move || play(bytes, seed));
+            }
+        });
+    }
+    let served = Served::new(vec![b'x'; 200_000], FAST);
+    let mut nothing = Show::of(Input::Coming(press(&served)), 0.);
+    let said = nothing.until(|_| false);
+    assert!(
+        matches!(said, Some(Err(UNSUPPORTED | UNREADABLE))),
+        "{said:?}"
+    );
+}
+
+/// From the press to the first picture and the first sound, for a file
+/// fetched whole first, as it was, and for one that plays as it comes.
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn how_soon_a_file_starts() {
+    // 8 Mbit/s and 60 ms to the server and back: all of the longest of these
+    // takes 11 s.
+    let line = Line {
+        parts: true,
+        rate: Some(1_000_000),
+        wait: Duration::from_millis(60),
+    };
+    let phone = Order {
+        index_last: true,
+        ..Order::default()
+    };
+    let mut figures = String::new();
+    // A sound of 48 kHz, half a minute long.
+    let sound = made::sound(48_000, &made::scale(48_000, 30));
+    let sound = made::mp4(&[sound], phone);
+    for from in [0., 25.] {
+        let served = Served::new(sound.clone(), line);
+        let pressed = Instant::now();
+        let Ok(Source::Coming(coming)) = served.press("audio/mp4") else {
+            panic!("no sound")
+        };
+        let mut first = None;
+        let ended = player::follow(&coming, from, |pairs| {
+            if pairs.is_empty() {
+                return Ok(());
+            }
+            first = Some(pressed.elapsed());
+            Err("enough")
+        });
+        assert_eq!(ended, Err("enough"));
+        let first = first.unwrap().as_secs_f64();
+        let size = sound.len() as f64 / 1e6;
+        writeln!(
+            figures,
+            "M4A, index last, {size:.1} MB, from {from} s: sound {first:.2} s"
+        )
+        .unwrap();
+        assert!(first < 1., "{figures}");
+    }
+    let films = [
+        ("MP4, index first", film(60, Order::default())),
+        ("MP4, index last", film(60, phone)),
+        ("Matroska", matroska(60)),
+    ];
+    for (name, bytes) in films {
+        for from in [0., 50.] {
+            let served = Served::new(bytes.clone(), line);
+            let pressed = Instant::now();
+            let mut show = Show::of(Input::Coming(press(&served)), from);
+            show.second();
+            let picture = (show.seen.pictures[0].1 - pressed).as_secs_f64();
+            let sound = (show.seen.sounded.unwrap() - pressed).as_secs_f64();
+            let size = bytes.len() as f64 / 1e6;
+            writeln!(
+                figures,
+                "{name}, {size:.1} MB, from {from} s: picture {picture:.2} s, sound {sound:.2} s"
+            )
+            .unwrap();
+            assert!(picture < 3., "{figures}");
+        }
+    }
+    println!("{figures}");
+}

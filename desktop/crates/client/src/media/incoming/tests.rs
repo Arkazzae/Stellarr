@@ -266,3 +266,21 @@ fn the_end_of_the_session_ends_the_waits() {
     assert!(job.join().unwrap().is_err());
     assert!(!file.lasts());
 }
+
+#[test]
+fn a_film_comes_into_a_private_file() {
+    let all = body(600_000);
+    let served = Served::new(all.clone(), SLOW);
+    let Ok(Source::Video(crate::voice::input::Input::Coming(film))) = served.press("video/mp4")
+    else {
+        panic!("no film")
+    };
+    assert!(film.spool().is_none(), "it is not whole yet");
+    let mut reader = film.reader(patient());
+    assert_eq!(read(&mut reader, 0, 5000).unwrap(), all[..5000]);
+    assert_eq!(film.bytes().unwrap(), all);
+    let path = film.spool().unwrap().path().to_path_buf();
+    assert_eq!(std::fs::read(&path).unwrap(), all);
+    drop((film, reader));
+    until("the file stays behind", || !path.exists());
+}

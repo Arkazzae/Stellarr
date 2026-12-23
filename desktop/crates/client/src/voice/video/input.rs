@@ -6,6 +6,7 @@
 use super::clip::Spool;
 use crate::media::{
     Reading,
+    incoming::Halt,
     layout::{Laid, Piece, mp4, webm},
 };
 use std::{
@@ -35,6 +36,15 @@ const SKIP: f64 = 30.;
 const PROBED: u64 = 1_000_000;
 
 impl Input {
+    /// The same for one more player, and what ends its waits for a file that
+    /// is still coming.
+    pub(super) fn player(self) -> (Self, Option<Halt>) {
+        let Self::Coming(file) = self else {
+            return (self, None);
+        };
+        let halt = file.player();
+        (Self::Coming(halt.reading().clone()), Some(halt))
+    }
     /// Finds out how to play it from `from` seconds on. For a file still on
     /// its way that waits for the part of it that says so.
     pub(super) fn open(&self, from: Option<f64>) -> ResultWire<Opened> {

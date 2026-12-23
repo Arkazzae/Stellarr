@@ -1,6 +1,6 @@
 //! Videos, voice notes and sound files that play where they sit in a
-//! message, as on the web. A press of play fetches the file, and a sound
-//! plays while it comes; before that a small one is fetched once, for its
+//! message, as on the web. A press of play fetches the file, which plays
+//! while it comes; before that a small sound is fetched once, for its
 //! waveform. Sound decodes here, without FFmpeg, for Opus and Vorbis in Ogg
 //! or WebM, WAV, MP3, AAC and ALAC; a video plays through the FFmpeg shipped
 //! with the app, as the call's pictures do, or the system's for a codec only
@@ -97,7 +97,7 @@ impl Engine {
                 let file = halt.as_ref().map(Halt::reading);
                 file.is_some_and(|file| file.broke().is_some())
             }
-            Self::Video(_) => false,
+            Self::Video(video) => video.lost(),
         }
     }
 }

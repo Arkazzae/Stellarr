@@ -1,15 +1,15 @@
 //! A message's sound or video, fetched when its play button is pressed and
 //! not before, as the web fetches its deferred originals. The download runs
 //! beside the worker's loop, so it neither waits for a file transfer nor
-//! holds one up, and its answer comes back as a chat result: a sound's as
-//! soon as it begins to come, which is when it can play.
+//! holds one up, and its answer comes back as a chat result: as soon as the
+//! file begins to come, which is when it can play.
 //!
 //! One out of an encrypted message is the exception. It is sealed as one
 //! piece, so nothing of it is known to be genuine before all of it is here,
 //! and it plays only then.
 use super::incoming::{self, Reading};
 use crate::{
-    Event, NETWORK,
+    Event,
     chat_ops::{Attachment, ResultView},
     e2ee::shelf::{self, Shelf},
     http::{Api, valid_id},
@@ -157,8 +157,7 @@ async fn open(api: &Api, shelf: &Shelf, id: &str, file: &Attachment) -> ResultWi
     })
 }
 
-/// Asks for the file. A sound is there as soon as it begins to come, and a
-/// video once all of it did.
+/// Asks for the file and answers as soon as it begins to come.
 pub(crate) async fn fetch(api: &Api, file: &Attachment) -> ResultWire<Source> {
     if !valid_id(&file.id) || !playable(file) {
         return Err(UNPLAYABLE);
@@ -166,12 +165,9 @@ pub(crate) async fn fetch(api: &Api, file: &Attachment) -> ResultWire<Source> {
     let video = file.content_type.starts_with("video/");
     // Never a URL from the message: the file's own path on this server.
     let coming = incoming::begin(api, &file.id, file.size, video).await?;
-    if !video {
-        return Ok(Source::Coming(coming));
-    }
-    let film = coming.clone();
-    let whole = tokio::task::spawn_blocking(move || film.all());
-    whole.await.map_err(|_| NETWORK)??;
-    let spool = coming.spool().ok_or(SPOOL)?;
-    Ok(Source::Video(Input::File(spool)))
+    Ok(if video {
+        Source::Video(Input::Coming(coming))
+    } else {
+        Source::Coming(coming)
+    })
 }

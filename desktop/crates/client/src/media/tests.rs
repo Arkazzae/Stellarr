@@ -420,9 +420,13 @@ async fn a_video_lands_in_a_private_file_that_goes_with_its_last_player() {
     let body: Vec<u8> = (0..4096u32).map(|i| i as u8).collect();
     let (api, _) = stand_in(body.clone(), body.len());
     let file = upload("0f0e-18", "video/mp4", body.len());
-    let Ok(Source::Video(Input::File(spool))) = fetch::fetch(&api, &file).await else {
+    let source = fetch::fetch(&api, &file).await.unwrap();
+    assert_eq!(all(source.clone()).await, body);
+    let Source::Video(Input::Coming(film)) = source else {
         panic!("no video")
     };
+    let spool = film.spool().unwrap();
+    drop(film);
     let path = spool.path().to_path_buf();
     assert_eq!(std::fs::read(&path).unwrap(), body);
     #[cfg(unix)]

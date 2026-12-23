@@ -7,18 +7,21 @@
 //! it has no decoder for, such as HEVC, is tried with the system's FFmpeg
 //! when there is one, and is otherwise offered as a file to download.
 use super::{command, command_at, input::Input, programs};
-use crate::voice::audio::{
-    player::{Feed, Route, UNREADABLE},
-    sound::{Each, Pair},
+use crate::{
+    media::incoming::Halt,
+    voice::audio::{
+        player::{Feed, Route, UNREADABLE},
+        sound::{Each, Pair},
+    },
 };
 use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Child, Stdio},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
     },
     thread,
     time::{Duration, Instant},
@@ -82,11 +85,41 @@ impl std::fmt::Debug for Spool {
     }
 }
 
-/// A child process killed and reaped when its owner goes.
-struct Process(Option<Child>);
+/// A child process, killed and reaped when its owner goes. A thread may
+/// start it later, once it knows how, and does not once the owner went.
+struct Process(Arc<Later>);
+#[derive(Default)]
+struct Later(Mutex<(bool, Option<Child>)>);
+type Pipes = (Option<ChildStdin>, ChildStdout, ChildStderr);
+impl Process {
+    fn of(child: Child) -> Self {
+        Self(Arc::new(Later(Mutex::new((false, Some(child))))))
+    }
+}
+impl Later {
+    /// None when the owner is gone.
+    fn start(&self, mut cmd: Command) -> ResultWire<Option<Pipes>> {
+        let mut state = self.0.lock().unwrap();
+        let (gone, child) = &mut *state;
+        if *gone {
+            return Ok(None);
+        }
+        let child = child.insert(cmd.spawn().map_err(|_| super::ERROR)?);
+        Ok(Some((
+            child.stdin.take(),
+            child.stdout.take().ok_or(super::ERROR)?,
+            child.stderr.take().ok_or(super::ERROR)?,
+        )))
+    }
+}
 impl Drop for Process {
     fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
+        let child = {
+            let mut state = self.0.0.lock().unwrap();
+            state.0 = true;
+            state.1.take()
+        };
+        if let Some(mut child) = child {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -118,27 +151,59 @@ impl Clock {
     }
 }
 
+/// What FFmpeg said of a file.
+#[derive(Default)]
+struct Said {
+    length: Mutex<Option<f64>>,
+    /// It has no decoder for the file, or does not know its container.
+    refused: AtomicBool,
+    /// The first of the two, which no more of the file would change.
+    undecoded: AtomicBool,
+}
+impl Said {
+    fn hear(&self, line: &str) {
+        if let Some(seconds) = length(line) {
+            self.length.lock().unwrap().get_or_insert(seconds);
+        }
+        if refusal(line) {
+            self.refused.store(true, Ordering::Release);
+        }
+        if undecoded(line) {
+            self.undecoded.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// How far the pictures and the sound of a file still on its way may come
+/// apart before one waits for the other.
+const APART: f64 = 0.2;
+
 pub struct Player {
-    // The processes go before the file they read.
-    _pictures_process: Process,
+    // The process goes before the file it reads.
+    _process: Process,
     pictures: Receiver<Picture>,
     sound: Option<Feed>,
     sound_done: bool,
+    /// Ends the waits for a file still on its way.
+    _halt: Option<Halt>,
     /// Kept until the processes are gone.
     file: Input,
+    /// FFmpeg got the file before all of it was here. What it cannot play so
+    /// is played once it is whole.
+    early: bool,
     clock: Clock,
     paused: bool,
+    /// The pictures wait for the network, and the sound with them.
+    stalled: bool,
     /// The next picture, read early and held until its time.
     next: Option<Picture>,
-    shown: usize,
+    /// When the picture on screen was due, once there is one.
+    shown: Option<f64>,
     pictures_done: bool,
     started: Instant,
-    duration: Arc<Mutex<Option<f64>>>,
+    said: Arc<Said>,
     /// The FFmpeg reading the file, then those left to try after it.
     programs: Vec<PathBuf>,
-    /// FFmpeg said it has no decoder for the file, or does not know its
-    /// container.
-    refused: Arc<AtomicBool>,
     from: f64,
     route: Option<Route>,
     /// The sound's level as `f32` bits, for the next FFmpeg.
@@ -160,114 +225,50 @@ impl Player {
         level: f32,
         programs: Vec<PathBuf>,
     ) -> ResultWire<Self> {
-        let opened = file.open(Some(from))?;
-        let mut cmd = command_at(programs.first().ok_or(super::ERROR)?);
-        cmd.stderr(Stdio::piped()).args([
-            // Info for the length line, which the error level leaves out.
-            "-loglevel",
-            "info",
-            "-nostats",
-            "-max_alloc",
-            "67108864",
-            "-max_pixels",
-            "8847360",
-            "-threads",
-            "2",
-        ]);
-        opened.name(&mut cmd);
-        cmd.args([
-            "-map",
-            "0:v:0",
-            "-an",
-            "-sn",
-            "-dn",
-            "-vf",
-            &format!(
-                "fps={RATE},scale=w='min({SIDE},iw)':h='min({SIDE},ih)':force_original_aspect_ratio=decrease"
-            ),
-            "-pix_fmt",
-            "rgba",
-            "-c:v",
-            "pam",
-            "-f",
-            "image2pipe",
-            "pipe:1",
-        ]);
-        let mut child = cmd.spawn().map_err(|_| super::ERROR)?;
-        let stdout = child.stdout.take().ok_or(super::ERROR)?;
-        let stderr = child.stderr.take().ok_or(super::ERROR)?;
-        let stdin = child.stdin.take();
-        let process = Process(Some(child));
-        opened.pour(stdin)?;
-        let duration = Arc::new(Mutex::new(None));
-        let refused = Arc::new(AtomicBool::new(false));
-        let (found, said) = (duration.clone(), refused.clone());
-        let log = thread::Builder::new()
-            .name("media-video-log".into())
-            .spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if let Some(seconds) = length(&line) {
-                        found.lock().unwrap().get_or_insert(seconds);
-                    }
-                    if refusal(&line) {
-                        said.store(true, Ordering::Release);
-                    }
-                }
-            })
-            .map_err(|_| super::ERROR)?;
+        let program = programs.first().ok_or(super::ERROR)?.clone();
+        let early = matches!(&file, Input::Coming(file) if !file.whole());
+        let (file, halt) = file.player();
+        let process = Process(Arc::default());
+        let said = Arc::new(Said::default());
         let (tx, pictures) = mpsc::sync_channel(3);
+        let (reads, later, hears) = (file.clone(), process.0.clone(), said.clone());
         thread::Builder::new()
             .name("media-video".into())
+            // Letting go of `tx` tells the end of the pictures, whatever it
+            // came to.
             .spawn(move || {
-                let mut reader = BufReader::new(stdout);
-                let mut n = 0usize;
-                while let Ok(Some((width, height, rgba))) = read_pam(&mut reader) {
-                    let at = from + n as f64 / RATE;
-                    n += 1;
-                    if tx
-                        .send(Picture {
-                            at,
-                            width,
-                            height,
-                            rgba,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                // The end of the pictures is told only once FFmpeg's last
-                // words are read, so a refusal is known by then. Closing
-                // the pipe first lets an FFmpeg still writing end.
-                drop(reader);
-                let _ = log.join();
-                drop(tx);
+                let _ = show(&program, reads, from, &later, hears, &tx);
             })
             .map_err(|_| super::ERROR)?;
         let sound = match route.clone() {
             Some(route) => {
                 let (programs, file) = (programs.clone(), file.clone());
-                Some(Feed::start(route, from, level, move |feed| {
+                let feed = Feed::start(route, from, level, move |feed| {
                     sound(&programs, &file, from, feed).map(drop)
-                })?)
+                })?;
+                // It is heard from the first picture on.
+                feed.pause(true);
+                Some(feed)
             }
             None => None,
         };
         Ok(Self {
-            _pictures_process: process,
+            _process: process,
             pictures,
             sound_done: sound.is_none(),
             sound,
+            _halt: halt,
             file,
+            early,
             clock: Clock::new(from),
             paused: false,
+            stalled: false,
             next: None,
-            shown: 0,
+            shown: None,
             pictures_done: false,
             started: Instant::now(),
-            duration,
+            said,
             programs,
-            refused,
             from,
             route,
             level: AtomicU32::new(level.to_bits()),
@@ -278,12 +279,15 @@ impl Player {
     }
     pub fn pause(&mut self, paused: bool) {
         self.paused = paused;
+        self.run();
+    }
+    /// Lets the clock and the sound go on, from the first picture and while
+    /// nothing holds them.
+    fn run(&mut self) {
+        let runs = self.shown.is_some() && !self.paused && !self.stalled;
+        self.clock.run(runs);
         if let Some(sound) = &self.sound {
-            sound.pause(paused)
-        }
-        // The clock waits for the first picture before it runs.
-        if paused || self.shown > 0 {
-            self.clock.run(!paused)
+            sound.pause(!runs)
         }
     }
     pub fn level(&self, level: f32) {
@@ -298,7 +302,11 @@ impl Player {
     }
     /// The length FFmpeg read from the file, once it has.
     pub fn duration(&self) -> Option<f64> {
-        *self.duration.lock().unwrap()
+        *self.said.length.lock().unwrap()
+    }
+    /// Whether it failed for want of the file rather than for what is in it.
+    pub(crate) fn lost(&self) -> bool {
+        matches!(&self.file, Input::Coming(file) if file.broke().is_some())
     }
     /// The newest picture due by now, when there is a new one. A paused
     /// player still shows the first picture after a seek.
@@ -315,18 +323,44 @@ impl Player {
                     }
                 }
             }
-            let first = self.shown == 0 && due.is_none();
+            let first = self.shown.is_none();
             let Some(p) = self.next.take_if(|p| first || p.at <= self.clock.now()) else {
                 break;
             };
-            if first && !self.paused {
+            self.shown = Some(p.at);
+            if first {
                 self.clock = Clock::new(p.at);
-                self.clock.run(true);
+                self.run();
             }
             due = Some(p);
-            self.shown += 1;
         }
+        self.keep_together(due.is_some());
         due
+    }
+    /// Holds the pictures and the sound of a file still on its way to each
+    /// other, since each waits for the network by itself. `came` says that
+    /// there was a new picture.
+    fn keep_together(&mut self, came: bool) {
+        let (Input::Coming(file), Some(shown)) = (&self.file, self.shown) else {
+            return;
+        };
+        if self.paused {
+            return;
+        }
+        let dry = !came && self.next.is_none() && !self.pictures_done;
+        if self.stalled || dry && file.waits() && self.clock.now() > shown + APART {
+            // The clock stands at the picture that is to come.
+            self.stalled = dry;
+            self.clock = Clock::new(shown + 1. / RATE);
+            self.run();
+        } else if let Some(sound) = &self.sound
+            && !self.sound_done
+            && sound.sounds()
+            && self.clock.now() > sound.position() + APART
+        {
+            self.clock = Clock::new(sound.position());
+            self.run();
+        }
     }
     /// Ended, or failed: a file that gives no picture, a sound route that
     /// fails, or a first picture that never comes. A file this FFmpeg has
@@ -341,38 +375,133 @@ impl Player {
                 None => {}
             }
         }
-        if self.shown == 0 {
-            if self.pictures_done {
-                if !self.refused.load(Ordering::Acquire) {
-                    return Some(Err(UNREADABLE));
-                }
-                let rest = self.programs.get(1..).unwrap_or_default().to_vec();
-                if rest.is_empty() {
-                    return Some(Err(UNSUPPORTED));
-                }
-                let next = Self::launch(
-                    self.file.clone(),
-                    self.from,
-                    self.route.clone(),
-                    f32::from_bits(self.level.load(Ordering::Relaxed)),
-                    rest,
-                );
-                let Ok(mut next) = next else {
-                    return Some(Err(UNSUPPORTED));
-                };
-                if self.paused {
-                    next.pause(true);
-                }
-                *self = next;
-                return None;
-            }
-            if self.started.elapsed() > FIRST {
-                return Some(Err(UNREADABLE));
-            }
+        // FFmpeg takes the last byte that came for the end of the file.
+        let out = self.pictures_done && self.next.is_none();
+        if let Input::Coming(file) = &self.file
+            && let Some(why) = file.broke()
+            && (out || self.sound.is_some() && self.sound_done)
+        {
+            return Some(Err(why));
+        }
+        if self.shown.is_some() {
+            return (out && self.sound_done).then_some(Ok(()));
+        }
+        if let Input::Coming(file) = &self.file
+            && file.waits()
+        {
+            self.started = Instant::now();
+        }
+        let late = self.started.elapsed() > FIRST;
+        if !self.pictures_done && !late {
             return None;
         }
-        (self.pictures_done && self.next.is_none() && self.sound_done).then_some(Ok(()))
+        let refused = self.pictures_done && self.said.refused.load(Ordering::Acquire);
+        let rest = self.programs.get(1..).unwrap_or_default().to_vec();
+        if refused && !rest.is_empty() {
+            return self.again(rest, UNSUPPORTED);
+        }
+        if let Input::Coming(file) = &self.file
+            && self.early
+            && !self.said.undecoded.load(Ordering::Acquire)
+        {
+            return if file.whole() {
+                self.again(programs(), UNREADABLE)
+            } else {
+                file.fault().map(Err)
+            };
+        }
+        Some(Err(if refused { UNSUPPORTED } else { UNREADABLE }))
     }
+    /// Starts anew from the same point.
+    fn again(&mut self, programs: Vec<PathBuf>, otherwise: &'static str) -> Option<ResultWire<()>> {
+        let level = f32::from_bits(self.level.load(Ordering::Relaxed));
+        let (file, route) = (self.file.clone(), self.route.clone());
+        let Ok(mut next) = Self::launch(file, self.from, route, level, programs) else {
+            return Some(Err(otherwise));
+        };
+        next.pause(self.paused);
+        *self = next;
+        None
+    }
+}
+
+/// Has `program` read the pictures of `file` from `from` seconds on, and
+/// hands them over until nobody takes them.
+fn show(
+    program: &Path,
+    file: Input,
+    from: f64,
+    process: &Later,
+    said: Arc<Said>,
+    to: &SyncSender<Picture>,
+) -> ResultWire<()> {
+    let opened = file.open(Some(from))?;
+    // The file on the disk goes with the player, not with this thread.
+    drop(file);
+    let mut cmd = command_at(program);
+    cmd.stderr(Stdio::piped()).args([
+        // Info for the length line, which the error level leaves out.
+        "-loglevel",
+        "info",
+        "-nostats",
+        "-max_alloc",
+        "67108864",
+        "-max_pixels",
+        "8847360",
+        "-threads",
+        "2",
+    ]);
+    opened.name(&mut cmd);
+    cmd.args([
+        "-map",
+        "0:v:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        &format!(
+            "fps={RATE},scale=w='min({SIDE},iw)':h='min({SIDE},ih)':force_original_aspect_ratio=decrease"
+        ),
+        "-pix_fmt",
+        "rgba",
+        "-c:v",
+        "pam",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ]);
+    let Some((stdin, stdout, stderr)) = process.start(cmd)? else {
+        return Ok(());
+    };
+    opened.pour(stdin)?;
+    let log = thread::Builder::new()
+        .name("media-video-log".into())
+        .spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                said.hear(&line);
+            }
+        })
+        .map_err(|_| super::ERROR)?;
+    let mut reader = BufReader::new(stdout);
+    let mut n = 0usize;
+    while let Ok(Some((width, height, rgba))) = read_pam(&mut reader) {
+        let at = from + n as f64 / RATE;
+        n += 1;
+        let picture = Picture {
+            at,
+            width,
+            height,
+            rgba,
+        };
+        if to.send(picture).is_err() {
+            break;
+        }
+    }
+    // FFmpeg's last words are read before the end is told, so a refusal is
+    // known by then. Closing the pipe first lets an FFmpeg still writing end.
+    drop(reader);
+    let _ = log.join();
+    Ok(())
 }
 
 /// The pictures of the video at `path`, [`RATE`] a second and at most `side`
@@ -414,7 +543,7 @@ pub(crate) fn turns(path: &Path, side: u32, mut each: impl FnMut(u32, u32, Vec<u
             continue;
         };
         let out = child.stdout.take();
-        let _process = Process(Some(child));
+        let _process = Process::of(child);
         let Some(mut out) = out.map(BufReader::new) else {
             continue;
         };
@@ -491,7 +620,7 @@ fn describe_with(
     let mut child = cmd.spawn().ok()?;
     let mut stdout = BufReader::new(child.stdout.take()?);
     let stderr = BufReader::new(child.stderr.take()?);
-    let process = Process(Some(child));
+    let process = Process::of(child);
     let (tx, done) = mpsc::channel();
     let log = thread::spawn(move || {
         let (mut seconds, mut size) = (None, None);
@@ -579,7 +708,7 @@ fn sound(programs: &[PathBuf], file: &Input, from: f64, feed: Take) -> ResultWir
         let mut out = child.stdout.take().ok_or(super::ERROR)?;
         let stderr = child.stderr.take().ok_or(super::ERROR)?;
         let stdin = child.stdin.take();
-        let process = Process(Some(child));
+        let process = Process::of(child);
         opened.pour(stdin)?;
         let refused = Arc::new(AtomicBool::new(false));
         let said = refused.clone();
@@ -643,9 +772,12 @@ fn samples_of(out: &mut impl Read, feed: Take) -> ResultWire<bool> {
 /// know the file's container, in the words of FFmpeg 6.1 and later and of
 /// the releases before.
 fn refusal(line: &str) -> bool {
+    undecoded(line) || (line.contains("Error opening input") && line.contains("Invalid data found"))
+}
+/// The first of the two alone.
+fn undecoded(line: &str) -> bool {
     line.contains("no decoder found for")
         || (line.contains("Decoder (codec") && line.contains("not found"))
-        || (line.contains("Error opening input") && line.contains("Invalid data found"))
 }
 
 /// `Duration: 00:01:02.50` in FFmpeg's description of its input.
@@ -736,6 +868,9 @@ pub fn synthetic(dir: &Path, seconds: u32) -> ResultWire<PathBuf> {
     status.success().then_some(path).ok_or(super::ERROR)
 }
 
+/// The tests of whole films, which need FFmpeg.
+#[cfg(test)]
+mod films;
 #[cfg(test)]
 mod tests {
     use super::*;
