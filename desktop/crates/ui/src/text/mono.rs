@@ -127,7 +127,7 @@ fn stand(surface: &Surface, y: impl Into<LineBox>, size: u32) -> Stand {
     y.into().stand_fixed(
         size,
         surface.scale(),
-        surface.text_nudge().1,
+        surface.nudge().1,
         (face.ascent, face.descent),
     )
 }
@@ -153,9 +153,7 @@ pub fn draw_beside(
     size: u32,
     color: Color,
 ) {
-    let at = y
-        .into()
-        .stand(size, surface.scale(), surface.text_nudge().1);
+    let at = y.into().stand(size, surface.scale(), surface.nudge().1);
     ink(surface, x, at, text, (size, 0, Cut::Code), color)
 }
 fn ink(

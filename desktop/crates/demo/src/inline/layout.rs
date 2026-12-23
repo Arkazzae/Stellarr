@@ -79,7 +79,7 @@ impl Set {
         let leading = (100 * self.leading + 32) >> 6;
         let line = self.face.line_below(leading, base - self.base, 0);
         // Half a pixel and more would be another pixel at 100 %.
-        line.lowered(rest.clamp(-32, 31)).on_pixels()
+        line.lowered(rest.clamp(-32, 31))
     }
     /// How far over the baseline a server emoji starts.
     pub fn emoji_top(&self) -> i32 {

@@ -255,14 +255,9 @@ impl Surface {
         out
     }
 
-    /// How far [Surface::nudged] moves the text that is drawn now. At 200 %
-    /// it stays on whole pixels of ours.
-    pub(crate) fn text_nudge(&self) -> (f64, f64) {
-        if self.scale.fract() == 0. {
-            (0., 0.)
-        } else {
-            self.nudge
-        }
+    /// How far [Surface::nudged] moves what is drawn now.
+    pub(crate) fn nudge(&self) -> (f64, f64) {
+        self.nudge
     }
 
     /// A logical length, such as a radius or a blur, in device pixels.

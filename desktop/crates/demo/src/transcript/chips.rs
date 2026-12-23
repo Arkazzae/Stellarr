@@ -167,7 +167,7 @@ impl ChatScene {
                 }
                 let color = if mine { INK } else { BODY };
                 let pen = (i64::from(x + 5) << 6) + glyph(emoji);
-                let line = LineBox::centred(12, y, CHIP).on_pixels();
+                let line = LineBox::centred(12, y, CHIP);
                 view::reaction_face().draw_run(s, pen, line, &count.to_string(), color);
             });
         }

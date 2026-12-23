@@ -307,7 +307,7 @@ impl ChatScene {
             let mark = initials(self.author_of(row));
             let face = Face::new(13, 600);
             let left = x + (40 - face.width(&mark) as i32) / 2;
-            let line = face.line_in(1300, y, 40).on_pixels();
+            let line = face.line_in(1300, y, 40);
             face.draw(s, left, line, &mark, ON_BRAND);
         }
     }
@@ -452,7 +452,7 @@ impl ChatScene {
             let top = y + msg.head(style) as i32 + 2;
             stellarr_ui::icons::draw(s, "pin", x, top + 5, 12, LILAC);
             // On the baseline of the line's own 15 px, 2.2 px down.
-            let line = LineBox::centred(11, top, 22).on_pixels();
+            let line = LineBox::centred(11, top, 22);
             draw(s, x + 16, line, web!("message.pinned"), 11, LILAC);
         }
         if msg.edit.is_some() && front.thread() {
@@ -508,7 +508,7 @@ impl ChatScene {
         };
         let author = shell::ellipsize_face(author, name, span);
         // `.msg-head` sets its items on one baseline, the name's.
-        let line = name.line(top, 24).on_pixels();
+        let line = name.line(top, 24);
         name.draw(s, x, line, &author, ink);
         if spot == Some(Spot::Name(i)) {
             // Chrome's underline: a tenth of the 15 px, one under the

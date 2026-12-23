@@ -157,8 +157,7 @@ impl<'a> Front<'a> {
     ///
     /// A block of messages is a box of its own on the page, which starts on a
     /// whole device pixel, and all in it is laid out from there; so are a day
-    /// heading and the unread line. At 100 and 200 %, where a pixel is a
-    /// whole number of the display's, the rows stay on ours.
+    /// heading and the unread line. At 100 % all stands on the pixels.
     pub(crate) fn nudge(&self, scale: f32, i: usize, rest: i32) -> (f64, f64) {
         let head = (0..=i.min(self.messages.len())).rev();
         let mut head = head.filter(|&j| self.messages.get(j).is_none_or(|row| !row.grouped));
@@ -177,7 +176,7 @@ impl<'a> Front<'a> {
         i: usize,
         rest: i32,
     ) -> (f64, f64) {
-        if scale.fract() == 0. {
+        if scale == 1. {
             return (0., 0.);
         }
         let (rows, scale) = (self.timeline, f64::from(scale));

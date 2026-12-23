@@ -1788,7 +1788,7 @@ fn messages_stand_on_the_browsers_device_pixels() {
     sync(&mut c, &rows);
     let front = c.channel_front();
     let foot = f64::from(front.view.y + front.view.height as i32);
-    for scale in [1.25f32, 1.5, 1.75] {
+    for scale in [1.25f32, 1.5, 1.75, 2.] {
         let mut s = Surface::scaled(1280, 800, scale);
         c.draw(&mut s);
         // The first and the last row of pixels anything is drawn on in `r`.

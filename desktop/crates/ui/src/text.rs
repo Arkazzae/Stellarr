@@ -314,8 +314,6 @@ enum Laid {
         y: i32,
         below: i32,
         ruled: bool,
-        /// Whether it stands on whole pixels of ours at 200 % too.
-        whole: bool,
     },
 }
 impl From<i32> for LineBox {
@@ -344,21 +342,12 @@ impl LineBox {
             y,
             below: 100 * height as i32 - line as i32 - 100,
             ruled: true,
-            whole: false,
         })
     }
     /// The same line in a box that begins `rest` 64ths of a pixel lower.
     pub const fn lowered(mut self, rest: i32) -> Self {
         if let Laid::Web { below, .. } = &mut self.0 {
             *below += rest * 25 / 8;
-        }
-        self
-    }
-    /// The same line, whose text stays where [centred] puts it wherever a
-    /// pixel is a whole number of the display's: at 200 % as at 100.
-    pub const fn on_pixels(mut self) -> Self {
-        if let Laid::Web { whole, .. } = &mut self.0 {
-            *whole = true;
         }
         self
     }
@@ -374,7 +363,6 @@ impl LineBox {
             y,
             below,
             ruled: false,
-            whole: false,
         })
     }
     /// The top of the box size + 4 px tall that stands nearest to text of
@@ -387,7 +375,7 @@ impl LineBox {
     /// Where text of `size` px stands at `scale` on a surface nudged `by`
     /// device pixels down.
     fn stand(self, size: u32, scale: f32, by: f64) -> Stand {
-        let (half, line, top, below, ruled, whole) = match self.0 {
+        let (half, line, top, below, ruled) = match self.0 {
             Laid::Whole(y) => {
                 let nudge = device::row(y, size, scale.into(), by);
                 let nudge = (nudge - device::row(y, size, scale.into(), 0.)) as i32;
@@ -399,13 +387,12 @@ impl LineBox {
                 y,
                 below,
                 ruled,
-                whole,
-            } => (half, line, y, below, ruled, whole),
+            } => (half, line, y, below, ruled),
         };
         let over = (line as i32 - 100 * (ascent_of(half) + descent_of(half))).div_euclid(200);
         let row = top + (below + 100).div_euclid(200) + over + ascent_of(half);
         let y = row - baseline(size);
-        if scale == 1. || whole && scale.fract() == 0. {
+        if scale == 1. {
             return Stand { y, nudge: 0 };
         }
         // Chrome rounds the ascent of 1 em and the descent of 0.26 em at the
@@ -1316,7 +1303,7 @@ pub fn draw_run(
 /// follows the advances instead of whole-pixel rounding.
 fn draw_with(surface: &mut Surface, x: i64, line: LineBox, value: &str, font: Font, color: Color) {
     let color = surface.resolve(color);
-    let at = line.stand(font.size, surface.scale(), surface.text_nudge().1);
+    let at = line.stand(font.size, surface.scale(), surface.nudge().1);
     let cut = font.cut;
     let x = nudged_pen(surface, x);
     let mut pen = x;
@@ -1380,7 +1367,7 @@ fn draw_with(surface: &mut Surface, x: i64, line: LineBox, value: &str, font: Fo
 
 /// The pen `x`, in 1/64 pixels, as far right as `surface` is nudged.
 fn nudged_pen(surface: &Surface, x: i64) -> i64 {
-    match surface.text_nudge().0 {
+    match surface.nudge().0 {
         0. => x,
         by => x.saturating_add((64. * by / f64::from(surface.scale())).round() as i64),
     }
