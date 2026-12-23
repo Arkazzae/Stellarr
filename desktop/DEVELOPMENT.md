@@ -85,6 +85,7 @@ The tests use generated media and simulated authenticators. Before a release, tr
 - a microphone, speakers and a camera, changing each during a call, echo, and unplugging one in use;
 - screen sharing with the system's sound: WASAPI on Windows, the portal with PipeWire on Wayland, and X11;
 - a call with a web client, with several cameras and an encrypted conversation;
+- the talk key and the mutes while another program is in front: a full-screen game, a program run as administrator on Windows, the permission on macOS, the questions of KDE, GNOME and Hyprland on Wayland, and a key let go of while the computer sleeps;
 - notifications, their sound, and a click on one whose channel is gone;
 - signing in with a real identity provider and with a real security key;
 - starting with the system, and an AppImage that has moved since that was turned on;
@@ -116,7 +117,7 @@ One [worker](crates/client/src/worker.rs) owns the session, the connection to th
 - **Channels:** [transcript](crates/demo/src/transcript.rs) draws a message, [composer](crates/demo/src/composer.rs) the message box, [reading](crates/demo/src/reading.rs) keeps the unread line and the jumps, and [outgoing](crates/demo/src/outgoing.rs) your own messages on their way. The rail is in [navigation](crates/demo/src/shell/navigation.rs).
 - **Direct messages:** [social](crates/demo/src/social.rs) in the scene, [social](crates/client/src/social.rs) and [e2ee](crates/client/src/e2ee.rs) in the client.
 - **Settings and administration:** [settings_frame](crates/demo/src/settings_frame.rs) is the frame all settings share, [appearance](crates/demo/src/appearance.rs) holds the user's panes and [sheet](crates/demo/src/chat_ops/sheet.rs) the server's and the channels'. Requests go through [chat_ops](crates/client/src/chat_ops.rs).
-- **Calls:** [voice](crates/client/src/voice/mod.rs) holds the call, [peer](crates/client/src/voice/peer.rs) its connection, [sframe](crates/client/src/voice/sframe.rs) its encryption, and [media](crates/demo/src/shell/media.rs) draws the room and the dock.
+- **Calls:** [voice](crates/client/src/voice/mod.rs) holds the call, [peer](crates/client/src/voice/peer.rs) its connection, [sframe](crates/client/src/voice/sframe.rs) its encryption, and [media](crates/demo/src/shell/media.rs) draws the room and the dock. Its keys in other programs are heard by [outside](crates/app/src/outside.rs), which asks the [keyboard](crates/client/src/keyboard.rs) or the desktop's portal.
 - **Faces and server icons:** [faces](crates/demo/src/images/faces.rs) scales them to the display's pixels, once for each size. Lists hold 64 px files. A face drawn larger than that is fetched at 128 or 256 px when it is first drawn so, and the small one stands in until it comes.
 
 ## Generated files

@@ -372,6 +372,8 @@ Unlock the conversation before calling or answering. A call starts with the conv
 
 Change them under **Skróty klawiszowe**, and the talk key also in **Głos i wideo**. The talk key may be a single key; while a text field has the keyboard, a single key types as usual instead. It works whatever is open, except in a field for a password, a code or another secret. The microphone, sound, camera and leaving shortcuts work from the moment you join, whatever the window shows. Ctrl+Shift+X and Ctrl+Shift+U are fixed.
 
+To use the talk key while another program is in front, such as a game, look at **Poza oknem Stellarr** under **Skróty klawiszowe**. On Windows and on Linux with X11 it is on from the start. On macOS and Wayland turn it on there, and the system asks you first. A second switch does the same for muting the microphone and the sound; leave it off if another program you use has Ctrl+Shift+M or Ctrl+Shift+E. Choose a talk key you do not type with, such as F8: during a call, every use of it in another program opens the microphone. Stellarr checks only these keys, only during a call, and does not record what you type. What each system lets it do is in [voice and video](media.md#shortcuts-in-other-programs).
+
 ### What video needs
 
 Video runs the FFmpeg the packages carry beside the app. See [video support](../packaging/README.md#video-support) for what it holds, how the client finds an FFmpeg and the capture drivers. Linux portal sharing also needs PipeWire and GStreamer. Media prefers UDP and can fall back to direct IPv4 ICE-TCP, then to the instance's TURN relay during setup. See [connection fallback](media.md#connection-fallback).
@@ -392,7 +394,7 @@ Choose the gear beside your account at the bottom of either rail. The panes stan
 - **Powiadomienia** shows a table of what reaches you and lists your muted channels under **Wyciszone kanały**, each with **Wyłącz wyciszenie**. See [notifications](notifications.md).
 - **Dźwięki** sets your own join sound, which **Posłuchaj** plays, the sounds of people joining and leaving, and the soundboard volume.
 - **Głos i wideo** works in a call and outside one: the microphone, speakers and camera, voice activity or push to talk with its key, sensitivity, gain, gate, noise reduction, echo, automatic gain, quality, the playback profile and equaliser, and **Przywróć domyślne**. Its checks show the microphone's level, play a test sound and show the camera's picture; the microphone and the camera close when you leave the pane, hide the window or join a call.
-- **Skróty klawiszowe** records a call's shortcuts: select a shortcut's keys and press the new ones. Escape keeps the old ones and Backspace clears them.
+- **Skróty klawiszowe** records a call's shortcuts: select a shortcut's keys and press the new ones. Escape keeps the old ones and Backspace clears them. **Poza oknem Stellarr** sets which of them [work in other programs](#shortcuts).
 - **Zaawansowane** sets whether the app starts with the system; this applies to the installation, not the account. On macOS it works once the app is in **Applications**. **Tryb dewelopera** adds **Kopiuj identyfikator** to menus. **O aplikacji** says the app's version and where its log is, and **Zapisz logi…** saves [one file to send](#errors-and-the-log) when something does not work.
 
 The avatar can be up to 4 MiB and the banner up to 8 MiB. A banner, and an avatar sent with **Zachowaj oryginalną animację**, keep the original file, so strip location data before uploading.

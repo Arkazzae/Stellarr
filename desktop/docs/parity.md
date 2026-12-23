@@ -182,7 +182,7 @@ Known differences:
 - A camera that is already on is never opened a second time. Choosing it by its name, or the system's when that is the one in use, changes nothing in the picture, and another preset closes and opens the same camera, so the picture stops for a moment.
 - After a moderator moves the call into a channel this device has not heard of yet, the dock stays without a name, so that you can hang up. The web hides it until the channel is known.
 - The share of a screen starts from a question with the source and the sound, where the browser shows its own.
-- A call does not appear in the system's media controls.
+- The talk key, and with a second switch the two mutes, can [work while another program is in front](media.md#shortcuts-in-other-programs), which a browser lets no page do. The box **Poza oknem Stellarr** for them is the app's own.
 - **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus.
 - **Otwórz w osobnym oknie** moves the stage into a second window of the same app, where the web opens a second client that takes the call over. The button hides while you are in an activity of the call. On Wayland the app cannot bring that window to the front, only ask for attention.
 - Received pictures are read every 20 ms, so a 60 fps stream shows at most 50 a second. A VP9 stream that changes size between key frames is scaled until the next one.
