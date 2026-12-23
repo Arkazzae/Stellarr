@@ -116,6 +116,11 @@ impl Mode {
     pub fn compressed(&self) -> bool {
         self.format == "mjpeg"
     }
+    /// Pictures a second for a preset: its own, or the most it has.
+    pub fn rate(&self, p: Profile) -> f32 {
+        let most = p.fps as f32;
+        self.fps.map_or(most, |fps| fps.min(most))
+    }
 }
 
 /// The mode a camera opens in for a preset, as a browser picks one for the

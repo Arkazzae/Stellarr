@@ -350,8 +350,9 @@ impl Capture {
     pub fn changed(&self) -> Option<ResultWire<()>> {
         self.shared.changed.lock().unwrap().take()
     }
-    /// Sends from now on by `plan`. A new preset size or rate reopens the
-    /// device; a new bitrate or codec only restarts the encoders.
+    /// Sends from now on by `plan`. A preset that asks for more than the
+    /// pictures are reopens the device; anything else only restarts the
+    /// encoders.
     pub fn retune(&mut self, plan: Plan) {
         if plan != self.plan {
             // Listing a camera's modes and opening it again may take longer
@@ -542,8 +543,17 @@ struct Frames {
     height: u32,
     /// The preset the source was opened for.
     main: Profile,
-    /// The camera they come from, by the name it was opened with.
-    device: Option<String>,
+    /// The camera they come from.
+    device: Option<Device>,
+}
+/// A camera as it was opened.
+#[derive(Clone)]
+struct Device {
+    name: String,
+    /// What it lists, and the one of those it is in: none when that was left
+    /// to its driver, or to the system.
+    modes: Vec<profile::Mode>,
+    mode: Option<profile::Mode>,
 }
 enum Origin {
     /// YUV4MPEG2 from FFmpeg, whose header gives the size, or, unframed,
@@ -594,6 +604,27 @@ impl Frames {
             main,
             device: None,
         }
+    }
+    /// Whether a camera's pictures do for the preset `p` as they are, so that
+    /// it need not close: they are as large and as many, and the encoders
+    /// make them smaller, or it would open in the same mode again.
+    fn serve(&self, p: Profile) -> bool {
+        let Some(device) = &self.device else {
+            return false;
+        };
+        // The encoders go by the height alone.
+        let size = (self.width, self.height);
+        if scaled_width(size, height_for(p, Limit::default(), self.height)) > p.width {
+            return false;
+        }
+        let opened = self.main;
+        let covers = opened.width >= p.width && opened.height >= p.height && opened.fps >= p.fps;
+        let same = |mode: &profile::Mode| {
+            profile::choose(&device.modes, p) == Some(mode)
+                && (mode.width, mode.height) == size
+                && mode.rate(opened) >= mode.rate(p)
+        };
+        covers || device.mode.as_ref().is_some_and(same)
     }
     fn next(&mut self) -> Option<Arc<[u8]>> {
         let (reader, framed) = match &mut self.origin {
@@ -810,7 +841,11 @@ impl Opener {
                 let mut cmd = command()?;
                 cmd.args(["-re", "-f", "lavfi", "-i", &spec[0]]);
                 let mut frames = self.produce(cmd, p)?;
-                frames.device = Some(spec[0].clone());
+                frames.device = Some(Device {
+                    name: spec[0].clone(),
+                    modes: vec![],
+                    mode: None,
+                });
                 Ok(frames)
             }
             Input::Screen(input) => {
@@ -825,7 +860,7 @@ impl Opener {
             }
             Input::Camera(name) => {
                 let (name, modes) = find(name.as_deref(), None).ok_or(ERROR)?;
-                self.camera(name, &modes, p)
+                self.camera(&name, &modes, p)
             }
         }
     }
@@ -840,7 +875,7 @@ impl Opener {
                 if used == Some(name.as_str()) {
                     return Ok(None);
                 }
-                self.camera(name, &modes, p)?
+                self.camera(&name, &modes, p)?
             }
             #[cfg(test)]
             Input::Lavfi(spec) if used == Some(spec[0].as_str()) => return Ok(None),
@@ -853,26 +888,29 @@ impl Opener {
     /// The system hands the camera's pictures over itself, and chooses among
     /// its modes as it opens.
     #[cfg(target_os = "macos")]
-    fn camera(&self, name: String, _: &[profile::Mode], p: Profile) -> ResultWire<Frames> {
+    fn camera(&self, name: &str, _: &[profile::Mode], p: Profile) -> ResultWire<Frames> {
         let wanted = || !self.left() && !self.permit.revoked();
         if !permission::allowed(&permission::CAMERA, wanted) {
             return Err(CAMERA_DENIED);
         }
         let feed = Arc::default();
         self.hand(&feed)?;
-        let camera = mac::camera::open(&name, p, feed).inspect_err(|_| self.end())?;
+        let camera = mac::camera::open(name, p, feed).inspect_err(|_| self.end())?;
         let mut frames = Frames::fed(camera, p);
-        frames.device = Some(name);
+        frames.device = Some(Device {
+            name: name.to_owned(),
+            modes: vec![],
+            mode: None,
+        });
         Ok(frames)
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn camera(&self, name: String, modes: &[profile::Mode], p: Profile) -> ResultWire<Frames> {
+    fn camera(&self, name: &str, modes: &[profile::Mode], p: Profile) -> ResultWire<Frames> {
         let mut opened = None;
-        if !self.left()
-            && let Some(mode) = profile::choose(modes, p)
-        {
-            opened = self.produce(camera(&name, Some(mode), p)?, p).ok();
+        let mut mode = profile::choose(modes, p);
+        if !self.left() && mode.is_some() {
+            opened = self.produce(camera(name, mode, p)?, p).ok();
             if opened.is_none() {
                 self.end();
             }
@@ -881,9 +919,16 @@ impl Opener {
             Some(frames) => frames,
             None if self.left() => return Err(ERROR),
             // A mode the driver lists but will not open: its default.
-            None => self.produce(camera(&name, None, p)?, p)?,
+            None => {
+                mode = None;
+                self.produce(camera(name, None, p)?, p)?
+            }
         };
-        frames.device = Some(name);
+        frames.device = Some(Device {
+            name: name.to_owned(),
+            modes: modes.to_vec(),
+            mode: mode.cloned(),
+        });
         Ok(frames)
     }
 
@@ -974,6 +1019,8 @@ impl Job {
         // Another camera on its way, and the first picture of one that came.
         let mut swap: Option<Swap> = None;
         let mut first: Option<Arc<[u8]>> = None;
+        // The preset the camera would not open for.
+        let mut refused = None;
         loop {
             while let Ok(order) = self.inbox.try_recv() {
                 match order {
@@ -1002,7 +1049,8 @@ impl Job {
                         if let Some(old) = swap.take() {
                             self.permit.give_up(&old.given_up);
                         }
-                        swap = Some(self.swap(input, frames.device.clone()));
+                        let used = frames.device.as_ref().map(|d| d.name.clone());
+                        swap = Some(self.swap(input, used));
                     }
                 }
             }
@@ -1025,24 +1073,32 @@ impl Job {
                 }
             }
             // A portal's pictures keep the box it was opened with; only the
-            // encoders follow. While another camera is on its way, the new
-            // preset waits for whichever stays.
-            if frames.main != self.plan.main && !fixed && swap.is_none() {
+            // encoders follow, as they do where a camera's pictures will do.
+            // While another camera is on its way, the new preset waits for
+            // whichever stays.
+            if frames.main != self.plan.main
+                && refused != Some(self.plan.main)
+                && !fixed
+                && swap.is_none()
+                && !frames.serve(self.plan.main)
+            {
                 first = None;
-                for encoder in &mut encoders {
-                    self.retire(encoder);
-                }
                 self.permit.end_producer();
                 self.shared.opening.store(true, Ordering::Release);
+                let (device, before) = (frames.device.take(), frames.main);
                 // Let go of before it is opened anew.
                 drop(frames);
-                frames = match self.open(&input) {
+                frames = match self.anew(&input, device, before) {
                     Err(_) if self.gives_way => {
                         works = false;
                         self.instead(&mut input).map_err(|_| self.lost())?
                     }
                     frames => frames?,
                 };
+                refused = (frames.main != self.plan.main).then_some(self.plan.main);
+                if refused.is_some() {
+                    self.shared.change(Err(ERROR));
+                }
             }
             let Some(data) = first.take().or_else(|| frames.next()) else {
                 if self.permit.revoked() {
@@ -1198,6 +1254,25 @@ impl Job {
     /// Opens the device for the plan and reads the first header.
     fn open(&self, input: &Input) -> ResultWire<Frames> {
         self.opener(None).open(input, self.plan.main)
+    }
+
+    /// Opens the source anew for another preset. What is known of a camera
+    /// is not asked for again, as nobody sees a picture meanwhile. One that
+    /// does not open for the preset goes on as it did `before`, as the web
+    /// keeps the picture there was.
+    fn anew(&self, input: &Input, device: Option<Device>, before: Profile) -> ResultWire<Frames> {
+        let opener = self.opener(None);
+        let open = |p| match (input, &device) {
+            (Input::Camera(_), Some(it)) => opener.camera(&it.name, &it.modes, p),
+            _ => opener.open(input, p),
+        };
+        open(self.plan.main).or_else(|error| {
+            if device.is_none() || self.permit.revoked() {
+                return Err(error);
+            }
+            self.permit.end_producer();
+            open(before)
+        })
     }
 
     /// Starts an encoder for a layer: its writer feeds it pictures from
@@ -1504,7 +1579,7 @@ fn camera(name: &str, mode: Option<&profile::Mode>, p: Profile) -> ResultWire<Co
     let windows = cfg!(windows);
     cmd.args(["-f", if windows { "dshow" } else { "v4l2" }]);
     if let Some(mode) = mode {
-        let fps = mode.fps.map_or(p.fps as f32, |f| f.min(p.fps as f32));
+        let fps = mode.rate(p);
         match (windows, mode.compressed()) {
             (true, true) => cmd.args(["-vcodec", "mjpeg"]),
             (true, false) => cmd.args(["-pixel_format", &mode.format]),
@@ -1688,6 +1763,52 @@ mod tests {
             stream: 0,
         };
         (job, orders, packets)
+    }
+
+    #[test]
+    fn a_camera_closes_only_for_a_preset_that_needs_more_of_it() {
+        let mode = |width, height, fps| profile::Mode {
+            format: "mjpeg".into(),
+            width,
+            height,
+            fps,
+        };
+        // The sizes of a camera in the mode it opens in for one preset, and
+        // whether it goes on for another.
+        let goes_on = |modes: &[profile::Mode], from: usize, to: usize| {
+            let [from, to] = [from, to].map(|i| profile::CAMERA[i]);
+            let mut frames = Frames::fed(feed::Fed::handed(Arc::default()), from);
+            let mode = profile::choose(modes, from).cloned();
+            let size = mode.as_ref().map_or((640, 480), |m| (m.width, m.height));
+            (frames.width, frames.height) = feed::fit(from, size);
+            frames.device = Some(Device {
+                name: "a".into(),
+                modes: modes.to_vec(),
+                mode,
+            });
+            frames.serve(to)
+        };
+        let (balanced, economy, sharp) = (0, 1, 2);
+        let good = [
+            mode(640, 480, Some(30.)),
+            mode(1280, 720, Some(30.)),
+            mode(1920, 1080, Some(30.)),
+        ];
+        assert!(goes_on(&good, sharp, balanced) && goes_on(&good, balanced, economy));
+        assert!(!goes_on(&good, balanced, sharp) && !goes_on(&good, economy, balanced));
+        // It has nothing better, unless more pictures a second.
+        let small = [mode(640, 480, Some(30.))];
+        assert!(goes_on(&small, balanced, sharp) && !goes_on(&small, economy, sharp));
+        let slow = [mode(640, 480, Some(15.))];
+        assert!(goes_on(&slow, economy, sharp));
+        // In the same mode, but its pictures were made smaller.
+        let large = [mode(1920, 1080, Some(30.))];
+        assert!(!goes_on(&large, balanced, sharp) && goes_on(&large, sharp, economy));
+        // One opened as its driver chose is asked again.
+        assert!(!goes_on(&[], balanced, sharp) && goes_on(&[], balanced, economy));
+        // Pictures wider than the smaller box are taken anew to fit it.
+        let wide = [mode(1920, 800, Some(30.))];
+        assert!(!goes_on(&wide, sharp, economy));
     }
 
     #[test]
@@ -2116,19 +2237,27 @@ mod tests {
         });
         timed(&seen);
         assert!(seen.iter().all(|e| e.layer == Layer::Main));
-        // A new preset reopens the source at its size, without simulcast.
-        let economy = Plan {
-            main: profile::preset(Source::Camera, 1),
-            thumb: None,
-            codec: Codec::Vp8,
+        // A lower preset, here without simulcast, needs nothing else of the
+        // camera, and a higher one opens it anew.
+        let producer = || match &permit.children.lock().unwrap().producer {
+            Some(Producer::Program(child)) => child.id(),
+            _ => panic!("no producer"),
         };
+        let first = producer();
         capture.limit(Layer::Main, Limit::default());
-        capture.retune(economy);
-        let seen = follow(&mut capture, Duration::from_secs(10), |e| {
-            e.keyframe && size(Codec::Vp8, &e.data) == (854, 480)
-        });
-        timed(&seen);
-        assert!(!seen.last().unwrap().simulcast);
+        for (preset, wanted, same) in [(1, (854, 480), true), (2, (1920, 1080), false)] {
+            capture.retune(Plan {
+                main: profile::preset(Source::Camera, preset),
+                thumb: None,
+                codec: Codec::Vp8,
+            });
+            let seen = follow(&mut capture, Duration::from_secs(10), |e| {
+                e.keyframe && size(Codec::Vp8, &e.data) == wanted
+            });
+            timed(&seen);
+            assert!(!seen.last().unwrap().simulcast);
+            assert_eq!(producer() == first, same);
+        }
         for layer in [Layer::Main, Layer::Thumb] {
             let mine: Vec<u64> = times.iter().filter(|t| t.0 == layer).map(|t| t.1).collect();
             assert!(mine.windows(2).all(|w| w[0] < w[1]), "{layer:?} {mine:?}");
