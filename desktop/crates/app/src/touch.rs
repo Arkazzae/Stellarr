@@ -33,6 +33,11 @@ pub trait Glass {
     fn send(&mut self, event: Event);
     /// Asks the scene on the glass, which the sign-in form is not.
     fn ask(&mut self, question: &dyn Fn(&ChatScene) -> bool) -> bool;
+    /// Whether what lies at a place goes along with a finger whichever way it
+    /// moves.
+    fn grip(&mut self, x: i32, y: i32) -> bool {
+        self.ask(&|chat| chat.grip_under(x, y))
+    }
     /// Whether the pointer is over a field with words that two presses in a
     /// row take, on the sign-in form too.
     fn word(&mut self) -> bool;
@@ -95,6 +100,14 @@ impl Fingers {
     /// Whether what it came down on has to stay under it.
     pub fn busy(&self) -> bool {
         self.first.as_ref().is_some_and(|f| f.does != Does::Over)
+    }
+    /// Whether it is the finger with this id that is followed.
+    pub fn follows(&self, id: u64) -> bool {
+        self.first.as_ref().is_some_and(|f| f.id == id)
+    }
+    /// Where the finger that is followed landed.
+    pub fn landed(&self) -> Option<(f64, f64)> {
+        self.first.as_ref().map(|f| f.from)
     }
     /// When a finger will have held still for long enough.
     pub fn due(&self) -> Option<u64> {
@@ -352,7 +365,7 @@ fn slides(from: (f64, f64), glass: &mut dyn Glass) -> bool {
 /// `touch-action` has them on the web: `none` and `pan-y`.
 fn take(from: (f64, f64), sideways: bool, glass: &mut dyn Glass) -> bool {
     let (x, y) = whole(from);
-    let grip = glass.ask(&|chat| chat.grip_under(x, y));
+    let grip = glass.grip(x, y);
     if !grip && !sideways {
         return false;
     }

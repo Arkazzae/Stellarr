@@ -185,7 +185,7 @@ Known differences:
 - After a moderator moves the call into a channel this device has not heard of yet, the dock stays without a name, so that you can hang up. The web hides it until the channel is known.
 - The share of a screen starts from a question with the source and the sound, where the browser shows its own.
 - The talk key, and with a second switch the two mutes, can [work while another program is in front](media.md#shortcuts-in-other-programs), which a browser lets no page do. The box **Poza oknem Stellarr** for them is the app's own.
-- **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus.
+- **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and since a window there cannot place itself, a finger only pulls its right and bottom edges. Only on Windows does it open without taking the focus.
 - **Otwórz w osobnym oknie** moves the stage into a second window of the same app, where the web opens a second client that takes the call over. The button hides while you are in an activity of the call. On Wayland the app cannot bring that window to the front, only ask for attention.
 - A VP9 stream that changes size between key frames is scaled until the next one.
 - A screen shared through the Linux portal keeps the size it started with as its largest until the share starts again.
@@ -298,7 +298,7 @@ Known differences:
 
 - At 150 % long settings panes end 1 to 8 device pixels low and lines of messages stand 1 to 2 pixels high.
 - Windows' setting for lines per wheel notch is not read. The call's own window and picture in picture take a notch at once.
-- A finger in an activity's page acts as a mouse, and picture in picture cannot be moved by a finger.
+- A finger in an activity's page acts as a mouse.
 - A finger held on the words of a profile card selects nothing, where a browser selects the word.
 - Under 320 × 300 px the view's top left part shows, and a window past the GPU's largest texture shows the part that fits.
 

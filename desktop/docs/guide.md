@@ -329,7 +329,7 @@ The stage shows every participant and shared screen at once and scrolls when til
 
 - Select a person to give them the stage, with the others in a strip under it. **Siatka** returns to the grid.
 - **Oglądaj** watches a shared screen and gives it the stage; **Przestań oglądać** stops it. A watched screen plays its sound, with the sharer's volume over the picture, or says **Bez dźwięku** when it has none. Beside its name it shows who watches it.
-- **Obraz w obrazie** on a watched screen pins it in a small window over the others. **Otwórz w osobnym oknie** moves a channel call's stage and call bar into a window of their own, and closing it brings them back.
+- **Obraz w obrazie** on a watched screen pins it in a small window over the others, which you move by dragging it and resize by its edges. With a finger, tap it to see its close button. **Otwórz w osobnym oknie** moves a channel call's stage and call bar into a window of their own, and closing it brings them back.
 - The three dots on a person's tile open the same menu as a right click: their volume, **Bramka**, which mutes their voice between words, and **Odszumianie**, which cleans it of noise. They change only what you hear, and the app keeps them for each person and for your account.
 - A tile also shows the emoji of a sound its person plays from the soundboard. In an encrypted call it says when their sound or picture cannot be decrypted.
 

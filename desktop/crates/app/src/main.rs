@@ -4,6 +4,7 @@ mod accessibility;
 mod beat;
 mod blur;
 mod calm;
+mod carry;
 mod dock;
 mod drafts;
 mod fatal;
@@ -34,7 +35,7 @@ use std::{
 };
 use stellarr_client::{awake::Awake, journal};
 use stellarr_demo::{
-    Advance, ChatScene, Cursor, Edge, Event, Key, PIP_SIZE, POPOUT_SIZE, PipInput,
+    Advance, ChatScene, Cursor, Edge, Event, Key, PIP_LEAST, PIP_SIZE, POPOUT_SIZE, PipInput,
     accessibility::Snapshot,
 };
 use stellarr_ui::paint::Surface;
@@ -397,6 +398,10 @@ struct Win {
     canvas: Surface,
     input: input::Input,
     fingers: touch::Fingers,
+    /// The mouse in the picture in picture, in device pixels.
+    mouse: PhysicalPosition<f64>,
+    /// What holds the picture in picture where the system does not carry it.
+    carried: Option<carry::Carry>,
     drawable: bool,
     hidden: bool,
     sight: sight::Sight,
@@ -430,18 +435,26 @@ struct Shown<'a> {
     role: Role,
     now: u64,
     changed: bool,
+    /// What a press on the picture in picture took hold of.
+    held: Option<PipInput>,
 }
 impl touch::Glass for Shown<'_> {
     fn send(&mut self, event: Event) {
         self.changed |= match self.role {
             Role::Main => self.scene.event(event, self.now),
             Role::Popout => self.scene.popout_event(event, self.now),
-            // The system moves and sizes the window with a pointer only.
-            Role::Pip => self
-                .scene
-                .shortcut_scene()
-                .is_some_and(|chat| chat.pip_event(event) == PipInput::Redraw),
+            Role::Pip => {
+                let chat = self.scene.shortcut_scene();
+                let input = chat.map_or(PipInput::Nothing, |chat| chat.pip_event(event));
+                if matches!(input, PipInput::Move | PipInput::Resize(_)) {
+                    self.held = Some(input)
+                }
+                input == PipInput::Redraw
+            }
         };
+    }
+    fn grip(&mut self, x: i32, y: i32) -> bool {
+        self.role == Role::Pip || self.ask(&|chat| chat.grip_under(x, y))
     }
     fn ask(&mut self, question: &dyn Fn(&ChatScene) -> bool) -> bool {
         let Some(chat) = self.scene.shortcut_scene() else {
@@ -543,6 +556,8 @@ impl Win {
             canvas,
             input: Default::default(),
             fingers: Default::default(),
+            mouse: Default::default(),
+            carried: None,
             drawable: false,
             hidden: false,
             retry: None,
@@ -652,6 +667,31 @@ impl Win {
             self.sync_access(scene);
         }
         Ok(())
+    }
+
+    /// The followed finger on the picture in picture, which took hold of
+    /// what it `held` just now, goes on with it or lets go.
+    fn carry(&mut self, scene: &mut Session, t: &Touch, held: Option<PipInput>, now: u64) {
+        let edge = match held {
+            Some(PipInput::Resize(edge)) => Some(edge),
+            _ => None,
+        };
+        if held.is_some()
+            && let Some((x, y)) = self.fingers.landed()
+        {
+            let at = LogicalPosition::new(x, y).to_physical(self.scale());
+            self.carried = carry::Carry::new(&self.window, edge, at);
+        }
+        if let Some(carry) = &mut self.carried
+            && t.phase != TouchPhase::Cancelled
+            && carry.to(&self.window, t.location, now)
+            && let Err(err) = self.resize(scene)
+        {
+            journal::write(&format!("Could not resize the picture in picture: {err}"))
+        }
+        if !self.fingers.busy() {
+            self.carried = None
+        }
     }
 
     fn fullscreen(&mut self, full: bool) {
@@ -1151,7 +1191,9 @@ impl State {
             role,
             now,
             changed: false,
+            held: None,
         };
+        let followed = told.filter(|t| win.fingers.follows(t.id));
         match told {
             Some(t) => {
                 let scale = win.scale();
@@ -1159,7 +1201,12 @@ impl State {
             }
             None => win.fingers.hold(now, &mut shown),
         }
-        let (changed, busy) = (shown.changed, win.fingers.busy());
+        let (changed, busy, held) = (shown.changed, win.fingers.busy(), shown.held);
+        if let Some(t) = followed
+            && role == Role::Pip
+        {
+            win.carry(scene, t, held, now)
+        }
         if changed {
             self.redraw(Cause::Input);
         }
@@ -1183,7 +1230,8 @@ impl State {
     fn hold_fingers(&mut self) -> Option<u64> {
         let now = self.now();
         let mut next = None;
-        for role in [Role::Main, Role::Popout, Role::Pip] {
+        // Nothing comes of holding still on the picture in picture.
+        for role in [Role::Main, Role::Popout] {
             let due = |s: &mut Self| s.win(role).and_then(|win| win.fingers.due());
             if due(self).is_some_and(|at| at <= now) {
                 self.finger(role, None, now);
@@ -1328,6 +1376,9 @@ impl State {
             return Ok(());
         };
         win.adapter.process_event(&win.window, &event);
+        if let Some(carry) = &mut win.carried {
+            carry.hear(&event)
+        }
         match event {
             WindowEvent::Occluded(hidden) => {
                 win.hidden = hidden;
@@ -1388,9 +1439,20 @@ impl State {
                 }
             }
             _ => {
+                if let WindowEvent::CursorMoved { position, .. } = event {
+                    win.mouse = position;
+                    if let Some(carry) = &mut win.carried
+                        && carry.to(&win.window, position, now)
+                    {
+                        win.resize(&mut self.scene)?
+                    }
+                }
                 let Some(action) = win.input.translate(event, win.scale()) else {
                     return Ok(());
                 };
+                if matches!(action, Event::Up | Event::Blur) {
+                    win.carried = None
+                }
                 let Some(chat) = self.scene.shortcut_scene() else {
                     return Ok(());
                 };
@@ -1402,7 +1464,10 @@ impl State {
                         let _ = win.window.drag_window();
                     }
                     PipInput::Resize(edge) => {
-                        let _ = win.window.drag_resize_window(resize_edge(edge).0);
+                        let to = resize_edge(edge).0;
+                        if win.window.drag_resize_window(to).is_err() {
+                            win.carried = carry::Carry::new(&win.window, Some(edge), win.mouse)
+                        }
                     }
                 }
                 win.window.set_cursor(match chat.pip_edge() {
@@ -1638,7 +1703,7 @@ impl State {
             .with_active(false)
             .with_theme(self.look.frame())
             .with_inner_size(LogicalSize::new(w, h))
-            .with_min_inner_size(LogicalSize::new(160, 90));
+            .with_min_inner_size(LogicalSize::<u32>::from(PIP_LEAST));
         let Some(screen) = self
             .main
             .window

@@ -1807,7 +1807,7 @@ pub(crate) use media::{
     VEIL_HOT, ellipsize, ellipsize_face, link_words, noise_hint, noise_label, opus_ceiling,
     opus_hint, opus_label, video,
 };
-pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
+pub use media::{Edge, PIP_LEAST, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};
 pub(crate) use scroll_bar::{Bar, Scrolled, WIDTH as BAR, mark_in, pull, thumb_in};
 pub(crate) use turning::Turned;

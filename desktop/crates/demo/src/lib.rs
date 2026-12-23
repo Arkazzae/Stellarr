@@ -86,7 +86,7 @@ mod login;
 use editor::{Hand, band, line_on};
 use fixture::PEOPLE;
 pub use login::{Login, LoginAction};
-pub use shell::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
+pub use shell::{Edge, PIP_LEAST, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub use social::follow::Follow;
 use stellarr_ui::input::Focus;
 pub use stellarr_ui::input::{Cursor, Event, Far, Key, RawKey};

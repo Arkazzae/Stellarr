@@ -15,8 +15,12 @@ use stellarr_ui::icons::draw as icon;
 pub const POPOUT_SIZE: (u32, u32) = (1100, 760);
 /// A picture in picture starts at 16:9, as a browser's does.
 pub const PIP_SIZE: (u32, u32) = (400, 225);
-/// How far in from its edge an undecorated window resizes.
+/// The smallest one.
+pub const PIP_LEAST: (u32, u32) = (160, 90);
+/// How far in from its edge an undecorated window resizes, for a mouse and
+/// for a finger.
 const EDGE: i32 = 6;
+const EDGE_TOUCH: i32 = 24;
 const VEIL: Color = Color::rgba(9, 9, 11, 191);
 const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
 const ON_VEIL: Color = rgb(244, 244, 245);
@@ -80,6 +84,11 @@ impl Popout {
 #[derive(Default)]
 pub(crate) struct PipView {
     pointer: Option<(i32, i32)>,
+    /// Where a press began.
+    pressed: Option<(i32, i32)>,
+    /// A finger's tap brought the close button, which a mouse has while it is
+    /// over the picture.
+    tapped: bool,
     w: u32,
     h: u32,
 }
@@ -125,9 +134,9 @@ fn pip_close(w: u32) -> Rect {
     Rect::new(w as i32 - 40, 8, 32, 32)
 }
 
-fn edge(x: i32, y: i32, w: u32, h: u32) -> Option<Edge> {
-    let (n, s) = (y < EDGE, y >= h as i32 - EDGE);
-    let (west, east) = (x < EDGE, x >= w as i32 - EDGE);
+fn edge(x: i32, y: i32, w: u32, h: u32, reach: i32) -> Option<Edge> {
+    let (n, s) = (y < reach, y >= h as i32 - reach);
+    let (west, east) = (x < reach, x >= w as i32 - reach);
     Some(match (n, s, west, east) {
         (true, _, true, _) => Edge::NorthWest,
         (true, _, _, true) => Edge::NorthEast,
@@ -459,19 +468,29 @@ impl ChatScene {
                     DIM,
                 );
             }
-            if let Some((x, y)) = self.shell.pip.pointer {
+            let pip = &self.shell.pip;
+            if pip.pointer.is_some() || pip.tapped {
                 let b = pip_close(w);
-                s.rounded(b, 8, if b.contains(x, y) { VEIL_HOT } else { VEIL });
+                let hot = pip.pointer.is_some_and(|(x, y)| b.contains(x, y));
+                s.rounded(b, 8, if hot { VEIL_HOT } else { VEIL });
                 icon(s, "x", b.x + 8, b.y + 8, 16, ON_VEIL);
             }
         })
     }
     pub fn pip_event(&mut self, event: Event) -> PipInput {
+        let finger = self.shell.finger;
         let pip = &mut self.shell.pip;
         let (w, h) = (pip.w, pip.h);
+        let closes = |p: Option<(i32, i32)>| p.is_some_and(|(x, y)| pip_close(w).contains(x, y));
         match event {
             Event::Move(x, y) => {
                 let was = pip.pointer.replace((x, y));
+                if finger {
+                    // It goes on, so it is no tap.
+                    pip.pressed = None;
+                } else {
+                    pip.tapped = false;
+                }
                 let hot = |p: Option<(i32, i32)>| p.map(|(x, y)| pip_close(w).contains(x, y));
                 if hot(was) != hot(Some((x, y))) {
                     PipInput::Redraw
@@ -480,6 +499,7 @@ impl ChatScene {
                 }
             }
             Event::Leave | Event::Blur => {
+                pip.pressed = None;
                 if pip.pointer.take().is_some() {
                     PipInput::Redraw
                 } else {
@@ -490,11 +510,26 @@ impl ChatScene {
                 let Some((x, y)) = pip.pointer else {
                     return PipInput::Nothing;
                 };
-                if pip_close(w).contains(x, y) {
-                    self.unpin();
-                    return PipInput::Redraw;
+                pip.pressed = pip.pointer;
+                if closes(pip.pointer) && (pip.tapped || !finger) {
+                    return PipInput::Nothing;
                 }
-                edge(x, y, w, h).map_or(PipInput::Move, PipInput::Resize)
+                let reach = if finger { EDGE_TOUCH } else { EDGE };
+                edge(x, y, w, h, reach).map_or(PipInput::Move, PipInput::Resize)
+            }
+            // The button closes it where a press of it ends. A finger's tap
+            // brings the button, and another beside it takes it away.
+            Event::Up => {
+                let from = pip.pressed.take();
+                if closes(from) && closes(pip.pointer) && (pip.tapped || !finger) {
+                    self.unpin();
+                    PipInput::Redraw
+                } else if finger && from.is_some() {
+                    pip.tapped = !pip.tapped;
+                    PipInput::Redraw
+                } else {
+                    PipInput::Nothing
+                }
             }
             Event::Key(Key::Escape) => {
                 self.unpin();
@@ -507,7 +542,7 @@ impl ChatScene {
     pub fn pip_edge(&self) -> Option<Edge> {
         let pip = &self.shell.pip;
         let (x, y) = pip.pointer?;
-        edge(x, y, pip.w, pip.h)
+        edge(x, y, pip.w, pip.h, EDGE)
     }
     pub fn pip_hot(&self) -> bool {
         let pip = &self.shell.pip;
@@ -519,7 +554,8 @@ impl ChatScene {
         self.unpin();
     }
     fn unpin(&mut self) {
-        self.shell.pip.pointer = None;
+        let pip = &mut self.shell.pip;
+        (pip.pointer, pip.pressed, pip.tapped) = (None, None, false);
         if let Some(v) = self.voice.as_mut() {
             v.pin(None)
         }
@@ -907,6 +943,43 @@ mod tests {
     }
 
     #[test]
+    fn a_finger_brings_the_close_button_and_takes_hold_further_in() {
+        let mut scene = ChatScene::call_fixture(1280, 800, 3, false, true);
+        let (w, h) = PIP_SIZE;
+        scene.pip_resize(w, h);
+        scene.pointed_by_finger(true);
+        let tap = |scene: &mut ChatScene, (x, y)| {
+            for e in [Event::Move(x, y), Event::Down, Event::Up, Event::Leave] {
+                scene.pip_event(e);
+            }
+            (scene.windows().pip.is_some(), scene.shell.pip.tapped)
+        };
+        let button = (pip_close(w).x + 4, pip_close(w).y + 4);
+        // Nobody closes it by a button that does not show.
+        assert_eq!(tap(&mut scene, button), (true, true));
+        assert_eq!(tap(&mut scene, (200, 110)), (true, false));
+        // One that carries the window stays over the same place in it.
+        scene.pip_event(Event::Move(200, 110));
+        assert_eq!(scene.pip_event(Event::Down), PipInput::Move);
+        for e in [Event::Move(200, 110), Event::Up, Event::Leave] {
+            scene.pip_event(e);
+        }
+        assert!(!scene.shell.pip.tapped);
+        // Its edges are wider than a mouse's.
+        for (finger, takes) in [
+            (true, PipInput::Resize(Edge::East)),
+            (false, PipInput::Move),
+        ] {
+            scene.pointed_by_finger(finger);
+            scene.pip_event(Event::Move(w as i32 - 20, 110));
+            assert_eq!(scene.pip_event(Event::Down), takes);
+        }
+        scene.pointed_by_finger(true);
+        assert_eq!(tap(&mut scene, (200, 110)), (true, true));
+        assert_eq!(tap(&mut scene, button), (false, false));
+    }
+
+    #[test]
     fn voice_pip_pins_the_focused_screen_and_goes_with_it() {
         let mut scene = call(3);
         feed(&mut scene);
@@ -946,7 +1019,9 @@ mod tests {
         let close = pip_close(w);
         scene.pip_event(Event::Move(close.x + 4, close.y + 4));
         assert!(scene.pip_hot());
-        assert_eq!(scene.pip_event(Event::Down), PipInput::Redraw);
+        assert_eq!(scene.pip_event(Event::Down), PipInput::Nothing);
+        assert!(scene.windows().pip.is_some());
+        assert_eq!(scene.pip_event(Event::Up), PipInput::Redraw);
         assert!(scene.windows().pip.is_none());
         // The button takes it back too, and so does no longer watching.
         scene.media_action(Pip);
