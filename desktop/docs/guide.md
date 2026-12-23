@@ -475,7 +475,7 @@ The app looks half a minute after it starts and every six hours, on GitHub, wher
 
 ## Errors and the log
 
-If the connection stops on an error inside the app, the account screens say **Połączenie przerwał błąd aplikacji** and offer **Połącz ponownie**. It reconnects to the same server with the session kept on this device, or asks the server what it offers. **Zmień** at the foot goes back to the address. If the app itself has to stop, a dialog says why and names the log. On Linux the dialog needs zenity; without it the reason goes only to the log and the standard error.
+If the connection stops on an error inside the app, the account screens say **Połączenie przerwał błąd aplikacji** and offer **Połącz ponownie**. It reconnects to the same server with the session kept on this device, or asks the server what it offers. **Zmień** at the foot goes back to the address. If the app itself has to stop, a dialog says why and names the log. On Linux the dialog comes from zenity or KDialog, or is drawn by the app where neither is installed. Only a Wayland session with no X server then goes without; the reason is in the log and on the standard error.
 
 The log is `%LOCALAPPDATA%\stellarr\logs\stellarr.log` on Windows and `$XDG_STATE_HOME/stellarr/stellarr.log` on Linux, by default under `~/.local/state/stellarr/`. On macOS it is `~/Library/Logs/stellarr/stellarr.log`. Past 1 MiB it moves to `stellarr.old.log` and a new one starts.
 

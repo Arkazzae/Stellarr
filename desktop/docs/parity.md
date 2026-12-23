@@ -308,7 +308,7 @@ Saved files go to the system's downloads folder, three at a time, with the progr
 
 Known differences:
 
-- On Linux the dialog about a stop needs zenity.
+- On Linux the dialog about a stop comes from zenity or KDialog. Without both the app draws a plain window of its own, which a screen reader does not read. A Wayland session with no X server gets no dialog then, only the log and the standard error.
 
 ## Install and updates
 

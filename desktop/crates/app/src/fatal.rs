@@ -4,6 +4,10 @@
 use crate::journal;
 use std::{error::Error, panic::PanicHookInfo, path::Path};
 use stellarr_client::tr;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::dialog;
 
 /// Puts every panic in the log: its thread and place. The message goes in
 /// only when it is a fixed sentence, since a formatted one can carry what
@@ -98,15 +102,9 @@ pub fn report(
     dialog("Stellarr", &text)
 }
 
-/// The system's own message box: Windows' and macOS' own, or zenity on Linux
-/// when it is installed. Without one the log and the standard error stay.
+/// The system's own message box.
+#[cfg(not(target_os = "linux"))]
 pub fn dialog(title: &str, text: &str) {
-    // zenity reads its text as Pango markup.
-    #[cfg(target_os = "linux")]
-    let text = &text
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
     let _ = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title(title)
