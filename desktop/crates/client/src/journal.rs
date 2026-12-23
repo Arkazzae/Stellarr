@@ -10,7 +10,7 @@ mod scrub;
 
 use limit::{Admit, Limits};
 pub use report::save;
-pub use scrub::{hide, place, scrub};
+pub use scrub::{SERVER, hide, place, scrub};
 use std::{
     collections::BTreeMap,
     ffi::OsString,

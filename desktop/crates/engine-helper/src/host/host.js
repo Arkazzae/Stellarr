@@ -34,18 +34,25 @@ const waiting = [];
 window.__stellarrHost = { deliver: message => waiting.push(message) };
 
 const config = await bridge({ kind: "hello" });
-const nonce = crypto.randomUUID();
 const target = new URL(config.src);
-target.hash = "stellarr=" + nonce;
+// An activity on the instance's address has an opaque origin, so a word that
+// only its page was given tells it from others. One with an origin of its own
+// is known by that, also when its page loads again and connects anew.
+const own = config.own === true;
+const origin = own ? target.origin : "null";
+const nonce = own ? undefined : crypto.randomUUID();
+if (nonce) target.hash = "stellarr=" + nonce;
+const portraits = own ? origin + "/" : target.href;
 const permissions = Array.isArray(config.permissions) ? config.permissions : [];
 const embedHosts = Array.isArray(config.embedHosts) ? config.embedHosts : [];
 let volume = Number.isFinite(config.volume) ? config.volume : 1;
 document.documentElement.lang = config.locale || "en";
 
 const frame = document.createElement("iframe");
-const attributes = frameAttributes({ opaque: true, permissions });
+const attributes = frameAttributes({ opaque: !own, permissions });
 frame.setAttribute("sandbox", attributes.sandbox);
 frame.setAttribute("allow", attributes.allow);
+frame.referrerPolicy = "no-referrer";
 frame.title = config.title || "";
 frame.src = target.href;
 document.body.append(frame);
@@ -144,7 +151,7 @@ const gifs = {
 
 let media;
 try {
-  media = bindMediaHost({ frame, origin: "null", nonce, embedHosts, title: config.title, permissions, volume,
+  media = bindMediaHost({ frame, origin, nonce, embedHosts, title: config.title, permissions, volume,
     language: () => config.locale, overlay: document.body, ask, camera: cameraTiles,
     files: offersFiles ? files : undefined, gifs: offersGifs ? gifs : undefined });
 } catch (error) {
@@ -156,10 +163,16 @@ try {
 const offersDock = config.dock === true;
 let dock = { fullscreen: false, visible: false, held: false, height: 0 };
 
+const word = "stellarr:dev-connect:v1";
 let connected;
 function bind(event) {
-  if (event.source !== frame.contentWindow || event.origin !== "null" || !event.ports[0]) return;
-  if (connected || event.data?.type !== "stellarr:dev-connect:v1" || event.data?.nonce !== nonce) return;
+  if (event.source !== frame.contentWindow || event.origin !== origin || !event.ports[0]) return;
+  if (own ? event.data !== word : connected || event.data?.type !== word || event.data?.nonce !== nonce) return;
+  if (connected) {
+    connected.close();
+    // A page that connects again starts without the hold its last one had.
+    if (offersDock) bridge({ kind: "shell", dock: "release" }).catch(() => undefined);
+  }
   connected = event.ports[0];
   const port = connected;
   const id = frameId = crypto.randomUUID();
@@ -180,14 +193,15 @@ function bind(event) {
         value.locale = config.locale;
         value.device = "desktop";
       }
-      if (Array.isArray(value.participants)) value.participants = value.participants.map(person => framePortrait(person, target.href));
-      if (value.me) value.me = framePortrait(value.me, target.href);
-      if (op === "storage") storedPortraits(value, target.href);
+      if (Array.isArray(value.participants)) value.participants = value.participants.map(person => framePortrait(person, portraits));
+      if (value.me) value.me = framePortrait(value.me, portraits);
+      if (op === "storage") storedPortraits(value, portraits);
       if (op === "open") {
         value.roomEvents = false;
         value.volume = volume;
-        value.embedHosts = embedHosts.filter(host => "https://" + host !== location.origin);
-        value.hostedEmbeds = true;
+        // Its embeds are its own frames where it has an origin, and this page's elsewhere.
+        value.embedHosts = own ? embedHosts : embedHosts.filter(host => "https://" + host !== location.origin);
+        value.hostedEmbeds = !own;
         if (offersDock) value.shell = { dock };
         if (offersFiles && value.storage === true) value.storageFiles = true;
       }

@@ -75,6 +75,14 @@ Piaskownica Chromium ogranicza, co mogą zrobić procesy strony, gdyby ktoś wyk
 
 W macOS silnik też zawsze działa w piaskownicy. Każdy jego proces poza głównym wchodzi do niej, zanim wczyta silnik, a potem pyta system, czy w niej jest; jeśli nie, kończy pracę. Sprawdzisz to w Monitorze aktywności: w menu **Widok › Kolumny** zaznacz **Piaskownica**.
 
+Serwer może dać każdej aktywności własny adres w osobnej domenie (`STELLARR_ACTIVITY_DOMAIN`). Aplikacja uruchamia ją wtedy w ramce pod tym adresem, jak klient WWW:
+
+- Przepustkę do plików odbiera od serwera aplikacja i podaje silnikowi. Do ramki i do adresu aktywności nie trafia ani ciasteczko, ani token konta.
+- Ramka zostaje pod swoim adresem. Przejście gdzie indziej, także przez przekierowanie serwera, jest odrzucane. Strona aktywności ma osobny proces, więc jest oddzielona od strony, która ją osadza.
+- Aktywność ma pamięć przeglądarki, na przykład `localStorage`, ale tylko do zamknięcia. To, co tam zapisze, znika razem z nią, a przy następnym otwarciu zaczyna od pustej. Dwie aktywności i dwa serwery nigdy nie dzielą tej pamięci. Zostaje to, co aktywność zapisze przez Stellarr: postęp, rekordy i wspólne pliki.
+- Workery i shared workery działają, a service workery nie.
+- Adres aktywności musi mieć certyfikat, któremu ufają przeglądarki. Zgoda na certyfikat serwera wyrażona na karcie **Połączenie nie jest prywatne** go nie obejmuje. Bez takiego certyfikatu karta aktywności mówi: „Adres tej aktywności nie ma ważnego certyfikatu.”
+
 Polecenie `stellarr-desktop --engine-test` uruchamia silnik z pakietu, każe mu rysować stronę próbną, która zmienia się w każdej klatce, i podaje jego wersję, to, czy działał w piaskownicy, oraz ile obrazów na sekundę dotarło do aplikacji. W macOS program leży w `/Applications/Stellarr.app/Contents/MacOS`.
 
 Z piaskownicą i bez niej silnik działa w osobnym procesie i nie ma portu zdalnego debugowania ani rozszerzeń, a strona:
@@ -103,6 +111,6 @@ Ta wersja ma granice:
 
 ## Granice obsługi
 
-Interfejs desktopowy w Rust działa na serwerach HTTPS z pakietami w tej samej domenie. Wymaga zgodności identyfikatora wydania z indeksem plików. Dla quizu pobiera wyłącznie `quiz.json` z ustalonej ścieżki sesji, bez ciasteczka konta i bez przekierowań. Pliki HTML i skrypty pakietu uruchamia tylko silnik aktywności opisany wyżej. Certyfikat zaufany na karcie **Połączenie nie jest prywatne**, na przykład samopodpisany, silnik przyjmuje tylko od instancji, której stronę otwiera, i tylko po tym, jak aplikacja połączyła się z nią z tym certyfikatem w tej sesji. Gdy instancja przedstawi inny certyfikat, silnik dostaje go dopiero po ponownym zaufaniu. Bez silnika obsługuje je wyłącznie klient WWW. Osobna domena aktywności pozostaje poza zakresem tej wersji. Odtwarzacze osadzone w stronie działają tylko wtedy, gdy nadają w formatach, które silnik obsługuje. Zwykłe filmy z YouTube grały w próbie, a transmisje na żywo z YouTube i filmy z Vimeo nie.
+Interfejs desktopowy w Rust działa na serwerach HTTPS. Wymaga zgodności identyfikatora wydania z indeksem plików. Dla quizu pobiera wyłącznie `quiz.json` z adresu, pod którym serwer uruchomił aktywność, bez ciasteczka konta i bez przekierowań. Pliki HTML i skrypty pakietu uruchamia tylko silnik aktywności opisany wyżej. Certyfikat zaufany na karcie **Połączenie nie jest prywatne**, na przykład samopodpisany, silnik przyjmuje tylko od instancji, której stronę otwiera, i tylko po tym, jak aplikacja połączyła się z nią z tym certyfikatem w tej sesji. Gdy instancja przedstawi inny certyfikat, silnik dostaje go dopiero po ponownym zaufaniu. Bez silnika obsługuje je wyłącznie klient WWW. Odtwarzacze osadzone w stronie działają tylko wtedy, gdy nadają w formatach, które silnik obsługuje. Zwykłe filmy z YouTube grały w próbie, a transmisje na żywo z YouTube i filmy z Vimeo nie.
 
-Serwer udostępnia indeks plików dopiero po przydzieleniu miejsca. Klient odrzuca pakiet bez deklaracji obsługi, zanim wyśle jakiekolwiek żądanie. Quiz nie ma dźwięku, więc suwak głośności niczego w nim nie zmienia. Jeśli po uruchomieniu klient wykryje błędną deklarację, niezgodne dane lub osobną domenę, od razu wysyła żądanie wyjścia.
+Serwer udostępnia indeks plików dopiero po przydzieleniu miejsca. Klient odrzuca pakiet bez deklaracji obsługi, zanim wyśle jakiekolwiek żądanie. Quiz nie ma dźwięku, więc suwak głośności niczego w nim nie zmienia. Jeśli po uruchomieniu klient wykryje błędną deklarację albo niezgodne dane, od razu wysyła żądanie wyjścia.

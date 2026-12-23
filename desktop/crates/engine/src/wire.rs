@@ -6,7 +6,7 @@
 use std::io::{self, Read, Write};
 
 /// Bumped whenever a message changes shape; the helper says which it speaks.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 /// The longest message either side accepts: room for a 16 MiB shared file in
 /// base64 inside one bridge request or reply.
 pub const MAX_MESSAGE: usize = 32 << 20;
@@ -115,6 +115,20 @@ pub struct Key {
     pub modifiers: u32,
 }
 
+/// What the server lets the frame read an activity by, when the activity has
+/// an origin of its own: the cookie the app got for the launch's ticket.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Pass {
+    pub name: String,
+    pub value: String,
+}
+
+impl std::fmt::Debug for Pass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pass")
+    }
+}
+
 /// What the helper shows: the host page at the instance's own address, which
 /// frames the activity, or the video provider's player, at `src`. Debug
 /// leaves `src` out: it carries the launch's capability.
@@ -122,8 +136,12 @@ pub struct Key {
 pub struct Open {
     /// The instance origin, `https://host[:port]`, the host page's own.
     pub origin: String,
-    /// The frame's address from the launch, under the same origin.
+    /// The frame's address: under the same origin, or with `pass` on the
+    /// activity's own.
     pub src: String,
+    /// The activity has an origin of its own, as an instance with an activity
+    /// domain gives every release one.
+    pub pass: Option<Box<Pass>>,
     pub title: String,
     /// The release's permissions, which add to the frame's sandbox and allow.
     pub permissions: Vec<String>,
@@ -169,6 +187,12 @@ impl std::fmt::Debug for Open {
 /// What the app asks of the helper.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToHelper {
+    /// Always the first message, read before the engine starts: the origin
+    /// the engine keeps in a process of its own, empty for none. It comes
+    /// here and not as an argument, which others on the computer can read.
+    Start {
+        apart: String,
+    },
     Open(Open),
     /// The view in physical pixels and the device scale factor.
     Resize {
@@ -514,12 +538,16 @@ impl Message for ToHelper {
     fn encode(&self) -> Vec<u8> {
         let mut o = Out::default();
         match self {
+            ToHelper::Start { apart } => {
+                o.u8(18).str(apart);
+            }
             ToHelper::Open(open) => {
-                o.u8(1)
-                    .str(&open.origin)
-                    .str(&open.src)
-                    .str(&open.title)
-                    .u32(open.permissions.len() as u32);
+                o.u8(1).str(&open.origin).str(&open.src);
+                o.bool(open.pass.is_some());
+                if let Some(pass) = &open.pass {
+                    o.str(&pass.name).str(&pass.value);
+                }
+                o.str(&open.title).u32(open.permissions.len() as u32);
                 for p in &open.permissions {
                     o.str(p);
                 }
@@ -625,6 +653,13 @@ impl Message for ToHelper {
             1 => {
                 let origin = i.str()?;
                 let src = i.str()?;
+                let pass = match i.bool()? {
+                    true => Some(Box::new(Pass {
+                        name: i.str()?,
+                        value: i.str()?,
+                    })),
+                    false => None,
+                };
                 let title = i.str()?;
                 let count = i.u32()?;
                 if count > 64 {
@@ -639,6 +674,7 @@ impl Message for ToHelper {
                 ToHelper::Open(Open {
                     origin,
                     src,
+                    pass,
                     title,
                     permissions,
                     embed_hosts,
@@ -717,6 +753,7 @@ impl Message for ToHelper {
             },
             16 => ToHelper::LeaveFullscreen,
             17 => ToHelper::Seen(i.bool()?),
+            18 => ToHelper::Start { apart: i.str()? },
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -1035,6 +1072,7 @@ mod tests {
         round(ToHelper::Open(Open {
             origin: "https://chat.test".into(),
             src: "https://chat.test/_activity/k/index.html".into(),
+            pass: None,
             title: "Orbita ą".into(),
             permissions: vec!["input.pointerLock".into()],
             embed_hosts: vec!["www.youtube-nocookie.com".into()],
@@ -1046,6 +1084,20 @@ mod tests {
             downloads: "/home/a/Pobrane/Stellarr".into(),
             player: true,
         }));
+        let own = Open {
+            src: "https://a.act.test/index.html".into(),
+            pass: Some(Box::new(Pass {
+                name: "planted-name".into(),
+                value: "planted-value".into(),
+            })),
+            ..Default::default()
+        };
+        let printed = format!("{own:?} {:?}", own.pass);
+        assert!(!printed.contains("planted") && !printed.contains("act.test"));
+        round(ToHelper::Open(own));
+        round(ToHelper::Start {
+            apart: "https://a.act.test".into(),
+        });
         round(ToHelper::Resize {
             width: 1280,
             height: 720,

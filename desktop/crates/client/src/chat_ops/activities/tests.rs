@@ -13,7 +13,12 @@ mod fixture {
     use std::sync::mpsc;
     include!("../../../tests/support/server.rs");
     pub(super) fn start() -> (impl Drop, String, String, PathBuf) {
-        let (instance, code) = server();
+        started(server())
+    }
+    pub(super) fn start_with(settings: &[(&str, &str)]) -> (impl Drop, String, String, PathBuf) {
+        started(server_with(settings))
+    }
+    fn started((instance, code): (Server, String)) -> (impl Drop, String, String, PathBuf) {
         let db = instance.dir.join("db/stellarr.db");
         let origin = instance.origin.clone();
         (instance, code, origin, db)
@@ -61,7 +66,11 @@ fn quiz(state: &State) -> Board {
 }
 /// A disposable server with its owner signed in, and its database.
 async fn signed_in() -> (impl Drop, Api, stellarr_cache::Scope, PathBuf) {
-    let (server, code, origin, db) = fixture::start();
+    sign_in(fixture::start()).await
+}
+async fn sign_in<S>(
+    (server, code, origin, db): (S, String, String, PathBuf),
+) -> (S, Api, stellarr_cache::Scope, PathBuf) {
     let mut headers = reqwest::header::HeaderMap::new();
     for (key, value) in [
         ("x-stellarr-client", "desktop-linux"),
@@ -390,6 +399,76 @@ async fn real_activity() {
     assert!(library.activities.iter().all(|e| !e.running));
 }
 
+/// On a server with an activity domain a launch brings a ticket: the app
+/// trades it for the cookie that the release's own origin gives its files by.
+#[tokio::test]
+#[ignore = "uses disposable STELLARR_API_BIN and sqlite3"]
+async fn real_activity_with_an_origin_of_its_own() {
+    let (_server, api, scope, db) = sign_in(fixture::start_with(&[
+        ("STELLARR_ACTIVITY_DOMAIN", "games.test"),
+        ("STELLARR_ACTIVITY_ORIGIN", "https://chat.test"),
+    ]))
+    .await;
+    let native = install_quiz(&db, "orbita");
+    let web = install_quiz(&db, "kometa");
+    let (package, _) = orbita();
+    sql(&db, format!("UPDATE ActivityVersions SET Manifest=replace(Manifest,'[native:quiz-v1] ','') WHERE Install='{web}';
+ INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{web}','{digest}','index.html',readfile('{}'));",
+        package.join("index.html").display(), digest = "b".repeat(64)));
+    let (tx, mut rx) = mpsc::channel(4);
+    let run = |request| execute(&api, &scope, request, tx.clone());
+    let View::Catalogue(_, library) = run(Request::List("personal".into())).await.unwrap() else {
+        panic!()
+    };
+    let launch = |install: &str| {
+        let mut entries = library.activities.iter();
+        let entry = entries.find(|e| e.install.eq_ignore_ascii_case(install));
+        run(Request::Launch(
+            "personal".into(),
+            Box::new(entry.unwrap().clone()),
+        ))
+    };
+    // A quiz's questions come from there too.
+    let View::Playing(_, handle, state) = launch(&native).await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(quiz(&state).total, 5);
+    drop(handle);
+    until(&mut rx, |v| matches!(v, View::Closed(..))).await;
+    let View::Playing(_, handle, state) = launch(&web).await.unwrap() else {
+        panic!()
+    };
+    let shown = state.page().unwrap();
+    let host = shown.src.strip_prefix("https://").unwrap();
+    let host = host.strip_suffix("/index.html").unwrap();
+    let (label, domain) = host.split_once('.').unwrap();
+    assert_eq!((label.len(), domain), (48, "games.test"));
+    assert_eq!(shown.origin, "https://chat.test");
+    // The cookie opens the release's files as often as the page needs them,
+    // and nothing opens them without it.
+    let cookie = shown.cookie.as_ref().unwrap();
+    let file = |cookie: Option<String>| {
+        let request = api
+            .client
+            .get(format!("{}/_activity-files/index.html", api.origin))
+            .header("host", host);
+        match cookie {
+            Some(cookie) => request.header("cookie", cookie),
+            None => request,
+        }
+        .send()
+    };
+    for _ in 0..2 {
+        let answer = file(Some(format!("{}={}", cookie.name, cookie.value))).await;
+        assert_eq!(answer.unwrap().status(), 200);
+    }
+    assert_eq!(file(None).await.unwrap().status(), 403);
+    // The room is the instance's, as for any other activity.
+    let open = json!({"op":"open","initialState":{},"frame":new_message_id()});
+    let (ok, opened) = ask(&handle.caller().unwrap(), relayed(open)).await;
+    assert!(ok, "{opened}");
+}
+
 /// The host swaps the voice channel's activity for another: the one that
 /// ran ends for the people in it and the channel lists the new one.
 #[tokio::test]
@@ -536,6 +615,9 @@ mod scripted {
         pub(super) permissions: Vec<String>,
         /// Where the launch says the page is, instead of the instance's own.
         pub(super) src: Option<String>,
+        /// What a ticket gets at the activity's own origin: a status and
+        /// header lines.
+        pub(super) start: (u16, String),
         /// The answer every room call and file transfer gets instead.
         pub(super) refuse: Option<(u16, String)>,
         /// Room bodies in the order they came.
@@ -561,6 +643,23 @@ mod scripted {
     pub(super) const PAGE: &str = "Piaskownica cząstek.";
     /// The asset key of every launch.
     pub(super) const KEY: &str = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
+    /// A release's name under an activity domain, its ticket and the cookie
+    /// the ticket brings.
+    pub(super) const OWN: &str = "00112233445566778899aabbccddeeff0011223344556677.games.test";
+    pub(super) const TICKET: &str = "5d6e7f80-91a2-4b3c-8d4e-5f60718293a4";
+    pub(super) const ADMITS: (&str, &str) = (
+        "__Host-stellarr-act-personal-6e7f8091-a2b3-4c4d-9e5f-60718293a4b5",
+        "7f8091a2-b3c4-4d5e-8f60-718293a4b5c6",
+    );
+    /// The server's answer to a ticket.
+    pub(super) fn admitted() -> (u16, String) {
+        let (name, value) = ADMITS;
+        let how = "Path=/; Secure; HttpOnly; SameSite=None; Partitioned";
+        (
+            302,
+            format!("location: /index.html\r\nset-cookie: {name}={value}; {how}\r\n"),
+        )
+    }
     pub(super) fn entry(description: &str) -> Value {
         json!({"install":INSTALL,"name":"Orbita","version":"1.0.0","description":description,
             "running":false,"supported":true,"devices":null,"seats":8,"minPlayers":1,
@@ -675,8 +774,12 @@ mod scripted {
         (200, value.to_string())
     }
     /// Shared files: an upload keeps its head and bytes, a fetch gets the
-    /// script's file with its type in a header.
+    /// script's file with its type in a header. A ticket is answered too.
     fn store(script: &mut Script, path: &str, head: &str, body: &[u8]) -> Option<Served> {
+        if path.starts_with("/_activity-files/_stellarr/start/") {
+            let (status, lines) = script.start.clone();
+            return Some((status, vec![], lines));
+        }
         let refused = script
             .refuse
             .clone()

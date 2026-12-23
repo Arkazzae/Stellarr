@@ -160,26 +160,12 @@ struct Question {
     correct: usize,
 }
 
-fn asset_key<'a>(origin: &str, src: &'a str) -> ResultWire<&'a str> {
-    let key = src
-        .strip_prefix(origin)
-        .and_then(|s| s.strip_prefix("/_activity/"))
-        .and_then(|s| s.strip_suffix("/index.html"))
-        .ok_or("Quiz wymaga plików w domenie serwera.")?;
-    if uuid::Uuid::parse_str(key).is_ok_and(|id| id.to_string() == key) {
-        Ok(key)
-    } else {
-        Err(INVALID)
-    }
-}
-
 impl Quiz {
     async fn load(room: &Room) -> ResultWire<Self> {
         let launch = &room.launch;
         let install = launch["install"].as_str().ok_or(INVALID)?;
         let api = &room.host.api;
-        let origin = super::page::own_origin(api);
-        let key = asset_key(origin, launch["src"].as_str().ok_or(INVALID)?)?;
+        let files = room.files.as_ref().ok_or(INVALID)?;
         let access = launch["access"]
             .as_str()
             .filter(|s| valid_id(s))
@@ -205,13 +191,7 @@ impl Quiz {
             .and_then(|f| f["bytes"].as_u64())
             .filter(|s| (1..=LIMIT as u64).contains(s))
             .ok_or(UNSUPPORTED)? as usize;
-        // Never follow the launch URL. Rebuild the one allowed path on our
-        // authenticated origin, with redirects disabled and without session cookies.
-        let mut response = checked(
-            api.client
-                .get(format!("{}/_activity/{key}/quiz.json", api.origin)),
-        )
-        .await?;
+        let mut response = checked(files.get(api, "quiz.json")?).await?;
         let mut bytes = Vec::with_capacity(size);
         while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
             if bytes.len() + chunk.len() > size {
@@ -286,20 +266,7 @@ impl Quiz {
 mod tests {
     use super::*;
     #[test]
-    fn rejects_redirects_unscoped_assets_and_invalid_quizzes() {
-        let origin = "https://chat.test";
-        let key = crate::new_message_id();
-        let src = format!("{origin}/_activity/{key}/index.html");
-        assert_eq!(asset_key(origin, &src), Ok(key.as_str()));
-        for bad in [
-            src.replace("chat.test", "chat.test.evil"),
-            src.replace(&key, ".."),
-            src.replace(&key, "%2F"),
-            format!("{src}?q"),
-            src.replace("index.html", "a/index.html"),
-        ] {
-            assert!(asset_key(origin, &bad).is_err());
-        }
+    fn rejects_invalid_quizzes() {
         for bad in [
             json!({"schema":1,"questions":[]}),
             json!({"schema":2,"questions":[{"prompt":"q","choices":["a","b"],"correct":0}]}),

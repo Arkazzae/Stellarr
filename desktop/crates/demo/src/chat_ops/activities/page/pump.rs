@@ -27,6 +27,8 @@ pub(super) const ON_DROP: Duration = Duration::from_secs(5);
 pub(super) const ON_PANIC: Duration = Duration::from_millis(300);
 /// How often a page hears the microphone's level, as on the web.
 const LEVEL: Duration = Duration::from_millis(50);
+/// The engine's error numbers for a certificate it does not take.
+const CERTIFICATES: std::ops::RangeInclusive<i32> = -299..=-200;
 
 /// Pump threads that have not ended yet, each with its helper.
 static PUMPS: AtomicUsize = AtomicUsize::new(0);
@@ -88,6 +90,8 @@ pub(in crate::chat_ops) enum Failure {
     Stopped,
     /// The provider's player did not load, or its frame left the provider.
     Load,
+    /// The activity's own address has no certificate the engine takes.
+    Certificate,
 }
 
 /// What the UI hears of once, in order.
@@ -243,11 +247,12 @@ impl Run {
             tx: tx.clone(),
             caller,
             player: open.player.then(|| open.src.clone()),
+            own: open.pass.is_some().then(|| open.src.clone()),
             size: None,
             stopping: false,
             sound: Sound::new(open.volume),
             meter: None,
-            log: PageLog::new(open.player, &open.origin),
+            log: PageLog::new(&open),
         };
         let counted = Counted::new();
         let started = std::thread::Builder::new()
@@ -300,6 +305,8 @@ struct Pump {
     caller: Option<Caller>,
     /// The address of the player it shows; None for an activity.
     player: Option<String>,
+    /// The address of an activity with an origin of its own.
+    own: Option<String>,
     /// The size the helper was told last.
     size: Option<Size>,
     /// The close is ours: the helper going away is no failure.
@@ -504,6 +511,13 @@ impl Pump {
             FromHelper::Failed { url, .. } if self.player.as_ref() == Some(&url) => {
                 self.shared.fail(Failure::Load)
             }
+            // It names no address when there is no page at all.
+            FromHelper::Failed { url, .. } if url.is_empty() => self.shared.fail(Failure::Start),
+            FromHelper::Failed { url, code, .. }
+                if self.own.as_ref() == Some(&url) && CERTIFICATES.contains(&code) =>
+            {
+                self.shared.fail(Failure::Certificate)
+            }
             FromHelper::Popup { url } if self.player.is_some() => {
                 self.shared.note(Note::Popup(url))
             }
@@ -623,7 +637,7 @@ impl Pump {
 }
 
 /// The scheme, the host and the port an https address starts with.
-fn origin(url: &str) -> &str {
+pub(super) fn origin(url: &str) -> &str {
     let host = "https://".len();
     let end = url.get(host..).and_then(|rest| rest.find(['/', '?', '#']));
     end.map_or(url, |end| &url[..host + end])

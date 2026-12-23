@@ -16,8 +16,6 @@ mod tiles;
 pub use devices::{Device, DeviceAsk, DeviceWord, device_push, level_push, stop_push};
 pub use tiles::Tile;
 
-pub(super) const DOMAIN: &str =
-    "Ta aktywność wymaga domeny aktywności, której aplikacja na komputer jeszcze nie obsługuje.";
 /// Calls one page may have waiting or under way; more are refused at once.
 const CALLS: usize = 32;
 /// The largest shared file sent or fetched, as the server keeps them.
@@ -30,9 +28,12 @@ const HEAVY: usize = 256 * 1024;
 /// The facts the app needs to show a page.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Page {
-    /// The release's page on the instance's origin. It carries the launch's
-    /// asset key, so Debug leaves it out.
+    /// The release's page, on the instance's origin or with `cookie` on its
+    /// own. It carries the launch's asset key or names the release, so Debug
+    /// leaves it out.
     pub src: String,
+    /// What the activity's own origin gives its files by.
+    pub cookie: Option<Cookie>,
     /// The instance's origin, `https://host[:port]`, where the host page is served.
     pub origin: String,
     pub permissions: Vec<String>,
@@ -49,6 +50,7 @@ impl std::fmt::Debug for Page {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Page")
             .field("origin", &self.origin)
+            .field("own", &self.cookie.is_some())
             .field("permissions", &self.permissions)
             .field("embed_hosts", &self.embed_hosts)
             .field("load", &self.load)
@@ -75,31 +77,8 @@ fn frame_id(id: &str) -> bool {
 }
 
 impl Page {
-    /// The page a launch names. Only the instance's own `/_activity/` page
-    /// is shown; an instance with a separate activity domain is refused.
-    pub(super) fn from_launch(api: &Api, launch: &Value) -> ResultWire<Self> {
-        let origin = own_origin(api);
-        let base = url::Url::parse(origin).map_err(|_| INVALID)?;
-        let raw = launch["src"]
-            .as_str()
-            .filter(|s| s.len() <= 2048)
-            .ok_or(INVALID)?;
-        let src = base.join(raw).map_err(|_| INVALID)?;
-        if src.origin() != base.origin() {
-            return Err(DOMAIN);
-        }
-        let key = src
-            .path()
-            .strip_prefix("/_activity/")
-            .and_then(|p| p.strip_suffix("/index.html"));
-        if !src.username().is_empty()
-            || src.password().is_some()
-            || src.query().is_some()
-            || src.fragment().is_some()
-            || !key.is_some_and(frame_id)
-        {
-            return Err(INVALID);
-        }
+    /// The page of a launch whose files are at `files`.
+    pub(super) fn from_launch(api: &Api, launch: &Value, files: &Files) -> ResultWire<Self> {
         let strings = |key: &str, max: usize| -> ResultWire<Vec<String>> {
             Ok(launch[key]
                 .as_array()
@@ -113,12 +92,12 @@ impl Page {
         };
         let permissions = strings("permissions", 64)?;
         let has = |name: &str| permissions.iter().any(|p| p == name);
-        let (files, gifs) = (has("storage.shared"), has("media.gifs"));
         Ok(Self {
-            src: src.into(),
-            origin: origin.to_owned(),
-            files,
-            gifs,
+            src: files.page(),
+            cookie: files.cookie.clone(),
+            origin: own_origin(api).to_owned(),
+            files: has("storage.shared"),
+            gifs: has("media.gifs"),
             giphy: false,
             load: 0,
             embed_hosts: strings("embedHosts", 253)?,

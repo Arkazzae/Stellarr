@@ -82,6 +82,8 @@ pub struct Config {
     pub max_width: u32,
     pub max_height: u32,
     pub sandbox: Sandbox,
+    /// An origin the engine keeps in a process of its own; empty for none.
+    pub apart: String,
     /// Extra engine switches, `name` or `name=value`; for test harnesses.
     pub switches: Vec<String>,
     /// Where the helper's own output goes; discarded when unset.
@@ -182,7 +184,9 @@ impl Engine {
                 });
             }
         };
-        start(Helper::Process(child), reader, writer, first, frames, wake)
+        let apart = config.apart.clone();
+        let link = (reader, writer, first);
+        start(Helper::Process(child), link, apart, frames, wake)
     }
 
     /// Runs the stand-in helper of [`fake`] on a thread of this process
@@ -213,7 +217,9 @@ impl Engine {
                 return Err(error);
             }
         };
-        start(Helper::Thread(thread), reader, writer, first, frames, wake)
+        let apart = config.apart.clone();
+        let link = (reader, writer, first);
+        start(Helper::Thread(thread), link, apart, frames, wake)
     }
 
     pub fn send(&self, message: &ToHelper) -> io::Result<()> {
@@ -421,13 +427,12 @@ mod job {
     }
 }
 
-/// Makes the engine of a helper that said hello and forwards what it says
-/// from here on to the returned receiver.
+/// Makes the engine of a helper that said hello, tells it what it starts
+/// with and forwards what it says from here on to the returned receiver.
 fn start(
     helper: Helper,
-    reader: Reader,
-    writer: Box<dyn Write + Send>,
-    first: FromHelper,
+    (reader, writer, first): (Reader, Box<dyn Write + Send>, FromHelper),
+    apart: String,
     frames: Frames,
     wake: Option<Box<dyn Fn() + Send>>,
 ) -> io::Result<(Engine, Receiver<FromHelper>)> {
@@ -438,6 +443,8 @@ fn start(
     };
     // The helper has the file mapped now; nobody else needs its name.
     engine.frames.unlink()?;
+    // One that is gone already is told of by its stream.
+    let _ = engine.send(&ToHelper::Start { apart });
     let (tx, rx) = channel();
     tx.send(first).ok();
     std::thread::Builder::new()

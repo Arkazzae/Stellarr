@@ -7,7 +7,7 @@
 
 use crate::cef::{self, Object, Ref, Text, call, lib, zeroed};
 use crate::note;
-use crate::{host, player, state, tell, watchdog};
+use crate::{apart, host, player, state, tell, watchdog};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
@@ -1094,14 +1094,58 @@ fn create(open: wire::Open) {
     if state().browser.lock().unwrap().is_some() {
         return;
     }
-    let url = Text::new(&host::page(&open.origin));
     // An activity is told the app's language; a provider reads the browser's.
     let languages = Text::new(&match open.locale.as_str() {
         "" | "en" => "en".into(),
         own => format!("{own},en"),
     });
-    let player = open.player;
+    let (player, src, pass) = (open.player, open.src.clone(), open.pass.clone());
+    let (origin, url) = (open.origin.clone(), host::page(&open.origin));
     *state().open.lock().unwrap() = Some(open);
+    // A context without a folder of its own: the page's cookies, storage,
+    // history and caches stay in memory and go with the helper.
+    let mut memory: cef::cef_request_context_settings_t = zeroed();
+    memory.size = std::mem::size_of::<cef::cef_request_context_settings_t>();
+    if player {
+        memory.accept_language_list = languages.cef();
+    }
+    // SAFETY: on the UI thread after the engine's context exists; the
+    // settings are lent for the call, the handler's reference goes to CEF and
+    // the new context's is ours.
+    let context = unsafe {
+        Ref::adopt((lib().cef_request_context_create_context)(
+            &memory,
+            host::context_handler().into_raw(),
+        ))
+    };
+    let Some(context) = context else {
+        return not_created("the engine gave the page no context");
+    };
+    let Some(pass) = pass else {
+        return browse(&url, context);
+    };
+    // SAFETY: a live context on the UI thread.
+    unsafe { apart::frames_near(context.ptr(), &origin) };
+    // SAFETY: a live context on the UI thread.
+    if !unsafe { apart::without_service_workers(context.ptr(), &src) } {
+        return not_created("the engine did not take the rule on service workers");
+    }
+    let kept = context.clone();
+    // The activity's own frame loads by the cookie, so it is there first.
+    let then = Box::new(move |set: bool| {
+        if set {
+            browse(&url, kept)
+        } else {
+            not_created("the engine did not take the activity's cookie")
+        }
+    });
+    // SAFETY: a live context on the UI thread.
+    unsafe { apart::admit(context.ptr(), &src, &pass, then) }
+}
+
+/// Makes the browser, which starts with the page at `url`.
+fn browse(url: &str, context: Ref<cef::cef_request_context_t>) {
+    let url = Text::new(url);
     let mut window: cef::cef_window_info_t = zeroed();
     window.size = std::mem::size_of::<cef::cef_window_info_t>();
     window.windowless_rendering_enabled = 1;
@@ -1110,22 +1154,8 @@ fn create(open: wire::Open) {
     settings.size = std::mem::size_of::<cef::cef_browser_settings_t>();
     settings.windowless_frame_rate = 60;
     settings.background_color = 0xff15_1327;
-    // A context without a folder of its own: the page's cookies, storage,
-    // history and caches stay in memory and go with the helper.
-    let mut memory: cef::cef_request_context_settings_t = zeroed();
-    memory.size = std::mem::size_of::<cef::cef_request_context_settings_t>();
-    if player {
-        memory.accept_language_list = languages.cef();
-    }
-    // SAFETY: on the UI thread after the context exists; the settings are
-    // lent for the call and the new context's reference is ours.
-    let context = unsafe {
-        Ref::adopt((lib().cef_request_context_create_context)(
-            &memory,
-            std::ptr::null_mut(),
-        ))
-    };
-    // SAFETY: as above; the client's and the context's references go to CEF.
+    // SAFETY: on the UI thread; the settings are lent for the call, the
+    // client's and the context's references go to CEF.
     let created = unsafe {
         (lib().cef_browser_host_create_browser)(
             &window,
@@ -1133,16 +1163,21 @@ fn create(open: wire::Open) {
             &url.cef(),
             &settings,
             std::ptr::null_mut(),
-            context.map_or(std::ptr::null_mut(), Ref::into_raw),
+            context.into_raw(),
         )
     };
     if created == 0 {
-        tell(FromHelper::Failed {
-            url: String::new(),
-            code: -1,
-            text: "the browser was not created".into(),
-        });
+        not_created("the browser was not created");
     }
+}
+
+/// Tells the app that no page comes: no address goes with it.
+fn not_created(why: &str) {
+    tell(FromHelper::Failed {
+        url: String::new(),
+        code: -1,
+        text: why.into(),
+    });
 }
 
 fn mouse(x: i32, y: i32, modifiers: u32) -> cef::cef_mouse_event_t {
@@ -1169,6 +1204,10 @@ const NO_RANGE: cef::cef_range_t = cef::cef_range_t {
 };
 
 pub(crate) fn handle(message: ToHelper) {
+    if let ToHelper::Start { .. } = message {
+        // Read before the engine started (`browser_process`).
+        return;
+    }
     if let ToHelper::Open(open) = message {
         create(open);
         return;

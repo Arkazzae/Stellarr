@@ -6,11 +6,14 @@
 //! The browser shows only the host page, which the helper serves itself at
 //! `<instance>/_stellarr/host/` so that the page has the instance's origin and
 //! may frame the activity under the instance's own headers. Everything else
-//! the page and the activity load comes from the network unchanged. A video
-//! provider's player is shown the same way, in a stricter page (`player`).
+//! the page and the activity load comes from the network unchanged. An
+//! activity with an origin of its own is let in by its cookie (`apart`). A
+//! video provider's player is shown the same way, in a stricter page
+//! (`player`).
 
 pub mod cef;
 
+mod apart;
 // The signatures are CEF's, argument for argument.
 #[allow(clippy::too_many_arguments)]
 mod browser;
@@ -280,12 +283,27 @@ fn browser_process(
                 })
                 .is_ok()))
         && (cfg!(not(windows)) || !sandbox_info.is_null());
+    let mut out = BufWriter::new(link.writer);
+    let _ = wire::send(
+        &mut out,
+        &FromHelper::Hello {
+            protocol: wire::PROTOCOL,
+            engine: cef::CEF_VERSION.into(),
+            sandbox,
+        },
+    );
+    let mut reader = BufReader::new(link.reader);
+    let Ok(Some(ToHelper::Start { apart })) = wire::receive(&mut reader) else {
+        eprintln!("stellarr-engine-helper: the app did not say what to start with");
+        return exit::NO_APP;
+    };
     let switches = switches(
         args.iter()
             .filter_map(|a| a.strip_prefix("--stellarr-switch=")),
+        &apart,
     );
     let _ = STATE.set(State {
-        out: Mutex::new(BufWriter::new(link.writer)),
+        out: Mutex::new(out),
         publisher: Mutex::new(Publisher::new(frames)),
         view: Mutex::new(View {
             width: 1280,
@@ -299,12 +317,7 @@ fn browser_process(
         sandbox,
         next_request: AtomicU64::new(1),
     });
-    tell(FromHelper::Hello {
-        protocol: wire::PROTOCOL,
-        engine: cef::CEF_VERSION.into(),
-        sandbox,
-    });
-    *READER.lock().unwrap() = Some(link.reader);
+    *READER.lock().unwrap() = Some(reader);
 
     let exe = std::env::current_exe().unwrap_or_default();
     let paths: Vec<Text> = [
@@ -411,8 +424,9 @@ const MACOS: [&str; 4] = [
 ];
 
 /// The engine switches a helper starts with: the app's, less the refused
-/// ones, and never with extensions.
-fn switches<'a>(given: impl Iterator<Item = &'a str>) -> Vec<String> {
+/// ones, never with extensions, and an activity's own origin in a process of
+/// its own, also where it shares a registrable domain with the instance.
+fn switches<'a>(given: impl Iterator<Item = &'a str>, apart: &str) -> Vec<String> {
     let refused = |s: &&str| {
         let name = s.split('=').next().unwrap_or_default();
         REFUSED.iter().any(|r| name.starts_with(r))
@@ -427,10 +441,11 @@ fn switches<'a>(given: impl Iterator<Item = &'a str>) -> Vec<String> {
         .chain(["disable-extensions"])
         .chain(macos.iter().copied())
         .map(String::from)
+        .chain((!apart.is_empty()).then(|| format!("isolate-origins={apart}")))
         .collect()
 }
 
-static READER: Mutex<Option<Box<dyn std::io::Read + Send>>> = Mutex::new(None);
+static READER: Mutex<Option<BufReader<Box<dyn std::io::Read + Send>>>> = Mutex::new(None);
 
 /// How long the engine has to close once the app's stream ended.
 const LEAVING: std::time::Duration = std::time::Duration::from_secs(1);
@@ -457,13 +472,12 @@ fn leave_now() -> ! {
 
 /// Starts reading the app's messages once the engine can take them.
 pub(crate) fn start_reading() {
-    let Some(reader) = READER.lock().unwrap().take() else {
+    let Some(mut reader) = READER.lock().unwrap().take() else {
         return;
     };
     let _ = std::thread::Builder::new()
         .name("engine-app".into())
         .spawn(move || {
-            let mut reader = BufReader::new(reader);
             loop {
                 match wire::receive::<ToHelper>(&mut reader) {
                     Ok(Some(message)) => receive(message),
@@ -633,6 +647,11 @@ mod tests {
         if cfg!(target_os = "macos") {
             left.extend(super::MACOS);
         }
-        assert_eq!(super::switches(given.into_iter()), left);
+        assert_eq!(super::switches(given.into_iter(), ""), left);
+        let own = "https://a1.act.chat.test";
+        assert_eq!(
+            super::switches(std::iter::empty(), own).last(),
+            Some(&format!("isolate-origins={own}"))
+        );
     }
 }

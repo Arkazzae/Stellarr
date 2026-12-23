@@ -50,6 +50,7 @@ pub(super) fn profiles(dir: &Path) -> usize {
 pub(super) fn page(load: u32) -> Page {
     Page {
         src: "https://chat.test/_stellarr/activities/launch/key/index.html".into(),
+        cookie: None,
         origin: "https://chat.test".into(),
         permissions: vec![],
         embed_hosts: vec![],
@@ -1340,6 +1341,7 @@ fn a_page_gives_the_engine_the_pinned_key_of_its_own_instance_alone() {
     loaded(&mut c);
     let vouched = Page {
         src: "https://vouched.test/_stellarr/activities/launch/key/index.html".into(),
+        cookie: None,
         origin: "https://vouched.test".into(),
         ..page(1)
     };

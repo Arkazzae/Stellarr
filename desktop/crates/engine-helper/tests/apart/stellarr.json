@@ -1,0 +1,12 @@
+{
+  "protocol": 1,
+  "id": "apart",
+  "name": "Apart",
+  "version": "1.0.0",
+  "description": "Checks an activity with an origin of its own.",
+  "launchModes": ["voice"],
+  "authority": "shared",
+  "seats": 8,
+  "minPlayers": 1,
+  "connects": [{ "host": "near.test", "why": "Ask a server in the person's network." }]
+}

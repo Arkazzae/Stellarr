@@ -17,50 +17,12 @@ use std::time::{Duration, Instant};
 use stellarr_engine::wire::{Button, Key, KeyKind, Pointer, modifiers};
 use stellarr_engine::{FromHelper, Open, ToHelper};
 use support::instance::{Instance, ORIGIN};
-use support::{APP_SANDBOX, Place, Run, native, place};
+use support::{APP_SANDBOX, Place, Run, expect, finding, findings, native, place};
 
 /// The background of the page's `#pad`.
 const PAD: [u8; 3] = [0x33, 0x44, 0x55];
 /// How long anything the page does at once may take on a slow machine.
 const SOON: Duration = Duration::from_secs(10);
-
-/// Findings the probe logged, in order: `(what, json)`.
-fn findings(run: &Run) -> Vec<(String, String)> {
-    run.said
-        .iter()
-        .filter_map(|e| match e {
-            FromHelper::Console { text, .. } => {
-                let rest = text.strip_prefix("probe ")?;
-                let (what, value) = rest.split_once(' ').unwrap_or((rest, ""));
-                // "fullscreen exit" and similar keep their second word.
-                Some((what.to_owned(), value.trim().to_owned()))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-fn finding(run: &Run, what: &str) -> Option<String> {
-    findings(run)
-        .into_iter()
-        .rev()
-        .find(|(w, _)| w == what)
-        .map(|(_, v)| v)
-}
-
-/// Waits until the probe logged `what`.
-fn expect(run: &mut Run, what: &str, patience: Duration) -> Option<String> {
-    let end = Instant::now() + patience;
-    loop {
-        if let Some(value) = finding(run, what) {
-            return Some(value);
-        }
-        if Instant::now() > end {
-            return None;
-        }
-        run.idle(Duration::from_millis(50));
-    }
-}
 
 /// Waits until `met` holds, looking again after everything that arrives.
 fn until(run: &mut Run, patience: Duration, met: impl Fn(&Run) -> bool) -> bool {
@@ -239,6 +201,7 @@ fn what_reaches_an_activity_through_the_engine() {
     run.send(ToHelper::Open(Open {
         origin: ORIGIN.into(),
         src: launch.src.clone(),
+        pass: None,
         title: "Probe".into(),
         permissions,
         embed_hosts: vec![],

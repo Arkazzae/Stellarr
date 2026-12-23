@@ -260,7 +260,9 @@ Known differences:
 - Loading, a failure and reconnecting are drawn by the app over the content, with a limit of 20 s. The web shows the frame as the page draws it.
 - The app draws people's cameras over the page's picture, so an open `<select>` list lies under them. It shows VP8 and VP9 only.
 - If a call falls back to the system's microphone, the level a page reads goes on, where the web ends it. Outside a call it is the microphone chosen in the app, where the web takes the browser's default.
-- An activity served from a domain of its own does not run.
+- On a server that gives activities addresses of their own (`STELLARR_ACTIVITY_DOMAIN`), what an activity writes to its browser storage is gone when it closes. On the web it stays in the browser. What it saves through Stellarr stays in both.
+- Such an activity starts no service worker, cannot lead its frame to another address, and needs a certificate that browsers accept for its address, also when you accepted the server's own by hand.
+- The preview for authors of activities runs in the web's development server, not in the app.
 - Pages do not play H.264 or AAC.
 
 ## Text

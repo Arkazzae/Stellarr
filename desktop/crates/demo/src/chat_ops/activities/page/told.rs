@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
-use stellarr_client::journal::{self, Fact, place};
-use stellarr_engine::{FromHelper, Media, ToHelper, said};
+use stellarr_client::journal::{self, Fact, SERVER, place};
+use stellarr_engine::{FromHelper, Media, Open, ToHelper, said};
 
 /// How long a video waits for data before the log says so.
 const STALL: Duration = Duration::from_secs(5);
@@ -54,19 +54,22 @@ struct Video {
 /// title.
 pub(super) struct PageLog {
     name: String,
+    /// The instance's origin, which the log calls the server.
     origin: String,
+    /// The page's address, when the activity has an origin of its own.
+    own: Option<String>,
     videos: BTreeMap<u32, Video>,
 }
 
 impl PageLog {
-    /// `origin` is the instance's, which the log calls the server.
-    pub(super) fn new(player: bool, origin: &str) -> Self {
+    pub(super) fn new(open: &Open) -> Self {
         static LAST: AtomicU32 = AtomicU32::new(0);
         let number = 1 + LAST.fetch_add(1, Ordering::Relaxed);
-        let kind = if player { "player" } else { "activity" };
+        let kind = if open.player { "player" } else { "activity" };
         PageLog {
             name: format!("{kind} {number}"),
-            origin: origin.into(),
+            origin: open.origin.clone(),
+            own: open.pass.is_some().then(|| open.src.clone()),
             videos: BTreeMap::new(),
         }
     }
@@ -114,7 +117,12 @@ impl PageLog {
 
     /// What the page or the helper around it said.
     pub(super) fn hear(&mut self, message: &FromHelper, now: Instant) -> Option<Line> {
-        let at = |url: &str| place(url, &self.origin);
+        let at = |url: &str| {
+            let own = self.own.as_deref().map(|own| (own, "its own address"));
+            let mut known = vec![(self.origin.as_str(), SERVER)];
+            known.extend(own);
+            place(url, &known)
+        };
         let (kind, text) = match message {
             FromHelper::Hello {
                 engine, sandbox, ..
@@ -368,7 +376,10 @@ mod tests {
     const OWN: &str = "https://planted.example:8443";
 
     fn log() -> PageLog {
-        let mut log = PageLog::new(false, OWN);
+        let mut log = PageLog::new(&Open {
+            origin: OWN.into(),
+            ..Default::default()
+        });
         log.name = "activity 1".into();
         log
     }
@@ -494,6 +505,41 @@ mod tests {
         assert_eq!(log.say(&reply(true)), None);
         let refused = log.say(&reply(false)).unwrap().1;
         assert_eq!(refused, "activity 1: the server refused what it asked, 410");
+    }
+
+    /// The name an activity domain gives a release says which one it is.
+    #[test]
+    fn an_activitys_own_address_is_told_as_that() {
+        let own = "https://0planted0.games.planted.example";
+        let mut log = PageLog::new(&Open {
+            origin: OWN.into(),
+            src: format!("{own}/index.html"),
+            pass: Some(Box::new(stellarr_engine::wire::Pass {
+                name: "planted".into(),
+                value: "planted".into(),
+            })),
+            ..Default::default()
+        });
+        log.name = "activity 1".into();
+        let told = [
+            ("/index.html", "its own address/….html"),
+            ("/_stellarr/start/planted", "its own address/_stellarr/…"),
+        ];
+        for (path, wanted) in told {
+            let refused = FromHelper::Refused {
+                what: "navigation".into(),
+                url: format!("{own}{path}"),
+            };
+            let line = log.hear(&refused, Instant::now()).unwrap().1;
+            assert_eq!(line, format!("activity 1: no navigation: {wanted}"));
+        }
+        let nothing = FromHelper::Failed {
+            url: String::new(),
+            code: -1,
+            text: "planted".into(),
+        };
+        let line = log.hear(&nothing, Instant::now()).unwrap().1;
+        assert_eq!(line, "activity 1: the page did not load, net error -1");
     }
 
     /// What feeds a video is counted apart from the rest a page misses, and

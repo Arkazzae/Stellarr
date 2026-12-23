@@ -161,6 +161,7 @@ pub fn run(link: Link, frames: Frames, mode: Mode, sandbox: Sandbox) -> io::Resu
     let mut shown = String::new();
     while let Some(message) = wire::receive::<ToHelper>(&mut reader)? {
         match message {
+            ToHelper::Start { .. } => {}
             ToHelper::Open(open) => {
                 send(FromHelper::Loaded {
                     url: format!("{}/_stellarr/host/index.html", open.origin),

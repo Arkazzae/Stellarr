@@ -197,20 +197,20 @@ fn path(path: &str) -> String {
     out
 }
 
-/// Where a request went, for a line about it: a known site by its name, the
-/// server at `own` as that, any other as another host, each with what may be
-/// told of its path.
-pub fn place(address: &str, own: &str) -> String {
+/// Where a request went, for a line about it: a known site by its name, an
+/// address of `own` by what it is called here, any other as another host,
+/// each with what may be told of its path.
+pub fn place(address: &str, own: &[(&str, &str)]) -> String {
     let Some((host, rest)) = parts(address) else {
         // `data:`, `blob:` and what is no address at all.
         return "the page".into();
     };
-    let host = match site(host) {
-        Some(site) => site,
-        None if parts(own).is_some_and(|(own, _)| own.eq_ignore_ascii_case(host)) => SERVER.into(),
-        None => "another host".into(),
+    let called = || {
+        let is = |own: &str| parts(own).is_some_and(|(own, _)| own.eq_ignore_ascii_case(host));
+        let own = own.iter().find(|(own, _)| is(own));
+        own.map_or("another host", |(_, name)| name).to_owned()
     };
-    host + &path(rest)
+    site(host).unwrap_or_else(called) + &path(rest)
 }
 
 /// Every address of the web cut to a known site or "the server", and what may
@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn a_request_is_told_by_its_place_alone() {
-        let own = "https://planted.example.org";
+        let own = [("https://planted.example.org", SERVER)];
         for (address, told) in [
             (
                 "https://www.youtube.com/youtubei/v1/player?key=planted",
@@ -467,7 +467,7 @@ mod tests {
             ("https://notyoutube.com/", "another host"),
             ("data:text/plain,planted", "the page"),
         ] {
-            assert_eq!(place(address, own), told);
+            assert_eq!(place(address, &own), told);
         }
     }
 }

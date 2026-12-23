@@ -83,6 +83,16 @@ pub struct Run<'a> {
 
 impl<'a> Run<'a> {
     pub fn start(name: &str, sandbox: Sandbox, switches: &[String]) -> std::io::Result<Run<'a>> {
+        Run::start_apart(name, sandbox, switches, "")
+    }
+
+    /// The same for an activity with an origin of its own.
+    pub fn start_apart(
+        name: &str,
+        sandbox: Sandbox,
+        switches: &[String],
+        apart: &str,
+    ) -> std::io::Result<Run<'a>> {
         let dir = workdir(name);
         let log = dir.join("helper.log");
         let mut all: Vec<String> = std::env::var("STELLARR_ENGINE_SWITCHES")
@@ -103,6 +113,7 @@ impl<'a> Run<'a> {
             max_width: 2560,
             max_height: 1440,
             sandbox,
+            apart: apart.into(),
             switches: all,
             log: Some(log.clone()),
             patience: Duration::from_secs(30),
@@ -251,6 +262,44 @@ impl<'a> Run<'a> {
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let i = (y * self.picture.width + x) as usize * 4;
         self.picture.rgba[i..i + 4].try_into().unwrap()
+    }
+}
+
+/// Findings a test's page logged as `probe <what> <json>`, in order: `(what, json)`.
+pub fn findings(run: &Run) -> Vec<(String, String)> {
+    run.said
+        .iter()
+        .filter_map(|e| match e {
+            FromHelper::Console { text, .. } => {
+                let rest = text.strip_prefix("probe ")?;
+                let (what, value) = rest.split_once(' ').unwrap_or((rest, ""));
+                // "fullscreen exit" and similar keep their second word.
+                Some((what.to_owned(), value.trim().to_owned()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn finding(run: &Run, what: &str) -> Option<String> {
+    findings(run)
+        .into_iter()
+        .rev()
+        .find(|(w, _)| w == what)
+        .map(|(_, v)| v)
+}
+
+/// Waits until the page logged `what`.
+pub fn expect(run: &mut Run, what: &str, patience: Duration) -> Option<String> {
+    let end = Instant::now() + patience;
+    loop {
+        if let Some(value) = finding(run, what) {
+            return Some(value);
+        }
+        if Instant::now() > end {
+            return None;
+        }
+        run.idle(Duration::from_millis(50));
     }
 }
 

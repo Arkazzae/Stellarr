@@ -2,7 +2,7 @@
 //! calls, learns who is inside from them, and keeps the lease meanwhile.
 use super::*;
 use data_encoding::BASE64;
-use scripted::{GIF, INSTALL, KEY, PAGE, webp};
+use scripted::{ADMITS, GIF, INSTALL, KEY, OWN, PAGE, TICKET, webp};
 use std::sync::{Arc, Mutex};
 
 fn page_script(permissions: &[&str]) -> Arc<Mutex<scripted::Script>> {
@@ -24,8 +24,34 @@ fn open(frame: &str) -> Value {
     relayed(json!({"op":"open","initialState":{},"frame":frame}))
 }
 
+/// A launch whose files the server puts at `src`: what came of it, whether
+/// the seat it took went back, and the room's events.
+async fn launched(
+    script: &Arc<Mutex<scripted::Script>>,
+    src: String,
+) -> (View, bool, mpsc::Receiver<Event>) {
+    let description = {
+        let mut s = script.lock().unwrap();
+        s.src = Some(src);
+        if s.description.is_empty() {
+            s.description = PAGE.into();
+        }
+        s.description.clone()
+    };
+    let (api, scope) = scripted::api(scripted::start(script.clone()).await);
+    let (tx, rx) = mpsc::channel(4);
+    let entry: Entry = serde_json::from_value(scripted::entry(&description)).unwrap();
+    let launch = Request::Launch("personal".into(), Box::new(entry));
+    let view = execute(&api, &scope, launch, tx).await.unwrap();
+    let left = script.lock().unwrap().ops.iter().any(|op| op == "(leave)");
+    (view, left, rx)
+}
+fn own_start() -> String {
+    format!("https://{OWN}/_stellarr/start/{TICKET}")
+}
+
 #[tokio::test]
-async fn a_page_launches_from_the_instance_origin_only() {
+async fn a_page_launches_from_the_instance_origin() {
     let script = page_script(&["storage.shared", "media.gifs"]);
     let (handle, state, _rx) = play(&script, "personal", PAGE).await;
     let page = state.page().expect("a page");
@@ -34,6 +60,7 @@ async fn a_page_launches_from_the_instance_origin_only() {
         format!("https://chat.test/_activity/{KEY}/index.html")
     );
     assert_eq!(page.origin, "https://chat.test");
+    assert_eq!(page.cookie, None);
     assert_eq!(page.permissions, ["storage.shared", "media.gifs"]);
     assert!(page.files && page.gifs && !page.giphy);
     assert_eq!(page.load, 0);
@@ -58,29 +85,9 @@ async fn a_page_launches_from_the_instance_origin_only() {
     let printed = format!("{seat:?} {handle:?}");
     assert!(!printed.contains("lease"), "{printed}");
     drop(handle);
-    let launch = |src: String| async move {
-        let script = page_script(&[]);
-        {
-            let mut s = script.lock().unwrap();
-            s.src = Some(src);
-            s.description = PAGE.into();
-        }
-        let (api, scope) = scripted::api(scripted::start(script.clone()).await);
-        let (tx, rx) = mpsc::channel(4);
-        let entry: Entry = serde_json::from_value(scripted::entry(PAGE)).unwrap();
-        let view = execute(
-            &api,
-            &scope,
-            Request::Launch("personal".into(), Box::new(entry)),
-            tx,
-        )
-        .await
-        .unwrap();
-        let left = script.lock().unwrap().ops.iter().any(|op| op == "(leave)");
-        (view, left, rx)
-    };
     // A page the instance names relative to itself is its own.
-    let (view, left, _rx) = launch(format!("/_activity/{KEY}/index.html")).await;
+    let relative = format!("/_activity/{KEY}/index.html");
+    let (view, left, _rx) = launched(&page_script(&[]), relative).await;
     let View::Playing(_, _, state) = view else {
         panic!("{view:?}")
     };
@@ -90,28 +97,133 @@ async fn a_page_launches_from_the_instance_origin_only() {
     );
     assert!(!left);
     // Elsewhere it is refused, and the seat it took goes back.
-    for (src, reason) in [
-        (
-            "https://orbita.activities.test/_stellarr/start/ticket".to_owned(),
-            page::DOMAIN,
-        ),
-        (
-            format!("http://chat.test/_activity/{KEY}/index.html"),
-            page::DOMAIN,
-        ),
-        ("https://chat.test/files/index.html".to_owned(), INVALID),
-        (
-            format!("https://chat.test/_activity/{KEY}/index.html?next=1"),
-            INVALID,
-        ),
+    for src in [
+        format!("https://orbita.games.test/_stellarr/start/{TICKET}"),
+        format!("http://chat.test/_activity/{KEY}/index.html"),
+        "https://chat.test/files/index.html".to_owned(),
+        format!("https://chat.test/_activity/{KEY}/index.html?next=1"),
     ] {
-        let (view, left, _) = launch(src.clone()).await;
-        assert!(
-            matches!(view, View::Refused(_, _, r) if r == reason),
-            "{src}"
-        );
+        let script = page_script(&[]);
+        let (view, left, _) = launched(&script, src.clone()).await;
+        assert!(matches!(view, View::Refused(_, _, INVALID)), "{src}");
         assert!(left, "{src}");
+        assert!(!went_out(&script, "/_activity-files/"), "{src}");
     }
+}
+/// Whether a request for a path that starts so came.
+fn went_out(script: &Mutex<scripted::Script>, start: &str) -> bool {
+    let script = script.lock().unwrap();
+    script.paths.iter().any(|path| path.starts_with(start))
+}
+
+#[tokio::test]
+async fn a_page_with_an_origin_of_its_own_is_let_in_by_its_cookie() {
+    let script = page_script(&["storage.shared"]);
+    script.lock().unwrap().start = scripted::admitted();
+    let (view, left, mut rx) = launched(&script, own_start()).await;
+    let View::Playing(_, handle, state) = view else {
+        panic!("{view:?}")
+    };
+    assert!(!left);
+    let page = state.page().unwrap().clone();
+    assert_eq!(page.src, format!("https://{OWN}/index.html"));
+    assert_eq!(page.origin, "https://chat.test");
+    let cookie = page.cookie.as_ref().expect("a cookie");
+    assert_eq!((cookie.name.as_str(), cookie.value.as_str()), ADMITS);
+    let printed = format!("{state:?} {cookie:?} {handle:?}");
+    for secret in [OWN, TICKET, ADMITS.0, ADMITS.1] {
+        assert!(!printed.contains(secret), "{printed}");
+    }
+    // The ticket went to that origin alone, without the account's session,
+    // and the redirect was not followed.
+    let heads = |start: &str| -> Vec<String> {
+        let script = script.lock().unwrap();
+        let of = |head: &&String| head.starts_with(&format!("GET {start}"));
+        let heads = script.heads.iter().filter(of);
+        heads.map(|head| head.to_ascii_lowercase()).collect()
+    };
+    let start = heads("/_activity-files/_stellarr/start/");
+    assert_eq!(start.len(), 1);
+    assert!(start[0].contains(&format!("host: {OWN}")), "{}", start[0]);
+    assert!(!start[0].contains("cookie"), "{}", start[0]);
+    assert!(heads("/_activity-files/index.html").is_empty());
+    // The page loads again by the same cookie, with no new launch.
+    assert!(handle.submit(Input::Reload));
+    let again = state_of(until(&mut rx, update(|s| s.page().is_some_and(|p| p.load == 1))).await);
+    assert_eq!(again.page().unwrap(), &Page { load: 1, ..page });
+    assert_eq!(heads("/_activity-files/_stellarr/start/").len(), 1);
+    assert_eq!(script.lock().unwrap().launches.len(), 1);
+}
+
+#[tokio::test]
+async fn a_quiz_is_read_at_an_origin_of_its_own_by_the_same_cookie() {
+    let script = page_script(&[]);
+    {
+        let mut s = script.lock().unwrap();
+        s.start = scripted::admitted();
+        s.description = scripted::QUIZ.into();
+    }
+    let (view, _, mut rx) = launched(&script, own_start()).await;
+    let View::Playing(_, handle, state) = view else {
+        panic!("{view:?}")
+    };
+    assert!(state.quiz().is_some_and(|b| b.total > 0));
+    assert!(handle.submit(Input::Reload));
+    until(&mut rx, update(|s| s.phase == Phase::Ready)).await;
+    let script = script.lock().unwrap();
+    let quizzes: Vec<_> = script
+        .heads
+        .iter()
+        .filter(|head| head.starts_with("GET /_activity-files/quiz.json "))
+        .collect();
+    assert_eq!(quizzes.len(), 2);
+    for head in quizzes {
+        let head = head.to_ascii_lowercase();
+        let cookies: Vec<_> = head.lines().filter(|l| l.starts_with("cookie:")).collect();
+        let own = format!("cookie: {}={}", ADMITS.0.to_ascii_lowercase(), ADMITS.1);
+        assert_eq!(cookies, [own.as_str()]);
+        assert!(head.contains(&format!("host: {OWN}")), "{head}");
+    }
+    assert_eq!(script.launches.len(), 1);
+}
+
+#[tokio::test]
+async fn a_ticket_brings_exactly_one_cookie_or_nothing_starts() {
+    let (status, good) = scripted::admitted();
+    let (name, value) = ADMITS;
+    let cookie = format!("set-cookie: {name}={value}\r\n");
+    for (status, lines) in [
+        (403, String::new()),
+        (200, good.clone()),
+        (301, good.clone()),
+        (status, good.replace("/index.html", "/")),
+        (
+            status,
+            good.replace("/index.html", "https://example.org/index.html"),
+        ),
+        (status, good.replace("location: /index.html\r\n", "")),
+        (status, "location: /index.html\r\n".into()),
+        (status, format!("{good}{cookie}")),
+        (status, good.replace(name, "session")),
+        (status, good.replace("personal-", "other-")),
+        (status, good.replace(name, "__Host-stellarr-act-personal-x")),
+        (status, good.replace(value, "x")),
+        (status, good.replace(value, "")),
+    ] {
+        let script = page_script(&[]);
+        script.lock().unwrap().start = (status, lines.clone());
+        let (view, left, _) = launched(&script, own_start()).await;
+        assert!(
+            matches!(view, View::Refused(_, _, INVALID)),
+            "{status} {lines}"
+        );
+        assert!(left, "{status} {lines}");
+    }
+    // Other cookies are not the activity's.
+    let script = page_script(&[]);
+    script.lock().unwrap().start = (status, format!("{good}set-cookie: theme=dark\r\n"));
+    let (view, ..) = launched(&script, own_start()).await;
+    assert!(matches!(view, View::Playing(..)), "{view:?}");
 }
 
 #[tokio::test]

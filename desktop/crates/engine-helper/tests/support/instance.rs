@@ -23,6 +23,14 @@ use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 pub const HOST: &str = "chat.test";
 pub const ORIGIN: &str = "https://chat.test";
+/// Activity domains the front answers for besides: one that has nothing in
+/// common with the instance's name, and one below it.
+pub const GAMES: &str = "games.test";
+pub const BELOW: &str = "act.chat.test";
+/// Where the API has what is asked for at such a domain.
+const FILES: &str = "/_activity-files/";
+/// A path of every host that the front itself sends on to `other.test`.
+pub const AWAY: &str = "/test-away";
 
 pub fn random() -> String {
     use std::hash::{BuildHasher, RandomState};
@@ -59,7 +67,7 @@ impl Drop for Api {
     }
 }
 
-fn start_api() -> (Api, String, String) {
+fn start_api(more: &[(&str, &str)]) -> (Api, String, String) {
     let dir = std::env::temp_dir().join(format!("stellarr-engine-api-{}", random()));
     std::fs::create_dir_all(&dir).unwrap();
     let bin = std::env::var_os("STELLARR_API_BIN").expect("set STELLARR_API_BIN to the API");
@@ -73,6 +81,7 @@ fn start_api() -> (Api, String, String) {
         .env("STELLARR_ENVIRONMENT", "Testing")
         .env("STELLARR_API_LISTEN", "127.0.0.1:0")
         .env("STELLARR_DATA_ROOT", &dir)
+        .envs(more.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -172,7 +181,8 @@ async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
     }
 }
 
-/// One request per connection: the head gains the forwarding headers, the
+/// One request per connection: the head gains the forwarding headers and an
+/// activity's own name the path of its files, as from the image's proxy; the
 /// body and the whole response pass through as they are.
 async fn forward(
     mut client: tokio_rustls::server::TlsStream<TcpStream>,
@@ -196,7 +206,12 @@ async fn forward(
     if std::env::var_os("STELLARR_ENGINE_FRONT_LOG").is_some() {
         eprintln!("front: {request}");
     }
-    let mut out = format!("{request}\r\n");
+    if request.split(' ').nth(1) == Some(AWAY) {
+        let answer = "HTTP/1.1 302 Found\r\nLocation: https://other.test/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        client.write_all(answer.as_bytes()).await?;
+        return client.shutdown().await;
+    }
+    let mut out = String::new();
     let mut length = 0usize;
     let mut host = String::new();
     for line in lines {
@@ -214,6 +229,12 @@ async fn forward(
         out.push_str(line);
         out.push_str("\r\n");
     }
+    let own = [GAMES, BELOW].iter().any(|domain| host.ends_with(domain));
+    let request = match request.split_once(" /") {
+        Some((method, path)) if own => format!("{method} {FILES}{path}"),
+        _ => request.to_owned(),
+    };
+    out.insert_str(0, &format!("{request}\r\n"));
     out.push_str(&format!(
         "X-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: {host}\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n\r\n"
     ));
@@ -360,15 +381,34 @@ pub fn sdk() -> [PathBuf; 2] {
 
 impl Instance {
     pub fn start() -> Instance {
+        Instance::start_with(&[])
+    }
+
+    /// An instance that gives each release an origin of its own below
+    /// `domain`, which is `GAMES` or `BELOW`.
+    pub fn with_domain(domain: &str) -> Instance {
+        Instance::start_with(&[
+            ("STELLARR_ACTIVITY_DOMAIN", domain),
+            ("STELLARR_ACTIVITY_ORIGIN", ORIGIN),
+        ])
+    }
+
+    fn start_with(more: &[(&str, &str)]) -> Instance {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .enable_all()
             .build()
             .unwrap();
-        let (api, direct, code) = start_api();
+        let (api, direct, code) = start_api(more);
         let db = api.dir.join("db/stellarr.db");
         let backend: SocketAddr = direct.trim_start_matches("http://").parse().unwrap();
-        let front = rt.block_on(front(backend, vec![HOST.into(), "other.test".into()]));
+        let hosts = [
+            HOST,
+            "other.test",
+            &format!("*.{GAMES}"),
+            &format!("*.{BELOW}"),
+        ];
+        let front = rt.block_on(front(backend, hosts.map(String::from).to_vec()));
         let (owner, guest, channel) = rt.block_on(async {
             let password = format!("Qa7!{}", random());
             let registered = plain(&direct, None)
@@ -548,12 +588,38 @@ impl Instance {
         self.room_as(&self.guest, launch, action)
     }
 
-    /// The engine switches that send `chat.test` and `other.test` to the
-    /// front and accept its certificate.
+    /// Trades a launch's ticket at the activity's own origin, as the app
+    /// does: the page's address there, and the cookie's name and value.
+    pub fn admit(&self, launch: &Launch) -> (String, String, String) {
+        let start = reqwest::Url::parse(&launch.src).unwrap();
+        let host = start.host_str().unwrap().to_owned();
+        let response = self.rt.block_on(async {
+            reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap()
+                .get(format!("{}{FILES}{}", self.direct, &start.path()[1..]))
+                .header("host", &host)
+                .header("x-forwarded-host", &host)
+                .header("x-forwarded-proto", "https")
+                .send()
+                .await
+                .unwrap()
+        });
+        assert_eq!(response.status(), 302, "{response:?}");
+        let cookie = response.headers()["set-cookie"].to_str().unwrap();
+        let (name, value) = cookie.split(';').next().unwrap().split_once('=').unwrap();
+        let src = format!("https://{host}/index.html");
+        (src, name.into(), value.into())
+    }
+
+    /// The engine switches that send the front's hosts to it and accept its
+    /// certificate.
     pub fn switches(&self) -> Vec<String> {
         vec![
             format!(
-                "host-resolver-rules=MAP chat.test {ip}:{port},MAP other.test {ip}:{port},MAP * ~NOTFOUND",
+                "host-resolver-rules=MAP chat.test {ip}:{port},MAP other.test {ip}:{port},MAP *.{GAMES} {ip}:{port},MAP *.{BELOW} {ip}:{port},MAP * ~NOTFOUND",
                 ip = self.front.ip,
                 port = self.front.port
             ),

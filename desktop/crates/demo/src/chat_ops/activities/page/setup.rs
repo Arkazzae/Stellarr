@@ -3,6 +3,7 @@
 //! picture and the browser profiles, the folder downloads are saved in, and
 //! the sandbox rule. Finding the engine creates nothing; the folders are
 //! made when a helper starts.
+use super::pump::origin;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
@@ -240,9 +241,9 @@ impl Setup {
             .ok_or_else(|| io::Error::other("no private folder for the activity engine"))
     }
 
-    /// A browser profile for one helper start, fresh each time: activities
-    /// run in a frame with an opaque origin, so nothing in it is worth
-    /// keeping.
+    /// A browser profile for one helper start, fresh each time. What a page
+    /// may keep, it keeps in the room; an activity with an origin of its own
+    /// has the browser's storage too, which goes with the helper.
     pub(super) fn profile(&self) -> io::Result<PathBuf> {
         Ok(self
             .runtime()?
@@ -261,12 +262,16 @@ impl Setup {
     /// every frame and file from that address, so an instance the person
     /// pinned gets its key accepted. Only the instance the page opens:
     /// another one the person pinned stays refused in this helper. A player
-    /// loads nothing from the instance, so no key is accepted for it.
+    /// loads nothing from the instance, nor does an activity with an origin
+    /// of its own, whose certificate has to be one a browser takes: no key is
+    /// accepted for either.
     pub(super) fn switches_for(&self, open: &Open) -> Vec<String> {
         let mut switches = self.switches.clone();
         if open.player {
             switches.push(PLAYER_SWITCH.into());
-        } else if let Some(key) = (self.pinned)(&open.origin) {
+        } else if open.pass.is_none()
+            && let Some(key) = (self.pinned)(&open.origin)
+        {
             switches.push(format!("ignore-certificate-errors-spki-list={key}"));
         }
         switches
@@ -302,6 +307,10 @@ impl Setup {
             max_width: MOST,
             max_height: MOST,
             sandbox: self.sandbox_for(open),
+            apart: match open.pass {
+                Some(_) => origin(&open.src).into(),
+                None => String::new(),
+            },
             switches,
             #[cfg(test)]
             log: self.log.clone(),

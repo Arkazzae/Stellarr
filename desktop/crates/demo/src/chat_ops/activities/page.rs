@@ -18,11 +18,11 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use stellarr_client::chat_ops::activities::{
-    Caller, Device, DockState, Lease, Page, Tile, dock_push, volume_push,
+    CERTIFICATE, Caller, Device, DockState, Lease, Page, Tile, dock_push, volume_push,
 };
 use stellarr_client::voice::level::Meter;
 use stellarr_client::voice::{Cameras, Picture, Shot, Showcase};
-use stellarr_engine::wire::{Button, Pointer, modifiers};
+use stellarr_engine::wire::{Button, Pass, Pointer, modifiers};
 use stellarr_engine::{Open, ToHelper};
 use stellarr_ui::input::RawKey;
 use stellarr_ui::paint::Fit;
@@ -250,6 +250,7 @@ impl PageBody {
     ) -> PageBody {
         let page = Page {
             src,
+            cookie: None,
             origin,
             permissions: vec![],
             embed_hosts: vec![],
@@ -339,6 +340,12 @@ impl PageBody {
         let open = Open {
             origin: self.page.origin.clone(),
             src: self.page.src.clone(),
+            pass: self.page.cookie.clone().map(|c| {
+                Box::new(Pass {
+                    name: c.name,
+                    value: c.value,
+                })
+            }),
             title: self.title.clone(),
             permissions: self.page.permissions.clone(),
             embed_hosts: self.page.embed_hosts.clone(),
@@ -935,6 +942,7 @@ impl Body for PageBody {
                 ),
                 // A player's alone: its card says it.
                 Failure::Load => web!("attachment.playbackError"),
+                Failure::Certificate => language::worker_message(CERTIFICATE),
             }
             .into(),
         )

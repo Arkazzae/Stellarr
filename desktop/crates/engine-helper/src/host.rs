@@ -8,11 +8,13 @@
 //! session never enters the engine. Only the main frame's requests are
 //! answered here, and only while the main frame shows the host page.
 //!
+//! An activity with an origin of its own (`apart`) is framed there.
+//!
 //! A video provider's player gets a page of its own there (`player`): no
 //! scripts, no bridge, and limits on what the player fetches.
 
 use crate::cef::{self, Object, Ref, Text, call, zeroed};
-use crate::{player, state, tell};
+use crate::{apart, player, state, tell};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::sync::{LazyLock, Mutex};
@@ -90,12 +92,18 @@ fn headers(open: &Open) -> Vec<(&'static str, String)> {
             "default-src 'none'; script-src {origin}{PREFIX}; connect-src {origin}{PREFIX}bridge; frame-src {files}; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'"
         )
     };
-    vec![
+    let mut headers = vec![
         ("Content-Security-Policy", policy),
         ("Cache-Control", "no-store".into()),
         ("X-Content-Type-Options", "nosniff".into()),
         ("Referrer-Policy", "strict-origin-when-cross-origin".into()),
-    ]
+    ];
+    if open.pass.is_some() {
+        // With `isolate-origins`, no process for the page that the activity
+        // is in, though the two may share a registrable domain.
+        headers.push(("Origin-Agent-Cluster", "?1".into()));
+    }
+    headers
 }
 
 /// The test page's own limits, which are no wider than an activity's.
@@ -120,6 +128,7 @@ fn hello() -> serde_json::Value {
     serde_json::json!({
         "origin": open.origin,
         "src": open.src,
+        "own": open.pass.is_some(),
         "title": open.title,
         "permissions": open.permissions,
         "embedHosts": open.embed_hosts,
@@ -368,7 +377,7 @@ unsafe extern "C" fn cancel(this: *mut cef::cef_resource_handler_t) {
     }
 }
 
-fn resource_handler() -> Ref<cef::cef_resource_handler_t> {
+pub(crate) fn resource_handler() -> Ref<cef::cef_resource_handler_t> {
     let mut cef: cef::cef_resource_handler_t = zeroed();
     cef.open = Some(open);
     cef.get_response_headers = Some(response_headers);
@@ -569,6 +578,29 @@ struct Requests {
     resources: Ref<cef::cef_resource_request_handler_t>,
 }
 
+/// The same rules for a request that no frame makes, as a shared worker's.
+unsafe extern "C" fn frameless_request_handler(
+    this: *mut cef::cef_request_context_handler_t,
+    browser: *mut cef::cef_browser_t,
+    frame: *mut cef::cef_frame_t,
+    request: *mut cef::cef_request_t,
+    _navigation: c_int,
+    _download: c_int,
+    _initiator: *const cef::cef_string_t,
+    _disable_default: *mut c_int,
+) -> *mut cef::cef_resource_request_handler_t {
+    // SAFETY: `this` is the handler made in `context_handler`; references ours.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let _frame = Ref::adopt(frame);
+        let _request = Ref::adopt(request);
+        Object::<cef::cef_request_context_handler_t, Requests>::data(this)
+            .resources
+            .clone()
+            .into_raw()
+    }
+}
+
 unsafe extern "C" fn resource_request_handler(
     this: *mut cef::cef_request_handler_t,
     browser: *mut cef::cef_browser_t,
@@ -669,10 +701,25 @@ unsafe extern "C" fn before_browse(
         let (frame, request) = (frame.ptr(), request.ptr());
         let url = cef::take(call!(request.get_url()));
         if call!(frame.is_main()) == 0 {
-            return match player_shown() {
-                Some(src) => player_browse(&src, frame, url),
-                None => 0,
-            };
+            if let Some(src) = player_shown() {
+                return player_browse(&src, frame, url);
+            }
+            // What the activity frames itself is held by the server's headers.
+            let stays = nested(frame)
+                || state()
+                    .open
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|open| apart::stays(open, &url));
+            if stays {
+                return 0;
+            }
+            tell(FromHelper::Refused {
+                what: "navigation".into(),
+                url,
+            });
+            return 1;
         }
         let allowed = state()
             .open
@@ -745,14 +792,27 @@ unsafe extern "C" fn render_terminated(
     });
 }
 
-/// The browser's request handler: navigation rules and the host page.
-pub(crate) fn request_handler() -> Ref<cef::cef_request_handler_t> {
+/// What the helper answers, refuses and hears of single requests.
+fn resources() -> Ref<cef::cef_resource_request_handler_t> {
     let mut resources: cef::cef_resource_request_handler_t = zeroed();
     resources.on_before_resource_load = Some(before_resource_load);
     resources.get_resource_handler = Some(resource_handler_for);
     resources.on_resource_response = Some(resource_response);
     resources.on_resource_load_complete = Some(resource_done);
-    let resources = Object::create(resources, ());
+    Object::create(resources, ())
+}
+
+/// The page's context handler, for the requests that reach no browser's.
+pub(crate) fn context_handler() -> Ref<cef::cef_request_context_handler_t> {
+    let mut cef: cef::cef_request_context_handler_t = zeroed();
+    cef.get_resource_request_handler = Some(frameless_request_handler);
+    let resources = resources();
+    Object::create(cef, Requests { resources })
+}
+
+/// The browser's request handler: navigation rules and the host page.
+pub(crate) fn request_handler() -> Ref<cef::cef_request_handler_t> {
+    let resources = resources();
     let mut cef: cef::cef_request_handler_t = zeroed();
     cef.on_before_browse = Some(before_browse);
     cef.on_open_urlfrom_tab = Some(open_from_tab);
@@ -782,5 +842,39 @@ mod tests {
         }
         assert!(answers(&shows(test), false, &format!("{test}#stellarr=1")));
         assert!(!answers(&shows(test), false, host));
+    }
+
+    #[test]
+    fn an_activity_with_an_origin_of_its_own_is_the_only_one_framed() {
+        let mut open = Open {
+            origin: "https://chat.test".into(),
+            src: "https://a1.act.chat.test/index.html".into(),
+            pass: Some(Box::new(wire::Pass {
+                name: "n".into(),
+                value: "v".into(),
+            })),
+            ..Default::default()
+        };
+        let of = |open: &Open, name: &str| {
+            headers(open)
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, value)| value)
+        };
+        let policy = of(&open, "Content-Security-Policy").unwrap();
+        assert!(
+            policy.contains("; frame-src https://a1.act.chat.test/; "),
+            "{policy}"
+        );
+        assert_eq!(of(&open, "Origin-Agent-Cluster").as_deref(), Some("?1"));
+        for main in [false, true] {
+            assert!(!answers(
+                &open,
+                main,
+                "https://a1.act.chat.test/_stellarr/host/bridge"
+            ));
+        }
+        open.pass = None;
+        assert_eq!(of(&open, "Origin-Agent-Cluster"), None);
     }
 }

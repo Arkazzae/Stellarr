@@ -95,6 +95,7 @@ fn as_page(from: &Path, dir: &Path) -> PathBuf {
 fn page_of(launch: &Launch, load: u32) -> Page {
     Page {
         src: launch.src.clone(),
+        cookie: None,
         origin: ORIGIN.into(),
         permissions: launch.permissions.clone(),
         embed_hosts: vec![],
@@ -1073,6 +1074,7 @@ fn the_picture_path_per_frame() {
             max_width: setup::MOST,
             max_height: setup::MOST,
             sandbox: stellarr_engine::Sandbox::Off,
+            apart: String::new(),
             switches: vec![],
             log: None,
             patience: Duration::from_secs(5),

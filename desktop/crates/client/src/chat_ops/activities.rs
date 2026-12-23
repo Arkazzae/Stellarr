@@ -6,7 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+
+use files::Files;
+
 pub mod dock;
+mod files;
 pub(crate) mod listing;
 mod page;
 #[cfg(test)]
@@ -15,6 +19,7 @@ mod quiz;
 mod running;
 mod stream;
 pub mod window;
+pub use files::{CERTIFICATE, Cookie};
 #[cfg(any(test, feature = "fixtures"))]
 pub use page::Calls;
 pub use page::{
@@ -603,6 +608,7 @@ async fn launch(
         host,
         lease,
         launch: Value::Null,
+        files: None,
         frame: crate::new_message_id(),
         personal: place == "personal",
         live: None,
@@ -647,8 +653,10 @@ struct Room {
     place: String,
     host: Host,
     lease: Value,
-    /// The launch answer: where the package's files are, under the lease.
+    /// The launch answer.
     launch: Value,
+    /// Where it said the package's files are.
+    files: Option<Files>,
     frame: String,
     personal: bool,
     /// What the channel list last said runs there.
@@ -811,19 +819,22 @@ impl Room {
             .map(|_| ())
     }
     async fn open(&mut self, entry: &Entry, launch: Value) -> ResultWire<(Kind, State)> {
-        let page = if entry.page() {
+        if entry.page() {
             if launch["install"] != entry.install {
                 return Err(INVALID);
             }
-            Some(Page::from_launch(&self.host.api, &launch)?)
         } else if launch["install"] != entry.install
             || launch["permissions"] != json!([])
             || launch["embedHosts"] != json!([])
         {
             return Err(UNSUPPORTED);
-        } else {
-            None
+        }
+        let files = Files::of(&self.host.api, &launch).await?;
+        let page = match entry.page() {
+            true => Some(Page::from_launch(&self.host.api, &launch, &files)?),
+            false => None,
         };
+        self.files = Some(files);
         self.launch = launch;
         let listed = self.host.list(Some(&self.lease)).await?;
         if !listed.activities.iter().any(|e| e.running && e.same(entry)) {
