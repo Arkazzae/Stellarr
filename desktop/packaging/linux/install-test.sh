@@ -73,12 +73,19 @@ done
 grep -qx "format=$format" "$lib/packaged" || fail "$lib/packaged does not name the $format"
 for file in /usr/share/applications/online.stellarr.Stellarr.desktop \
     /usr/share/metainfo/online.stellarr.Stellarr.metainfo.xml \
+    /usr/share/polkit-1/actions/online.stellarr.Stellarr.policy \
     /usr/share/icons/hicolor/scalable/apps/online.stellarr.Stellarr.svg \
     /usr/share/icons/hicolor/256x256/apps/online.stellarr.Stellarr.png; do
     [[ -f $file ]] || fail "$file is missing"
 done
 found=$(find "$lib" \( -name chrome-sandbox -o -perm /6000 \) -print)
 [[ -z $found ]] || fail "$lib holds chrome-sandbox or a setuid or setgid file: $found"
+# What runs as root nobody else may change. The folders above are the system's:
+# on GitHub's machines everybody can write to /usr/share.
+found=$(find "$lib" "$lib/stellarr-install-update" \
+    /usr/share/polkit-1/actions/online.stellarr.Stellarr.policy -maxdepth 0 \
+    \( ! -user root -o ! -group root -o -perm /022 \) -print)
+[[ -z $found ]] || fail "others than root can change $found"
 # Every library each executable and library links must be on the system.
 files=$(find "$lib" -type f)
 missing=0
@@ -94,8 +101,8 @@ while read -r file; do
     fi
 done <<< "$files"
 (( missing == 0 )) || exit 1
-# At least the app and the monitor.
-(( linked >= 2 )) || fail "ldd read only $linked of the files in $lib"
+# At least the app, the monitor and what installs a new version.
+(( linked >= 3 )) || fail "ldd read only $linked of the files in $lib"
 echo "ldd found every library for $linked files"
 if [[ ${VALIDATE_METADATA:-} == 1 ]]; then
     appstreamcli validate --no-net /usr/share/metainfo/online.stellarr.Stellarr.metainfo.xml
@@ -146,6 +153,13 @@ if [[ -n ${ENGINE_TEST:-} && -f $lib/stellarr-engine-helper ]]; then
         fail 'the installed engine helper did not start in its sandbox'
 fi
 
+# What installs new versions refuses to start without its two files, and has
+# made its folder by then.
+code=0
+as_root "$lib/stellarr-install-update" /none /none || code=$?
+[[ $code == 6 ]] || fail "stellarr-install-update ended with $code without a file to read"
+as_root test -f /var/cache/stellarr-update/lock || fail 'stellarr-install-update made no folder'
+
 # Remove it again.
 case $format in
 deb) as_root env DEBIAN_FRONTEND=noninteractive apt-get purge -y stellarr-desktop ;;
@@ -157,8 +171,9 @@ rpm)
     fi
     ;;
 esac
-for path in "$lib" /usr/share/stellarr /usr/bin/stellarr-desktop "$profile" \
-    /usr/share/applications/online.stellarr.Stellarr.desktop; do
+for path in "$lib" /usr/share/stellarr /usr/bin/stellarr-desktop "$profile" /var/cache/stellarr-update \
+    /usr/share/applications/online.stellarr.Stellarr.desktop \
+    /usr/share/polkit-1/actions/online.stellarr.Stellarr.policy; do
     [[ ! -e $path && ! -L $path ]] || fail "$path is still there after removal"
 done
 if [[ $expect_profile == loaded ]] && as_root aa-status | grep -q stellarr-engine-helper; then

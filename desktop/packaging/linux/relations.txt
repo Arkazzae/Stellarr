@@ -20,6 +20,7 @@ Depends	fonts-dejavu-core | fonts-noto-core | fonts-liberation2	(default-fonts-c
 Recommends	mesa-vulkan-drivers | libgl1-mesa-dri	(mesa-vulkan-drivers or Mesa-dri)	graphics drivers
 Recommends	xdg-desktop-portal	xdg-desktop-portal	the file picker
 Recommends	libfido2-1	libfido2.so.1()(64bit)	passkeys and security keys
+Recommends	pkexec | policykit-1	/usr/bin/pkexec	the administrator's password when the app installs its new version
 Suggests	gnome-keyring	gnome-keyring	a Secret Service that keeps the encryption keys
 Suggests	gstreamer1.0-tools	(gstreamer1 or gstreamer-utils)	gst-launch-1.0, which runs screen capture on Wayland
 Suggests	gstreamer1.0-plugins-base	(gstreamer1-plugins-base or gstreamer-plugins-base)	videoconvert, videoscale and videorate for screen capture on Wayland

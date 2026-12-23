@@ -4,13 +4,13 @@
 #
 #   bash packaging/linux/packages.sh [stage] [out]
 #
-# stage, by default target/ship, holds stellarr-desktop and stellarr-monitor,
-# and beside them stellarr-engine-helper, the engine pack in engine/ and
-# ffmpeg, with generated licence texts in licences/. Everything installs to
-# /usr/lib/stellarr, beside the app, where the app looks for it. With
-# STELLARR_PACKAGES_COMPLETE=1, as for a release, a missing helper, engine or
-# FFmpeg is an error; otherwise a warning. STELLARR_PACKAGE_VERSION replaces
-# the version of crates/app/Cargo.toml. The rpm comes out unsigned; see
+# stage, by default target/ship, holds stellarr-desktop, stellarr-monitor and
+# stellarr-install-update, and beside them stellarr-engine-helper, the engine
+# pack in engine/ and ffmpeg, with generated licence texts in licences/.
+# Everything installs to /usr/lib/stellarr, beside the app, where the app looks
+# for it. With STELLARR_PACKAGES_COMPLETE=1, as for a release, a missing helper,
+# engine or FFmpeg is an error; otherwise a warning. STELLARR_PACKAGE_VERSION
+# replaces the version of crates/app/Cargo.toml. The rpm comes out unsigned; see
 # packaging/README.md for signing. Files are dated from SOURCE_DATE_EPOCH, by
 # default the commit's time, so the same files give the same packages.
 set -euo pipefail
@@ -41,7 +41,7 @@ is_elf() {
 }
 
 # Inputs.
-for file in stellarr-desktop stellarr-monitor; do
+for file in stellarr-desktop stellarr-monitor stellarr-install-update; do
     [[ -f $stage/$file ]] && is_elf "$stage/$file" || fail "$stage/$file is not a Linux executable"
 done
 missing=()
@@ -81,7 +81,10 @@ mkdir -p "$out"
 root=$tmp/root
 lib=$root/usr/lib/stellarr
 install -d -m 755 "$lib" "$root/usr/bin"
-install -m 755 "$stage/stellarr-desktop" "$stage/stellarr-monitor" "$lib/"
+install -m 755 "$stage/stellarr-desktop" "$stage/stellarr-monitor" "$stage/stellarr-install-update" "$lib/"
+# The app has a new version of the package installed by that last program,
+# which the system runs as root once it was given the password.
+install -D -m 644 "$here/$id.policy" "$root/usr/share/polkit-1/actions/$id.policy"
 helper=no
 if [[ -f $stage/stellarr-engine-helper ]]; then
     helper=yes
@@ -235,14 +238,20 @@ mapfile -t suggests < <(relations Suggests 2)
     echo "Description: $summary"
     sed 's/^/ /' <<< "$description"
 } > "$deb/DEBIAN/control"
+# What stellarr-install-update keeps goes with the package, but not on an
+# upgrade, when that program may be at work.
+script 'case "$1" in
+    remove|purge)
+        remove_profile
+        rm -rf /var/cache/stellarr-update
+        ;;
+esac' > "$deb/DEBIAN/postrm"
+chmod 755 "$deb/DEBIAN/postrm"
 if [[ $helper == yes ]]; then
     script 'case "$1" in
     configure|triggered) install_profile ;;
 esac' > "$deb/DEBIAN/postinst"
-    script 'case "$1" in
-    remove|purge) remove_profile ;;
-esac' > "$deb/DEBIAN/postrm"
-    chmod 755 "$deb/DEBIAN/postinst" "$deb/DEBIAN/postrm"
+    chmod 755 "$deb/DEBIAN/postinst"
     # A later AppArmor 4 brings abi/4.0, and with it the profile.
     echo 'interest-noawait /etc/apparmor.d/abi' > "$deb/DEBIAN/triggers"
 fi
@@ -306,22 +315,27 @@ spec=$tmp/$name.spec
     echo "/usr/share/applications/$id.desktop"
     echo "/usr/share/icons/hicolor/*/apps/$id.*"
     echo "/usr/share/metainfo/$id.metainfo.xml"
+    echo "/usr/share/polkit-1/actions/$id.policy"
     echo "%dir /usr/share/licenses/$name"
     echo "%license /usr/share/licenses/$name/*"
     if [[ $helper == yes ]]; then
         echo '/usr/share/stellarr'
+    fi
+    echo
+    # On an upgrade the new package's %post runs before the old one's %preun,
+    # and stellarr-install-update is at work, so only a removal ($1 = 0) takes
+    # the profile and that program's folder away.
+    echo '%preun'
+    echo 'if [ "$1" -eq 0 ]; then'
+    cat "$here/apparmor/scripts.sh"
+    echo 'remove_profile'
+    echo 'rm -rf /var/cache/stellarr-update'
+    echo 'fi'
+    if [[ $helper == yes ]]; then
         echo
         echo '%post'
         cat "$here/apparmor/scripts.sh"
         echo 'install_profile'
-        echo
-        # On an upgrade the new package's %post runs before the old one's
-        # %preun, so only a removal ($1 = 0) takes the profile away.
-        echo '%preun'
-        echo 'if [ "$1" -eq 0 ]; then'
-        cat "$here/apparmor/scripts.sh"
-        echo 'remove_profile'
-        echo 'fi'
         echo
         echo '%filetriggerin -- /etc/apparmor.d/abi'
         cat "$here/apparmor/scripts.sh"
