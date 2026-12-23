@@ -12,7 +12,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 
 /// How often a computer without a network is looked at for one. The look
 /// asks the system's routes and sends nothing.
-const LOOK: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 1000 });
+const LOOK: Duration = Duration::from_secs(1);
 /// An app that loses a room or its server sooner than this after it opened
 /// is not opened again by itself.
 const SETTLED: Duration = Duration::from_secs(10);
@@ -242,7 +242,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Waits on a page that says `stop` while `act` has the network and the
-    /// person's commands; gives the choice made and the pages shown.
+    /// person's commands; gives the choice made and the pages shown. The
+    /// clock is the test's own: a computer that stalls skips no look.
     fn waited(
         stop: Stop,
         there: bool,
@@ -257,6 +258,7 @@ mod tests {
         let network = AtomicBool::new(there);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
+            .start_paused(true)
             .build()
             .unwrap();
         let again = runtime.block_on(async {
