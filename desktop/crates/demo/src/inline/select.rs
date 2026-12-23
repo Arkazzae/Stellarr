@@ -9,7 +9,7 @@ use crate::editor::{word_after, word_at, word_before};
 use crate::select::{At, Part};
 use stellarr_ui::{
     input::System,
-    text::{bidi, mono},
+    text::{LineBox, bidi, mono},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -195,7 +195,7 @@ pub(super) fn bands(face: Face, value: &str, x: i32, picked: Range<usize>) -> Ve
     }
     out
 }
-/// A plain line from `at` with its letters at `y`, `picked` of its bytes
+/// A plain line from `at` with its letters on `y`, `picked` of its bytes
 /// and maybe the break after it selected.
 #[cold]
 pub(super) fn over_plain(
@@ -203,7 +203,7 @@ pub(super) fn over_plain(
     at: Rect,
     line: &str,
     face: Face,
-    y: i32,
+    y: LineBox,
     picked: Range<usize>,
     past: bool,
 ) {

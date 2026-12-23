@@ -300,6 +300,8 @@ impl<'a> Canvas<'a> {
             Rect::new(from, top, (to - from).max(0) as u32, line.height)
         };
         let base = top + line.base;
+        // All of a line stand on one baseline, whatever their size.
+        let y = self.set.line(base, self.rest + line.rest);
         // A box round the letters: their own height and `more` over and under.
         let (ascent, descent) = (self.set.ascent(), self.set.descent());
         let round = |r: Rect, ascent: i32, descent: i32| {
@@ -398,7 +400,6 @@ impl<'a> Canvas<'a> {
             let value = &p.text[piece.range.clone()];
             let face = run.face(&set);
             let start = left + piece.x;
-            let y = base - baseline(face.size());
             let letters = |s: &mut Surface, on: Option<Color>| {
                 let ink = on.unwrap_or(ink);
                 if let Some((icon, _)) = &run.icon {
@@ -521,7 +522,8 @@ impl<'a> Canvas<'a> {
         self.folding(all, false, |canvas, cut| {
             let first = canvas.y;
             for (n, line) in (0..).zip(&lines) {
-                let down = style.lines(n);
+                let past = Tall::parts(n * style.leading);
+                let down = past.rounded();
                 if down as i32 >= cut {
                     break;
                 }
@@ -531,7 +533,9 @@ impl<'a> Canvas<'a> {
                 }
                 let from = line.as_ptr() as usize - body.as_ptr() as usize;
                 let picked = canvas.picked_on(body, from..from + line.len());
-                let (x, text) = (canvas.x, y + canvas.style.text());
+                let rest = canvas.rest + past.past_pixel();
+                let text = canvas.set.line(y + canvas.set.base, rest);
+                let x = canvas.x;
                 let Some(s) = canvas.surface.as_deref_mut() else {
                     continue;
                 };

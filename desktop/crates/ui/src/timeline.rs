@@ -30,6 +30,11 @@ impl Tall {
         nearest(self.0 as u64) as u32
     }
 
+    /// How far past that number it goes, or short of it, in 1/64 px.
+    pub const fn past_pixel(self) -> i32 {
+        self.0 as i32 - (self.rounded() << 6) as i32
+    }
+
     /// `px` taller, or shorter, but never under nothing.
     pub fn grown(self, px: i32) -> Self {
         self.grown_parts(px << 6)

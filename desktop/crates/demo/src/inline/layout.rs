@@ -5,7 +5,7 @@
 //! the width or the letters change.
 use super::*;
 use std::cell::Ref;
-use stellarr_ui::text::{baseline, bidi, breaks, mono};
+use stellarr_ui::text::{LineBox, baseline, bidi, breaks, mono};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// `.msg-mention`'s padding at both ends, on every line it is on.
@@ -72,6 +72,15 @@ impl Set {
         let [side, margin, _] = self.picture;
         (side * self.em / 1000, margin * self.em / 1000)
     }
+    /// The line box that puts text of the set on `base` at 100 %, and at
+    /// other scales where the browser has it in a line that starts `rest`
+    /// 1/64 px under the pixel it was put on.
+    pub fn line(&self, base: i32, rest: i32) -> LineBox {
+        let leading = (100 * self.leading + 32) >> 6;
+        let line = self.face.line_below(leading, base - self.base, 0);
+        // Half a pixel and more would be another pixel at 100 %.
+        line.lowered(rest.clamp(-32, 31)).on_pixels()
+    }
     /// How far over the baseline a server emoji starts.
     pub fn emoji_top(&self) -> i32 {
         let under = self.picture[2] * self.em / 1000;
@@ -99,8 +108,10 @@ pub(super) struct Line {
     pub range: Range<usize>,
     /// Its parts from left to right.
     pub pieces: Range<usize>,
-    /// From the paragraph's top.
+    /// From the paragraph's top: the pixel nearest to it, and how far past
+    /// that it is, in 1/64 px.
     pub y: i32,
+    pub rest: i32,
     pub height: u32,
     /// From the line's top to the baseline of its text.
     pub base: i32,
@@ -424,12 +435,13 @@ impl Prose {
             let leading = Tall::parts(set.leading).rounded() as i32;
             under = taller(side - set.emoji_top() - (leading - set.base));
         }
-        let y = laid.tall.rounded();
+        let (y, rest) = (laid.tall.rounded(), laid.tall.past_pixel());
         laid.tall = laid.tall + Tall::parts(set.leading) + Tall::px((over + under) as u32);
         laid.lines.push(Line {
             range: line,
             pieces: from..laid.pieces.len(),
             y: y as i32,
+            rest,
             height: laid.tall.rounded() - y,
             base: set.base + over,
             end,
@@ -440,6 +452,36 @@ impl Prose {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stellarr_client::chat_ops::appearance::Theme;
+
+    #[test]
+    fn words_stand_on_their_line_box_as_on_whole_pixels_at_100_percent() {
+        let sizes = (-1..=1).flat_map(|size| [false, true].map(|compact| (size, compact)));
+        let styles = sizes.map(|(size, compact)| {
+            Type::from(Theme {
+                size,
+                compact,
+                ..Theme::default()
+            })
+        });
+        let cheer = Type {
+            size: transcript::jumbo::SIZE,
+            leading: transcript::jumbo::LEADING,
+            ..Type::default()
+        };
+        for style in styles.chain([cheer]) {
+            let set = Set::of(style, 500);
+            for rest in [-40, -32, 0, 31, 40] {
+                let line = set.line(set.base, rest);
+                assert_eq!(
+                    line.top(set.face.size(), 1.),
+                    style.text(),
+                    "{size} px",
+                    size = style.size
+                );
+            }
+        }
+    }
 
     /// Lines Chrome broke at 15 px with the web's rules for a message's
     /// words, a server emoji as `*`, and how far each reaches without the
