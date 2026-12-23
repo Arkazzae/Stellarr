@@ -17,7 +17,7 @@ pub(crate) use bars::{FieldBar, Written, paint_grip};
 pub(crate) use clicks::{Clicks, Under};
 pub(crate) use hand::Hand;
 pub(crate) use history::Past;
-pub(crate) use words::word_at;
+pub(crate) use words::{after as word_after, before as word_before, word_at};
 
 /// Where `key` leads from the `i`th of the `lines` that show `body`: to the
 /// line beside it, with Ctrl to the nearest of another paragraph, `along` which
@@ -520,7 +520,8 @@ impl ChatScene {
     /// has the key that Ctrl is held with.
     pub(crate) fn far_in_words(&self, event: Event) -> Event {
         let far = matches!(event, Event::Key(Key::Far(_)) | Event::Extend(Key::Far(_)));
-        if far && !self.words_have_keys() {
+        let picked = matches!(event, Event::Extend(_)) && self.pick_has_keys();
+        if far && !picked && !self.words_have_keys() {
             event.near()
         } else {
             event

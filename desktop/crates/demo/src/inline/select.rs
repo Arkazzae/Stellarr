@@ -5,9 +5,13 @@ use super::canvas::{Fold, past};
 use super::layout::{CODE, Laid, Line, Set as Setting};
 use super::listing::{bits, px};
 use super::*;
-use crate::editor::word_at;
+use crate::editor::{word_after, word_at, word_before};
 use crate::select::{At, Part};
-use stellarr_ui::text::{bidi, mono};
+use stellarr_ui::{
+    input::System,
+    text::{bidi, mono},
+};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Chrome's own selection colour, as the web sets none: #3367D1 made
 /// see-through so that it stays the same on white. White letters lie on it.
@@ -35,7 +39,7 @@ pub(crate) struct Found {
 }
 
 /// A line as it is painted.
-pub(super) struct Strip<'a> {
+pub(crate) struct Strip<'a> {
     block: usize,
     y: i32,
     height: u32,
@@ -355,6 +359,55 @@ impl<'a> Strip<'a> {
     }
 }
 
+/// A painted line, as the arrow keys go over it.
+pub(crate) struct Span {
+    pub from: At,
+    /// Past its last letter.
+    pub to: At,
+    /// A line of the text starts with it, and does not only go on.
+    pub begins: bool,
+    pub y: i32,
+    pub height: u32,
+}
+impl Strip<'_> {
+    pub(crate) fn span(&self) -> Span {
+        Span {
+            from: At::new(self.block, self.start),
+            to: At::new(self.block, self.start + self.line.len()),
+            begins: self.start == 0 || self.text[..self.start].ends_with('\n'),
+            y: self.y,
+            height: self.height,
+        }
+    }
+    /// How far along the line the place at `byte` is.
+    pub(crate) fn along(&self, byte: usize) -> i32 {
+        let pieces = self.pieces();
+        let on = pieces.iter().find(|p| p.range.contains(&byte));
+        let Some(p) = on.or_else(|| pieces.iter().rfind(|p| p.range.end <= byte)) else {
+            return self.x;
+        };
+        let value = &self.line[p.range.start - self.start..p.range.end - self.start];
+        let byte = byte.min(p.range.end) - p.range.start;
+        let past = match p.mono {
+            _ if p.whole || p.covered => u32::from(byte > 0) * p.width,
+            Some(size) => mono::width(&value[..byte], size),
+            None => p.face.caret_x(value, byte),
+        };
+        p.x + past as i32
+    }
+    /// The place nearest to `x` that is this line's and not the next one's,
+    /// which may begin where this one ends.
+    pub(crate) fn at_along(&self, x: i32) -> At {
+        let end = self.start + self.line.len();
+        let next = self.text[end..].chars().next();
+        let last = match self.line.grapheme_indices(true).next_back() {
+            Some((i, _)) if next.is_some_and(|c| !matches!(c, ' ' | '\n' | '\r')) => self.start + i,
+            _ => end,
+        };
+        At::new(self.block, self.find(x, 0).at.byte.min(last))
+    }
+}
+
 /// Words that can be selected, block by block.
 pub(crate) trait Worded {
     /// Whether the blocks are paragraphs of a page, which Chrome copies with
@@ -428,6 +481,52 @@ pub(crate) trait Worded {
         let (text, _) = self.block(end.block)?;
         let (byte, _) = text.char_indices().next_back()?;
         self.word_round(At::new(end.block, byte))
+    }
+    /// The bytes that are selected whole or not at all: server emoji, and
+    /// what is covered.
+    fn wholes(&self, prose: Option<&Prose>) -> Vec<Range<usize>> {
+        let revealed = self.revealed();
+        let mut all: Vec<Range<usize>> = vec![];
+        let mut last = None;
+        for run in prose.into_iter().flat_map(|p| &p.runs) {
+            let covered = run.style.spoiler.filter(|&n| !revealed[n]);
+            match all.last_mut() {
+                // A spoiler in several styles is one all the same.
+                Some(whole) if covered.is_some() && covered == last => whole.end = run.range.end,
+                _ if covered.is_some() || run.icon.is_some() => all.push(run.range.clone()),
+                _ => {}
+            }
+            last = covered;
+        }
+        all
+    }
+    /// The place a letter after `at`, or before it if `back`. With a `system`
+    /// it is the stop a word further, as that system has them. None past the
+    /// words' ends.
+    fn place_beside(&self, at: At, back: bool, word: Option<System>) -> Option<At> {
+        let (text, prose) = self.block(at.block)?;
+        if at.byte == if back { 0 } else { text.len() } {
+            let block = match back {
+                true => at.block.checked_sub(1)?,
+                false => at.block + 1,
+            };
+            let (text, _) = self.block(block)?;
+            let edge = At::new(block, if back { text.len() } else { 0 });
+            let further = word.filter(|&system| back || system != System::Windows);
+            let further = further.and_then(|_| self.place_beside(edge, back, word));
+            return Some(further.unwrap_or(edge));
+        }
+        let (before, after) = text.split_at(at.byte);
+        let byte = match word {
+            Some(_) if back => word_before(text, at.byte),
+            Some(system) => word_after(text, at.byte, system),
+            None if back => before.grapheme_indices(true).next_back()?.0,
+            None => at.byte + after.graphemes(true).next()?.len(),
+        };
+        let mut wholes = self.wholes(prose).into_iter();
+        let whole = wholes.find(|w| w.start < byte && byte < w.end);
+        let byte = whole.map_or(byte, |w| if back { w.start } else { w.end });
+        Some(At::new(at.block, byte))
     }
     /// The line at `at`, as a triple click takes it: with the break after it,
     /// unless it ends the words.
@@ -509,7 +608,7 @@ impl Row {
     }
     /// The painted lines of the words laid out from `y` = 0, from the top,
     /// until `visit` has had enough.
-    fn strips(&self, column: u32, style: Type, mut visit: impl FnMut(Strip) -> bool) {
+    pub(crate) fn strips(&self, column: u32, style: Type, mut visit: impl FnMut(Strip) -> bool) {
         let (mut y, mut rest) = (0, 0);
         let face = style.face();
         let set = Setting::of(style, column);

@@ -568,6 +568,9 @@ fn the_words_on_a_card_are_copied_as_chrome_copies_them() {
     scene.hold_shift(true);
     clicks(&mut scene, said, 1);
     assert_eq!(copied(&mut scene).as_deref(), Some("górach\n\nLu"));
+    // An arrow with Shift carries it on, and the card stays.
+    scene.event(Event::Extend(Key::Right), 0);
+    assert_eq!(copied(&mut scene).as_deref(), Some("górach\n\nLub"));
     // Other words end it.
     scene.shell.members[1].custom_status = Some("W domu".into());
     assert_eq!(copied(&mut scene), None);

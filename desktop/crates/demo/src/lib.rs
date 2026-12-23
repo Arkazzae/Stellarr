@@ -773,7 +773,12 @@ impl ChatScene {
         let let_go = matches!(event, Event::Up | Event::Leave | Event::Blur);
         let picked = self.pick_follow(&event, now_ms);
         let yields = match event {
-            Event::Down | Event::Extend(_) | Event::Key(Key::SelectAll) => Some(true),
+            Event::Extend(_) if self.pick_has_keys() => None,
+            Event::Down
+            | Event::Extend(_)
+            | Event::Text(_)
+            | Event::Tab { .. }
+            | Event::Key(Key::SelectAll) => Some(true),
             Event::Secondary => Some(false),
             _ => None,
         };
@@ -903,7 +908,7 @@ impl ChatScene {
             // pointer where it is.
             if !self.card_event(&event)
                 && !self.call_view_event(&event, now_ms)
-                && !(self.talk_reachable() && self.pick_copy(&event))
+                && !(self.talk_reachable() && (self.pick_copy(&event) || self.pick_extend(&event)))
                 && !self.code_turn(&event, now_ms)
                 && !self.code_key(&event, now_ms)
             {
@@ -968,6 +973,7 @@ impl ChatScene {
             return true;
         }
         if self.pick_copy(&event)
+            || self.pick_extend(&event)
             || self.clip_event(&event)
             || self.code_turn(&event, now_ms)
             || self.code_key(&event, now_ms)

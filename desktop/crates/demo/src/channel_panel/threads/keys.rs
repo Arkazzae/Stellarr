@@ -257,6 +257,10 @@ impl ChatScene {
         self.panel.focused = true;
         self.panel.stop = stop.filter(|_| !editor);
     }
+    /// The keyboard is on something of the thread to press, not in a field.
+    pub(crate) fn thread_on_stop(&self) -> bool {
+        self.panel.focused && self.panel.stop.is_some()
+    }
     /// The keyboard is on the button `c` of the thread's box.
     pub(crate) fn thread_tool_keyed(&self, c: Control) -> bool {
         self.panel.focused && self.panel.stop == Some(Hit::Tool(c))

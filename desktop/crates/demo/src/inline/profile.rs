@@ -235,21 +235,24 @@ impl Profile {
             part.walk(&mut canvas, self.column, top);
         }
     }
+    /// The painted lines, from the top, until `visit` has had enough.
+    pub(crate) fn strips(&self, visit: &mut dyn FnMut(Strip) -> bool) {
+        for (n, (part, top)) in self.tops(0).enumerate() {
+            let set = part.set(self.column);
+            let laid = part.words.laid(set);
+            for (i, line) in laid.lines.iter().enumerate() {
+                let y = part.line_top(top, i);
+                if !visit(Strip::of(n, y, &part.words, &laid, line, &[], &set)) {
+                    return;
+                }
+            }
+        }
+    }
     /// The place nearest to `at`, counted from the top left corner. The room
     /// over the words and beside them is theirs, as their padding is on web.
     pub(crate) fn place_at(&self, at: (i32, i32)) -> Option<Found> {
-        let found = nearest(at, self.column, self.words_end(), |visit| {
-            for (n, (part, top)) in self.tops(0).enumerate() {
-                let set = part.set(self.column);
-                let laid = part.words.laid(set);
-                for (i, line) in laid.lines.iter().enumerate() {
-                    let y = part.line_top(top, i);
-                    if !visit(Strip::of(n, y, &part.words, &laid, line, &[], &set)) {
-                        return;
-                    }
-                }
-            }
-        })?;
+        let end = self.words_end();
+        let found = nearest(at, self.column, end, |visit| self.strips(visit))?;
         let own = (0..self.height() as i32).contains(&at.1);
         let under = match found.under {
             Under::Beside if own => Under::Line,

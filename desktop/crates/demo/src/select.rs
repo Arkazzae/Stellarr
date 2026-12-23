@@ -1,7 +1,7 @@
 //! Selecting the words of messages and of a profile card with the mouse and
 //! copying them, as a browser does on the web's page: by letters, by words
 //! after a double click, by lines after a triple one, over one message or
-//! several.
+//! several. The arrow keys with Shift carry on what is selected.
 //!
 //! What is selected hangs on messages and places in their words, never on
 //! places in the window, so it stays put while the list scrolls or grows. It
@@ -11,6 +11,8 @@ use super::*;
 use inline::profile::Profile;
 use inline::select::{Found, Under, Worded};
 use std::ops::Range;
+
+mod keys;
 
 /// How far the hand may slip on a link or a covered spoiler and still press
 /// it.
@@ -281,6 +283,10 @@ struct Selection {
     /// word or a line each. All between them is selected.
     fixed: Range<End>,
     moving: Range<End>,
+    /// The arrows carried it on last. It may be empty then and go on again.
+    keyed: bool,
+    /// How far along the lines they go up and down.
+    along: Option<i32>,
 }
 
 /// The button that is down since a press on words.
@@ -495,6 +501,8 @@ impl ChatScene {
             by,
             fixed: ends(fixed),
             moving: ends(moving),
+            keyed: false,
+            along: None,
         })
     }
     /// Ctrl+A outside a field takes all the words of the transcript.
@@ -710,16 +718,7 @@ impl ChatScene {
         let delta = i64::from(over) * ms / FRAME_MS;
         if delta != 0 {
             press.scrolled = now;
-            self.stop_glide();
-            match list {
-                List::Front => {
-                    self.scroll_by(delta);
-                    self.refresh();
-                }
-                List::Private => self.scroll_talk(delta),
-                List::Thread => self.pick_scroll_thread(delta),
-                List::Card => self.pick_scroll_card(delta),
-            }
+            self.pick_scroll(list, delta);
             let offset = self.pick_page(list).map(|w| w.scrolled().0);
             if let Some(press) = &mut self.picked.press {
                 press.offset = offset.unwrap_or_default();
@@ -728,8 +727,21 @@ impl ChatScene {
         }
         true
     }
-    /// The window has one selection: a press in a field or words selected
-    /// there end this one, and so does a right click on other words.
+    fn pick_scroll(&mut self, list: List, delta: i64) {
+        self.stop_glide();
+        match list {
+            List::Front => {
+                self.scroll_by(delta);
+                self.refresh();
+            }
+            List::Private => self.scroll_talk(delta),
+            List::Thread => self.pick_scroll_thread(delta),
+            List::Card => self.pick_scroll_card(delta),
+        }
+    }
+    /// The window has one selection: a field that is pressed, written in or
+    /// come to by Tab ends this one, and so do words selected there and a
+    /// right click on other words.
     pub(crate) fn pick_yield(&mut self, field: bool) {
         if self.picked.selection.is_none() || self.picked.press.is_some() {
             return;
@@ -751,7 +763,7 @@ impl ChatScene {
             false => &[List::Front, List::Private, List::Thread],
         };
         let gone = if field {
-            self.ime_position().is_some()
+            self.ime_position().is_some() && !self.thread_on_stop()
         } else {
             lists.iter().any(|&list| elsewhere(list) == Some(true))
         };

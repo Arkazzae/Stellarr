@@ -61,7 +61,7 @@ fn solid(c: char) -> bool {
 
 /// The stop before byte `at`: where a word, marks in a row or the end of a
 /// line begins.
-pub(super) fn before(text: &str, at: usize) -> usize {
+pub(crate) fn before(text: &str, at: usize) -> usize {
     let mut run = None;
     for i in seams(text).into_iter().rev().filter(|&i| i < at) {
         let here = text[i..].chars().next();
@@ -79,7 +79,7 @@ pub(super) fn before(text: &str, at: usize) -> usize {
 
 /// The stop after byte `at`: where a word, marks in a row or the end of a
 /// line ends, and on Windows where the next one begins.
-pub(super) fn after(text: &str, at: usize, system: System) -> usize {
+pub(crate) fn after(text: &str, at: usize, system: System) -> usize {
     let on = system == System::Windows;
     // The spaces after a stop, but for those that end the text.
     let past = |i: usize| {

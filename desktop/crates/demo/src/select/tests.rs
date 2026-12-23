@@ -4,6 +4,8 @@
 use super::*;
 use stellarr_client::images::emoji::{Catalog, Icon};
 
+mod keys;
+
 const CODE: &str =
     "Kod:\n```rust\nfn main() {\n    let x = 1;\n\n    let y = 2;\n}\n```\npo kodzie";
 const LAB: [(&str, &str); 11] = [

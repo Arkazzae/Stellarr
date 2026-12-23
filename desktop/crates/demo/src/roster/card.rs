@@ -946,8 +946,10 @@ impl ChatScene {
                 return true;
             }
             // Of the lists too: a card leaves what is selected there.
-            Event::Key(Key::Copy) if !editing => {
-                self.pick_copy(event);
+            Event::Key(Key::Copy) | Event::Extend(_) if !editing => {
+                if !self.pick_copy(event) {
+                    self.pick_extend(event);
+                }
                 return true;
             }
             Event::Extend(key) | Event::Key(key) if editing => {

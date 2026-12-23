@@ -427,6 +427,9 @@ fn a_conversations_words_are_selected_as_a_channels() {
     let link = place(&scene, List::Private, under, "stronie", 0);
     let ends = [(under, "stronie", 0), (under, "Mapa", 1)];
     assert_eq!(picked(&mut scene, ends).as_deref(), Some("apa na "));
+    // An arrow with Shift carries it on.
+    scene.event(Event::Extend(Key::Left), 0);
+    assert_eq!(copied(&mut scene).as_deref(), Some("Mapa na "));
     scene.picked.clear();
     clicks(&mut scene, link, 1);
     let there = Action::OpenWeb("https://example.org/a".into());

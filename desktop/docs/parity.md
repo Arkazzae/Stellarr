@@ -84,7 +84,7 @@ Known differences:
 - The web's translation of messages is missing.
 - A message on its way offers only **Kopiuj tekst** before the server has it, where the web's other actions ask the server for an ID it does not know. A channel sends one message at a time.
 - A message inside a thread does not offer **Wątek**. The thread it opens on the web can never hold an answer.
-- A selection keeps the blank lines of a copied code block, which the web loses. A drag that begins on a link selects its words, where Chrome drags the link. Files, cards and players inside a selection leave nothing in the copied text. Chinese and Japanese words are taken sign by sign. Shift with the arrow keys does not extend a selection. Ctrl+A with a profile card open takes the messages or, where there are none, the words on the card; the web takes both.
+- A selection keeps the blank lines of a copied code block, which the web loses. A drag that begins on a link selects its words, where Chrome drags the link. Files, cards and players inside a selection leave nothing in the copied text. Chinese and Japanese words are taken sign by sign. Shift with the arrow keys goes on past the place where the selection began, where Chrome stops; Shift with Page Up or Page Down only scrolls. Ctrl+A with a profile card open takes the messages or, where there are none, the words on the card; the web takes both.
 - Bold inside inline code is drawn in the regular weight, and a link under a spoiler gets no card.
 - A typing sentence that does not fit ends in "…", where the web cuts it off.
 
