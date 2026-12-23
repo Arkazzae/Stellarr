@@ -246,7 +246,7 @@ unsafe fn buffer<'a>(ptr: *const u8, len: usize) -> ResultWire<&'a [u8]> {
 fn native(options: Options, pin: Secret) -> ResultWire<Value> {
     #[cfg(test)]
     if options.rp == "localhost" {
-        return tests::answer(options);
+        return tests::answer(options, pin);
     }
     #[cfg(windows)]
     {

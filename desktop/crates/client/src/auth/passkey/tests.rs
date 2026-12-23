@@ -1,52 +1,24 @@
 use super::*;
-use ring::{
-    rand::SystemRandom,
-    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
+use ctap::memory::{Key, Memory};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
 };
-use std::sync::Mutex;
 
-// No credential or private key is persisted. Used only in this test binary.
-struct Mock {
-    key: EcdsaKeyPair,
-    handle: Vec<u8>,
-    count: u32,
-}
-static KEY: Mutex<Option<Mock>> = Mutex::new(None);
-pub(super) fn answer(options: Options) -> ResultWire<Value> {
-    let id = [3u8; 32];
-    let mut auth = digest(&SHA256, options.rp.as_bytes()).as_ref().to_vec();
-    let mut key = KEY.lock().unwrap();
-    let rng = SystemRandom::new();
-    if let Some(user) = &options.user {
-        assert!(!user.name.is_empty() && !user.display.is_empty());
-        let pk = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
-        let kp =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pk.as_ref(), &rng).unwrap();
-        let point = kp.public_key().as_ref();
-        auth.extend_from_slice(&[0x45, 0, 0, 0, 0]);
-        auth.extend_from_slice(&[5; 16]);
-        auth.extend_from_slice(&[0, 32]);
-        auth.extend_from_slice(&id);
-        auth.extend_from_slice(&[0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]);
-        auth.extend_from_slice(&point[1..33]);
-        auth.extend_from_slice(&[0x22, 0x58, 0x20]);
-        auth.extend_from_slice(&point[33..]);
-        *key = Some(Mock {
-            key: kp,
-            handle: user.id.clone(),
-            count: 0,
-        });
-        options.response(&id, &auth, &[], &[])
-    } else {
-        let mock = key.as_mut().ok_or(REJECTED)?;
-        mock.count += 1;
-        auth.push(5);
-        auth.extend_from_slice(&mock.count.to_be_bytes());
-        let mut signed = auth.clone();
-        signed.extend_from_slice(digest(&SHA256, &options.client).as_ref());
-        let signature = mock.key.sign(&rng, &signed).unwrap();
-        options.response(&id, &auth, signature.as_ref(), &mock.handle)
-    }
+/// The test server's key. It is in memory only, and so are its passkeys.
+static KEY: Mutex<Option<Memory>> = Mutex::new(None);
+const PIN: &str = "2580";
+pub(super) fn answer(options: Options, pin: Secret) -> ResultWire<Value> {
+    let key = KEY
+        .lock()
+        .unwrap()
+        .get_or_insert_with(|| Memory::new(Key::new()))
+        .clone();
+    let watch = ctap::Watch {
+        stop: Arc::default(),
+        until: Instant::now() + Duration::from_millis(options.timeout.into()),
+    };
+    ctap::run(vec![Box::new(key)], &options, &pin, None, &watch).map_err(ctap::Fail::say)
 }
 
 #[test]
@@ -115,7 +87,7 @@ mod fixture {
 }
 
 #[tokio::test]
-#[ignore = "uses a disposable Testing API and in-memory ES256 test authenticator"]
+#[ignore = "uses a disposable Testing API and an in-memory key"]
 async fn passkey_loopback() {
     use crate::{
         Access, Credentials,
@@ -183,7 +155,7 @@ async fn passkey_loopback() {
                                 assert!(!used);
                                 used = true;
                                 assert!(client.command(Command::Enroll(Enroll::UseKey(
-                                    Secret::new(String::new())
+                                    Secret::new(PIN.into())
                                 ))));
                             }
                             Event::Enrollment(Enrollment::Save(codes)) => {
