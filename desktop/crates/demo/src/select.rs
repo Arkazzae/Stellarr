@@ -288,6 +288,8 @@ struct Selection {
     keyed: bool,
     /// How far along the lines they go up and down.
     along: Option<i32>,
+    /// All the words of the card over the list are selected with it.
+    with_card: bool,
 }
 
 /// The button that is down since a press on words.
@@ -323,9 +325,10 @@ impl Picked {
     }
     /// Ends what is selected on a card.
     pub(crate) fn clear_card(&mut self) {
-        let card = |s: &Selection| s.list == List::Card;
-        if self.selection.as_ref().is_some_and(card) {
-            self.clear()
+        match &mut self.selection {
+            Some(s) if s.list == List::Card => self.clear(),
+            Some(s) => s.with_card = false,
+            None => {}
         }
     }
 }
@@ -426,8 +429,12 @@ impl ChatScene {
     }
     /// What is selected of a list on screen, a mere caret included.
     fn pick_range(&self, list: List) -> Option<Range<Spot>> {
-        let s = self.picked.selection.as_ref().filter(|s| s.list == list)?;
-        if self.pick_place(list) != (s.room, s.private, s.thread.as_deref()) {
+        let s = self.picked.selection.as_ref()?;
+        if s.with_card && list == List::Card {
+            return self.pick_page(list)?.all();
+        }
+        let place = (s.room, s.private, s.thread.as_deref());
+        if s.list != list || self.pick_place(list) != place {
             return None;
         }
         let words = self.pick_page(list)?;
@@ -453,11 +460,20 @@ impl ChatScene {
     /// The selected words as Chrome copies them.
     pub(crate) fn pick_text(&self) -> Option<String> {
         let mut out = String::new();
-        if let Some(part) = self.pick_on_card() {
-            self.pick_card_words()?.words.picked_words(part, &mut out);
-            return Some(out);
-        }
         let list = self.picked.selection.as_ref()?.list;
+        if list != List::Card {
+            self.pick_list_text(list, &mut out)?;
+        }
+        if let Some(part) = self.pick_on_card() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            self.pick_card_words()?.words.picked_words(part, &mut out);
+        }
+        Some(out)
+    }
+    /// The selected words of a list's messages.
+    fn pick_list_text(&self, list: List, out: &mut String) -> Option<()> {
         let (chosen, words) = (self.pick_chosen(list)?, self.pick_words(list)?);
         let mut first = true;
         let Range { start, end } = &chosen.0;
@@ -468,9 +484,9 @@ impl ChatScene {
             if !std::mem::take(&mut first) {
                 out.push('\n');
             }
-            row.picked_words(part, &mut out);
+            row.picked_words(part, out);
         }
-        Some(out)
+        Some(())
     }
     /// The copy key takes what is selected.
     pub(crate) fn pick_copy(&mut self, event: &Event) -> bool {
@@ -504,6 +520,7 @@ impl ChatScene {
             moving: ends(moving),
             keyed: false,
             along: None,
+            with_card: false,
         })
     }
     /// Ctrl+A outside a field takes all the words of the transcript.
@@ -520,8 +537,8 @@ impl ChatScene {
         true
     }
     /// Ctrl+A beside the field of an open card takes the messages it lies
-    /// over, as without it. Over none, as in a call, it takes the words on
-    /// the card. The web takes both.
+    /// over and the words on it. Over none, as in a call, it takes the card's
+    /// alone.
     pub(crate) fn pick_all_round_card(&mut self) {
         let messages = if self.social.open {
             self.talk_reachable() && self.pick_all_of(List::Private)
@@ -530,6 +547,8 @@ impl ChatScene {
         };
         if !messages {
             self.pick_all_of(List::Card);
+        } else if let Some(s) = &mut self.picked.selection {
+            s.with_card = true;
         }
     }
 
@@ -559,7 +578,9 @@ impl ChatScene {
         let on = words.hit(i, at);
         let (offset, _) = words.scrolled();
         let range = self.pick_range(list);
-        let shift = self.picked.shift && range.is_some();
+        // Shift goes on from a place in the same words.
+        let same = self.picked.selection.as_ref().map(|s| s.list) == Some(list);
+        let shift = self.picked.shift && same && range.is_some();
         let inside =
             !shift && count == 1 && range.is_some_and(|r| r.start < r.end && r.contains(&spot));
         let mut dragged = false;
@@ -572,6 +593,7 @@ impl ChatScene {
             let moving = words.end(to.start)..words.end(to.end);
             if let Some(s) = &mut self.picked.selection {
                 s.moving = moving;
+                s.with_card = false;
             }
             dragged = true;
         } else if !inside {
