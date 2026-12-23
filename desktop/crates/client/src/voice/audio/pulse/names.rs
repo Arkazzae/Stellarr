@@ -22,6 +22,20 @@ pub struct Survey {
     pub defaults: [Option<String>; 2],
 }
 
+/// Which server it is and its version, for the log. No more is read of what
+/// it says of itself.
+pub fn called(name: &str, version: &str) -> String {
+    let (server, version) = match name.split_once("on PipeWire ") {
+        Some((_, version)) => ("PipeWire", version),
+        None => ("PulseAudio", version),
+    };
+    let digits = version
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .take(12);
+    format!("{server} {}", digits.collect::<String>())
+}
+
 /// What both servers put in place of a speaker where there is none.
 const NOWHERE: &str = "auto_null";
 
@@ -277,6 +291,16 @@ mod tests {
         assert!(!survey.has_microphone());
         survey.nodes[0].push(node(3, "mic", "Microphone"));
         assert!(survey.has_microphone());
+    }
+
+    #[test]
+    fn a_server_is_called_by_its_kind_and_version_alone() {
+        assert_eq!(
+            called("PulseAudio (on PipeWire 1.2.7)", "15.0.0"),
+            "PipeWire 1.2.7"
+        );
+        assert_eq!(called("pulseaudio", "17.0-43-gplanted"), "PulseAudio 17.0");
+        assert_eq!(called("planted", "planted"), "PulseAudio ");
     }
 
     #[test]

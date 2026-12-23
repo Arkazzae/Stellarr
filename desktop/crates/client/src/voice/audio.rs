@@ -360,13 +360,13 @@ fn refused(error: &impl std::fmt::Display) -> bool {
     let text = error.to_string();
     text.contains("0x80070005") || text.contains("Permission denied")
 }
-/// Marks a refusal on its way to the one error the calls tell.
-fn failing<E: std::fmt::Display>(denied: &Flag) -> impl Fn(E) -> &'static str {
+/// Marks a refusal on the error's way to the log.
+fn failing<E: std::fmt::Display>(denied: &Flag) -> impl Fn(E) -> String {
     move |error| {
         if refused(&error) {
             denied.store(true, Ordering::Release);
         }
-        DEVICE
+        error.to_string()
     }
 }
 fn active_voice(samples: &[f32]) -> bool {
@@ -877,6 +877,14 @@ impl Mixer {
         if now != before {
             let _ = self.encoder.set_packet_loss_perc(now);
         }
+    }
+    /// The longest delay a sound that is played here aims for, in ms.
+    pub fn longest_delay(&self) -> f32 {
+        let delays = self.peers.values().map(|track| match &track.waiting {
+            Waiting::Voice(jitter) => jitter.target_ms(),
+            Waiting::Shared(jitter) => jitter.target_ms(),
+        });
+        delays.fold(0., f32::max)
     }
     /// The loss as the encoder plans for it, in percent.
     pub fn planned_loss(&self) -> i32 {

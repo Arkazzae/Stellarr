@@ -12,7 +12,11 @@ mod library;
 #[cfg(test)]
 mod live;
 mod names;
-use super::{Flag, plugged::Listing};
+use super::{
+    super::told::{self, Asked},
+    Flag,
+    plugged::Listing,
+};
 use library::*;
 use names::{Node as Device, Survey};
 use std::{
@@ -79,7 +83,7 @@ enum Job {
         sound: Sound,
         /// Raised when the stream has lost its device or the server.
         failed: Flag,
-        answer: Sender<Option<u64>>,
+        answer: Sender<Result<u64, String>>,
     },
     Close(u64),
 }
@@ -102,9 +106,13 @@ pub(super) fn reached() -> bool {
 pub(super) fn list() -> Option<Listing> {
     ask(Job::List).flatten()
 }
-/// Opens the device of this name, or the system's. None when there is no
-/// such device, or the server does not answer.
-pub(super) fn open(device: Option<&str>, sound: Sound, failed: Flag) -> Option<Stream> {
+/// Which server it is, once a device was looked for on it.
+pub(super) fn called() -> String {
+    let called = CALLED.lock().unwrap_or_else(PoisonError::into_inner);
+    called.clone().unwrap_or_else(|| "a sound server".into())
+}
+/// Opens the device of this name, or the system's. An error is for the log.
+pub(super) fn open(device: Option<&str>, sound: Sound, failed: Flag) -> Result<Stream, String> {
     let device = device.map(str::to_owned);
     ask(|answer| Job::Open {
         device,
@@ -112,7 +120,7 @@ pub(super) fn open(device: Option<&str>, sound: Sound, failed: Flag) -> Option<S
         failed,
         answer,
     })
-    .flatten()
+    .unwrap_or_else(|| Err(UNANSWERED.into()))
     .map(Stream)
 }
 
@@ -181,8 +189,9 @@ struct Desk {
     // The streams go before the server they are on.
     voices: Vec<Voice>,
     server: Option<Server>,
-    /// When the server last went away by itself.
+    /// When the server last went away by itself, and whether it still is.
     lost: Option<Instant>,
+    away: bool,
     /// When the devices of the streams are looked at next.
     look: Option<Instant>,
     /// When the server was last needed.
@@ -192,8 +201,12 @@ struct Desk {
 }
 /// A server has answered since the app started.
 static KNOWN: AtomicBool = AtomicBool::new(false);
+/// What the server last called itself.
+static CALLED: Mutex<Option<String>> = Mutex::new(None);
 /// The streams opened so far, by any thread there was.
 static OPENED: AtomicU64 = AtomicU64::new(0);
+
+const UNANSWERED: &str = "no sound server answers";
 
 /// A step of the library's loop that failed: the connection is no good.
 struct Broken;
@@ -207,6 +220,7 @@ impl Desk {
             voices: Vec::new(),
             server: None,
             lost: None,
+            away: false,
             look: None,
             used: Instant::now(),
             broken: Cell::new(false),
@@ -253,10 +267,16 @@ impl Desk {
                 failed,
                 answer,
             } => {
+                let asked = Asked {
+                    input: matches!(sound, Sound::Records(_)),
+                    chosen: device.is_some(),
+                };
                 let ear = Rc::new(Ear {
                     lib: self.lib,
+                    asked,
                     sound: RefCell::new(sound),
                     failed,
+                    opened: Cell::new(false),
                     begun: Cell::new(false),
                     ahead: Cell::new(AHEAD),
                 });
@@ -285,10 +305,13 @@ impl Desk {
     }
     /// The server went away, and its streams with it.
     fn lose(&mut self) {
+        let open = self.voices.len();
+        told::server(&format!("{} went away, streams open: {open}", called()));
         self.voices.clear();
         self.server = None;
         self.look = None;
         self.lost = Some(Instant::now());
+        self.away = true;
     }
 
     /// One turn of the loop: waits for the server, a bell or `until`, then
@@ -342,6 +365,14 @@ impl Desk {
         if self.server.is_none() {
             self.server = Server::enter(self);
             KNOWN.fetch_or(self.server.is_some(), Ordering::Relaxed);
+            if self.away
+                && self.server.is_some()
+                && let Some(lost) = self.lost
+            {
+                self.away = false;
+                let away = lost.elapsed().as_secs_f32();
+                told::server(&format!("one answers again after {away:.1} s"));
+            }
         }
         self.server.is_some()
     }
@@ -402,9 +433,10 @@ impl Desk {
         Some(survey.listing())
     }
 
-    fn open(&mut self, device: Option<String>, ear: Rc<Ear>) -> Option<u64> {
+    fn open(&mut self, device: Option<String>, ear: Rc<Ear>) -> Result<u64, String> {
         let on = self.found(device.as_deref(), ear.records())?;
         let raw = self.connect(device.as_deref(), &ear)?;
+        ear.opened.set(true);
         let id = OPENED.fetch_add(1, Ordering::Relaxed);
         self.voices.push(Voice {
             id,
@@ -413,12 +445,13 @@ impl Desk {
             on,
             gone: None,
         });
-        Some(id)
+        Ok(id)
     }
     /// The device of this name, or none in particular for the system's own.
     /// Just after the server was lost it is waited for.
-    fn found(&mut self, device: Option<&str>, input: bool) -> Option<Option<Device>> {
+    fn found(&mut self, device: Option<&str>, input: bool) -> Result<Option<Device>, &'static str> {
         loop {
+            let mut why = UNANSWERED;
             if self.reach()
                 && let Some(survey) = self.survey()
             {
@@ -427,12 +460,13 @@ impl Desk {
                     None if input && !survey.has_microphone() => None,
                     None => Some(None),
                 };
-                if node.is_some() {
-                    return node;
+                if let Some(node) = node {
+                    return Ok(node);
                 }
+                why = "there is none";
             }
             if self.lost.is_none_or(|at| at.elapsed() >= RETURN) {
-                return None;
+                return Err(why);
             }
             if self.server.is_some() {
                 self.until(LOOK, || false);
@@ -442,9 +476,15 @@ impl Desk {
         }
     }
     /// Makes a stream for `ear` and waits until it runs.
-    fn connect(&self, device: Option<&str>, ear: &Rc<Ear>) -> Option<Running> {
-        let server = self.server.as_ref()?;
-        let device = device.map(CString::new).transpose().ok()?;
+    fn connect(&self, device: Option<&str>, ear: &Rc<Ear>) -> Result<Running, String> {
+        let server = self.server.as_ref().ok_or(UNANSWERED)?;
+        let refused = || {
+            // SAFETY: the context is good until the server goes.
+            let error = unsafe { (self.lib.context_errno)(server.raw) };
+            format!("the server refused, with error {error}")
+        };
+        let device = device.map(CString::new).transpose();
+        let device = device.map_err(|_| "its name has a zero in it")?;
         let device = device.as_deref().map_or(null(), CStr::as_ptr);
         let input = ear.records();
         ear.begun.set(false);
@@ -461,7 +501,7 @@ impl Desk {
         let stream = unsafe {
             let raw = (self.lib.stream_new)(server.raw, name.as_ptr(), &form, null());
             if raw.is_null() {
-                return None;
+                return Err(refused());
             }
             let stream = Running(self.lib, raw);
             let to = Rc::as_ptr(ear).cast_mut().cast::<c_void>();
@@ -476,7 +516,7 @@ impl Desk {
                 (self.lib.stream_connect_playback)(raw, device, &buffer, flags, same, null_mut())
             };
             if asked < 0 {
-                return None;
+                return Err(refused());
             }
             stream
         };
@@ -485,7 +525,11 @@ impl Desk {
             state.set(stream.state());
             state.get() >= STREAM_READY
         });
-        (settled && state.get() == STREAM_READY).then_some(stream)
+        match state.get() {
+            STREAM_READY => Ok(stream),
+            _ if settled => Err(refused()),
+            _ => Err("the server took too long".into()),
+        }
     }
     /// Follows the devices of the streams through a change. The server moves
     /// a stream whose device goes to another one, and does not always bring
@@ -517,14 +561,14 @@ impl Desk {
                 Some(node) => {
                     voice.raw.stop();
                     match self.connect(Some(&node.name), &voice.ear) {
-                        Some(raw) => {
+                        Ok(raw) => {
                             (voice.raw, voice.on, voice.gone) = (raw, Some(node.clone()), None)
                         }
-                        None => voice.ear.lose(),
+                        Err(why) => voice.ear.broke(&format!("it came back, but {why}")),
                     }
                 }
                 None if now.duration_since(*voice.gone.get_or_insert(now)) >= GONE => {
-                    voice.ear.lose()
+                    voice.ear.broke("it is gone")
                 }
                 None => self.look = Some(now + LOOK),
             }
@@ -696,6 +740,8 @@ unsafe extern "C" fn on_told(_: *mut Context, told: *const Told, to: *mut c_void
         let into = &*to.cast::<Gathered<[Option<String>; 2]>>();
         match told.as_ref() {
             Some(told) => {
+                let called = names::called(&text(told.name), &text(told.version));
+                *CALLED.lock().unwrap_or_else(PoisonError::into_inner) = Some(called);
                 let named = |name| Some(text(name)).filter(|n| !n.is_empty());
                 *into.what.borrow_mut() = [named(told.source), named(told.sink)];
             }
@@ -759,8 +805,12 @@ impl Drop for Running {
 /// What a stream's callbacks reach.
 struct Ear {
     lib: &'static Library,
+    /// What the log knows it by.
+    asked: Asked,
     sound: RefCell<Sound>,
     failed: Flag,
+    /// It was open once, so its end is one the log tells of.
+    opened: Cell<bool>,
     /// A speaker's stream begins on silence as long as its buffer, so that
     /// the call is asked for one piece at a time from the first.
     begun: Cell<bool>,
@@ -769,10 +819,16 @@ struct Ear {
 }
 impl Ear {
     fn records(&self) -> bool {
-        matches!(*self.sound.borrow(), Sound::Records(_))
+        self.asked.input
     }
     fn lose(&self) {
         self.failed.store(true, Ordering::Release)
+    }
+    /// It is lost for a reason of the server's or the device's.
+    fn broke(&self, why: &str) {
+        if !self.failed.swap(true, Ordering::AcqRel) && self.opened.get() {
+            self.asked.broke(why)
+        }
     }
     fn lost(&self) -> bool {
         self.failed.load(Ordering::Acquire)
@@ -783,7 +839,7 @@ unsafe extern "C" fn on_state(stream: *mut library::Stream, ear: *mut c_void) {
     let ear = unsafe { &*ear.cast::<Ear>() };
     // SAFETY: the stream that calls.
     if unsafe { (ear.lib.stream_get_state)(stream) } >= STREAM_FAILED {
-        ear.lose();
+        ear.broke("the server ended it");
     }
 }
 unsafe extern "C" fn on_wanted(stream: *mut library::Stream, bytes: usize, ear: *mut c_void) {
@@ -830,13 +886,14 @@ unsafe extern "C" fn on_wanted(stream: *mut library::Stream, bytes: usize, ear: 
 unsafe extern "C" fn on_empty(stream: *mut library::Stream, ear: *mut c_void) {
     // SAFETY: as in `on_state`.
     let ear = unsafe { &*ear.cast::<Ear>() };
-    if ear.ahead.get() >= AHEAD_MOST {
+    let ahead = (ear.ahead.get() + FURTHER).min(AHEAD_MOST);
+    told::ran_out("the server", ahead.as_millis());
+    if ear.ahead.replace(ahead) == ahead {
         return;
     }
-    ear.ahead.set(ear.ahead.get() + FURTHER);
     // SAFETY: the stream that calls; nobody waits for the answer.
     unsafe {
-        let attr = buffer(false, ear.ahead.get());
+        let attr = buffer(false, ahead);
         let told = (ear.lib.stream_set_buffer_attr)(stream, &attr, None, null_mut());
         if !told.is_null() {
             (ear.lib.operation_unref)(told);

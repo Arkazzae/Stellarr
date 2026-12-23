@@ -12,6 +12,7 @@ pub mod problem;
 mod settings;
 mod stage;
 mod talk;
+mod told;
 mod video;
 pub use devices::{DeviceKind, Fallback};
 pub use fx::Fx;
@@ -235,6 +236,8 @@ pub struct Controller {
     silent: Option<&'static str>,
     /// The current seat's media link.
     link: link::Link,
+    /// What the log gets of the calls.
+    told: told::Told,
     unsteady: bool,
     /// The call gave up its media session; see [Update::MediaLost].
     media_lost: bool,
@@ -331,6 +334,7 @@ fn fresh_controller(
             problem: None,
             silent: None,
             link: Default::default(),
+            told: Default::default(),
             unsteady: false,
             media_lost: false,
             opening: false,
@@ -834,6 +838,13 @@ impl Controller {
         self.hold_camera();
         self.note_settings();
         self.checks.follow(&self.routes);
+        let kind = match (self.direct, self.encrypted) {
+            (false, _) => "a room",
+            (true, false) => "a private call",
+            (true, true) => "an encrypted private call",
+        };
+        self.told
+            .seat(self.current.map(|_| (self.generation, kind)));
         let target = self.current.map(|i| Target {
             me: self.me.clone(),
             fx: self.fx.iter().copied().collect(),
@@ -878,6 +889,7 @@ impl Controller {
         let _ = self.tx.send(target);
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
+        self.told.hear(&u);
         match u {
             Update::RoomClip(g, id, start, len)
                 if g == self.generation && !self.deaf && self.board.volume > 0 =>

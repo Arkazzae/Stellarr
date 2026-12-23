@@ -166,6 +166,7 @@ functions! {
     context_disconnect(*mut Context);
     context_unref(*mut Context);
     context_get_state(*const Context) -> c_int;
+    context_errno(*const Context) -> c_int;
     context_set_subscribe_callback(*mut Context, Option<OnChange>, *mut c_void);
     context_subscribe(*mut Context, c_int, *const c_void, *mut c_void) -> *mut Operation;
     context_get_sink_info_list(*mut Context, Option<OnNode>, *mut c_void) -> *mut Operation;

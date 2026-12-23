@@ -436,6 +436,7 @@ mod tests {
             "panic in thread voice at crates/client/src/voice/peer.rs:120: index out of bounds",
             "Ubuntu 24.04.1 LTS, Linux 6.8.0-49-generic, GNOME",
             "round trip 48 ms, 2.5% lost; 12:30",
+            "the chosen speaker opens through PipeWire 1.2.7: 48000 Hz, 2 channels, f32",
         ] {
             assert_eq!(scrub(line), line);
         }

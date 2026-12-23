@@ -50,16 +50,24 @@ pub enum Fact {
     Graphics,
     Display,
     Engine,
+    Sound,
     Server,
 }
 
 impl Fact {
-    const ALL: [Fact; 4] = [Fact::Graphics, Fact::Display, Fact::Engine, Fact::Server];
+    const ALL: [Fact; 5] = [
+        Fact::Graphics,
+        Fact::Display,
+        Fact::Engine,
+        Fact::Sound,
+        Fact::Server,
+    ];
     fn label(self) -> &'static str {
         match self {
             Fact::Graphics => "graphics",
             Fact::Display => "display",
             Fact::Engine => "activity engine",
+            Fact::Sound => "sound goes through",
             Fact::Server => "server version",
         }
     }

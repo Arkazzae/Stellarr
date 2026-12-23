@@ -8,7 +8,7 @@
 //! own. They go to the device's first two channels, or their mean to a mono
 //! device.
 use super::{
-    super::media::resample::Resampler,
+    super::{media::resample::Resampler, told},
     Flag, N, ResultWire,
     opener::Held,
     port::{Plays, Port, Stream},
@@ -122,6 +122,7 @@ impl Sink {
         if starved != self.starved {
             self.starved = starved;
             self.slack_ms = (self.slack_ms + 5).min(SLACK_MOST_MS);
+            told::ran_out("the call", self.slack_ms);
             self.calm_since = now;
         } else if now.duration_since(self.calm_since) >= CALM {
             self.slack_ms = self.slack_ms.saturating_sub(1).max(SLACK_MS);

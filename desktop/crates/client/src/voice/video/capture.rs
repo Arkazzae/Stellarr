@@ -1237,6 +1237,7 @@ impl Job {
             cores,
         ))
         .args(["-f", "ivf", "-flush_packets", "1", "pipe:1"]);
+        crate::voice::told::encodes(self.source, codec, (width, height), profile);
         let (id, stdout, stdin) = self.permit.launch_encoder(cmd)?;
         let slot = Arc::<Slot>::default();
         let feed = slot.clone();

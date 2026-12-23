@@ -3,10 +3,15 @@
 //! and then PulseAudio for these.
 use super::super::{Devices, Flag, N, plugged::plugged};
 use super::{FURTHER, Sound};
-use crate::voice::devices::{DeviceKind, Fallback, Routes};
+use crate::{
+    journal,
+    voice::devices::{DeviceKind, Fallback, Routes},
+};
 use std::{
     f32::consts::TAU,
+    fs,
     io::Read,
+    path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -87,6 +92,36 @@ impl Drop for Made {
 fn make_default(speaker: &str) {
     pactl(&["set-default-sink", speaker]);
     wait("the default", || pactl(&["get-default-sink"]) == speaker);
+}
+
+/// The app's log while a test runs.
+struct Log(PathBuf);
+impl Log {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("stellarr-sound-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        journal::open_at(&dir, "0.0.0").unwrap();
+        Self(dir)
+    }
+    fn read(&self) -> String {
+        journal::flush();
+        let told = fs::read_to_string(self.0.join("stellarr.log")).unwrap();
+        println!("{told}");
+        told
+    }
+}
+impl Drop for Log {
+    fn drop(&mut self) {
+        journal::close();
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+/// Which of the two servers the tests run on, as the log has it.
+fn server() -> &'static str {
+    match pactl(&["info"]).contains("on PipeWire") {
+        true => "PipeWire",
+        false => "PulseAudio",
+    }
 }
 
 /// 1 kHz, a whole number of times a frame, so every frame is the same.
@@ -215,7 +250,7 @@ fn devices_are_listed_by_what_the_server_calls_them() {
     // What the speakers play does not pass for a microphone.
     if plugged().unwrap().names[0].is_empty() {
         let nothing = Sound::Records(Box::new(|_| ()));
-        assert!(super::open(None, nothing, Flag::default()).is_none());
+        assert!(super::open(None, nothing, Flag::default()).is_err());
     }
     let _made = [
         Made::speaker("listed_b", "USB Headphones"),
@@ -325,11 +360,12 @@ fn the_systems_route_follows_the_systems_default() {
 #[test]
 #[ignore = "needs a sound server: tools/sound-server-test.sh"]
 fn a_device_that_goes_in_a_call_gives_way_to_the_systems() {
+    let log = Log::new();
     let stays = Made::speaker("stays", "Stays");
-    let goes = Made::speaker("goes", "Goes");
+    let goes = Made::speaker("planted", "Planted's headset");
     make_default("stays");
-    let mut call = Call::on(None, Some("goes"));
-    assert!(call.heard_at(["goes"])[0] > LOUD);
+    let mut call = Call::on(None, Some("planted"));
+    assert!(call.heard_at(["planted"])[0] > LOUD);
     call.during(|| drop(goes));
     let gone = Instant::now();
     call.goes_on("the switch", |call| !call.changes.is_empty());
@@ -338,8 +374,19 @@ fn a_device_that_goes_in_a_call_gives_way_to_the_systems() {
     let [heard] = call.heard_at(["stays"]);
     println!("on the system's then: {heard}");
     assert!(heard > LOUD);
-    assert!(!plugged().unwrap().names[1].iter().any(|n| n == "goes"));
+    assert!(!plugged().unwrap().names[1].iter().any(|n| n == "planted"));
     drop(stays);
+    // The log has all of it, and the device by no name.
+    let told = log.read();
+    for line in [
+        format!("sound goes through: {} ", server()),
+        format!("the chosen speaker opens through {} ", server()),
+        "the chosen speaker broke off: ".into(),
+        format!("the system's speaker opens through {} ", server()),
+    ] {
+        assert!(told.contains(&line), "{line}");
+    }
+    assert!(!told.to_lowercase().contains("planted"));
 }
 
 #[test]
@@ -366,16 +413,17 @@ fn a_device_back_at_once_goes_on_without_a_word() {
 #[test]
 #[ignore = "needs a sound server: tools/sound-server-test.sh"]
 fn a_server_that_starts_again_gets_the_call_back() {
-    let server = std::env::var("SOUND_SERVER_PID").expect("where the server's number is kept");
+    let number = std::env::var("SOUND_SERVER_PID").expect("where the server's number is kept");
+    let log = Log::new();
     let made = Made::speaker("before", "Before");
     make_default("before");
     let mut call = Call::on(None, None);
     assert!(call.heard_at(["before"])[0] > LOUD);
     let _made = call.during(move || {
-        let number = std::fs::read_to_string(&server).unwrap();
-        tool(&["kill", number.trim()]).unwrap();
+        let before = fs::read_to_string(&number).unwrap();
+        tool(&["kill", before.trim()]).unwrap();
         wait("the end of the server", || {
-            std::fs::read_to_string(&server).is_ok_and(|next| next != number)
+            fs::read_to_string(&number).is_ok_and(|next| next != before)
         });
         wait("the server", || tool(&["pactl", "info"]).is_ok());
         drop(made);
@@ -395,6 +443,9 @@ fn a_server_that_starts_again_gets_the_call_back() {
     );
     assert!(heard > LOUD);
     assert_eq!(call.changes.last().map(|c| c.0), Some(DeviceKind::Speaker));
+    let told = log.read();
+    assert!(told.contains("went away, streams open: 1"));
+    assert!(told.contains("sound server: one answers again after "));
 }
 
 /// How far ahead a speaker's stream is while the computer is slow to come back
@@ -402,6 +453,7 @@ fn a_server_that_starts_again_gets_the_call_back() {
 #[test]
 #[ignore = "needs a sound server: tools/sound-server-test.sh"]
 fn a_speaker_that_runs_out_goes_further_ahead() {
+    let log = Log::new();
     let _made = Made::speaker("slow", "Slow");
     // When each piece was asked for, from the first on, and how far ahead the
     // stream was then.
@@ -432,6 +484,7 @@ fn a_speaker_that_runs_out_goes_further_ahead() {
     println!("the most ahead: {before:?} at first, {after:?} then");
     assert!(before < Duration::from_millis(60));
     assert!(after > before + FURTHER && after < Duration::from_millis(150));
+    assert!(log.read().contains("ran out of sound"));
 }
 
 /// Run by itself before any server is up.

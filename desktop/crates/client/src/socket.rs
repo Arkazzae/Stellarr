@@ -1,6 +1,7 @@
 use crate::{
     ACCESS, INVALID, NETWORK, ResultWire, SESSION,
     http::{Api, KIND, VERSION},
+    journal,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -47,6 +48,40 @@ pub struct Mailbox {
     pub hurry: Arc<Notify>,
     pub updates: mpsc::Receiver<Update>,
 }
+
+/// What the log gets of the connection to the hub: that it stands, that it is
+/// lost and why, and how long either lasted.
+#[derive(Default)]
+struct Told {
+    up: Option<Instant>,
+    down: Option<Instant>,
+    /// Why the connection that stood ended, where the error alone does not
+    /// say it.
+    why: Option<String>,
+}
+impl Told {
+    fn stands(&mut self) {
+        let text = match self.down.take() {
+            Some(since) => format!("hub: back after {:.1} s", since.elapsed().as_secs_f32()),
+            None => "hub: connected".into(),
+        };
+        self.up = Some(Instant::now());
+        journal::tell(HUB, text)
+    }
+    fn ends(&mut self, error: &'static str) {
+        let why = self.why.take().unwrap_or_else(|| error.into());
+        let Some(up) = self.up.take() else {
+            // Why it did not come to be is told by `open`.
+            self.down.get_or_insert_with(Instant::now);
+            return;
+        };
+        self.down = Some(Instant::now());
+        let lasted = up.elapsed().as_secs();
+        journal::tell(HUB, format!("hub: lost after {lasted} s: {why}"))
+    }
+}
+const HUB: &str = "turns of the hub's connection";
+
 /// `own` is the account's availability: told at once and on every connection.
 pub fn start(api: Arc<Api>, channel: String, mut own: watch::Receiver<Option<String>>) -> Mailbox {
     let (typing, mut notices) = mpsc::channel(1);
@@ -56,12 +91,14 @@ pub fn start(api: Arc<Api>, channel: String, mut own: watch::Receiver<Option<Str
     let hurried = hurry.clone();
     tokio::spawn(async move {
         let mut backoff = 1;
+        let mut told = Told::default();
         loop {
             // A server switch drops the receiver, even during a handshake.
             let error = tokio::select! {
                 _=tx.closed()=>break,
-                e=connect(&api,&mut selected,&tx,&mut backoff,&mut notices,&mut own)=>e,
+                e=connect(&api,&mut selected,&tx,&mut backoff,&mut notices,&mut own,&mut told)=>e,
             };
+            told.ends(error.err().unwrap_or(INVALID));
             if error != Err(NETWORK) {
                 let _ = tx.send(Update::End(error.err().unwrap_or(INVALID))).await;
                 break;
@@ -92,6 +129,7 @@ async fn connect(
     backoff: &mut u64,
     typing: &mut mpsc::Receiver<(String, std::time::Instant)>,
     presence: &mut watch::Receiver<Option<String>>,
+    told: &mut Told,
 ) -> ResultWire<()> {
     let mut socket = open(api).await?;
     // Never replay typing from the connection we just lost.
@@ -103,7 +141,10 @@ async fn connect(
     let mut deadline = Instant::now() + READY;
     loop {
         let frame = tokio::select! {
-            _ = sleep_until(deadline) => return Err(NETWORK),
+            _ = sleep_until(deadline) => {
+                told.why = Some("silent for too long".into());
+                return Err(NETWORK)
+            }
             result = selected.changed(), if id > 0 => {
                 result.map_err(|_| INVALID)?;
                 None
@@ -130,18 +171,32 @@ async fn connect(
                     Some(serde_json::from_str::<Frame>(&data).map_err(|_| INVALID)?)
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                Some(Ok(Message::Close(Some(close)))) => return Err(match u16::from(close.code) {
-                    4401 => SESSION,
-                    4406 | 1002 | 1007 | 1009 => INVALID,
-                    _ => NETWORK,
-                }),
+                Some(Ok(Message::Close(Some(close)))) => {
+                    let code = u16::from(close.code);
+                    told.why = Some(format!("closed with code {code}"));
+                    return Err(match code {
+                        4401 => SESSION,
+                        4406 | 1002 | 1007 | 1009 => INVALID,
+                        _ => NETWORK,
+                    })
+                }
                 Some(Ok(Message::Binary(_))) => return Err(INVALID),
-                _ => return Err(NETWORK),
+                Some(Err(error)) => {
+                    told.why = Some(error.to_string());
+                    return Err(NETWORK)
+                }
+                _ => {
+                    told.why = Some("closed without a code".into());
+                    return Err(NETWORK)
+                }
             },
         };
         match frame {
             Some(Frame::Ready) if id != 0 => return Err(INVALID),
             Some(Frame::Ready) | None => {
+                if id == 0 {
+                    told.stands()
+                }
                 let channel = selected.borrow_and_update().clone();
                 id += 1;
                 // Ready authenticates the server-wide hub. A server may have
@@ -219,7 +274,9 @@ pub(super) async fn open(api: &Api) -> ResultWire<Hub> {
         connect_async_tls_with_config(request, Some(config), true, Some(tls)),
     )
     .await
+    .inspect_err(|_| journal::tell(HUB, "hub: no connection in time"))
     .map_err(|_| NETWORK)?
+    .inspect_err(|error| journal::tell(HUB, format!("hub: no connection: {error}")))
     .map_err(|error| match error {
         Error::Http(r) if r.status() == 401 => SESSION,
         Error::Http(r) if r.status() == 403 => ACCESS,

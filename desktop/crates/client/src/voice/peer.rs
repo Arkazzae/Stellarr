@@ -776,6 +776,7 @@ pub(super) async fn run(
     let mut roster_seq = None;
     let mut activity = None;
     let mut arrivals = arrivals::Arrivals::default();
+    let mut summary = told::Media::default();
     let mut sounds = fx::Player::default();
     let mut chimes = fx::Watch::new(&target.me);
     let mut sounds_seen = target.fx.iter().map(|(n, _)| *n).max().unwrap_or(0);
@@ -969,6 +970,7 @@ pub(super) async fn run(
                     }
                 }
                 RtcOutput::Event(RtcEvent::PeerStats(stats)) if session_up => {
+                    summary.add(&stats, local, peer.mixer.longest_delay());
                     if let Some(estimate) = stats.bwe_tx {
                         let loss = stats.egress_loss_fraction.unwrap_or(0.);
                         peer.uplink
