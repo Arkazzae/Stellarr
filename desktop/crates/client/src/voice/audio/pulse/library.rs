@@ -188,6 +188,7 @@ functions! {
     stream_set_buffer_attr(*mut Stream, *const Buffer, Option<OnDone>, *mut c_void) -> *mut Operation;
     stream_connect_playback(*mut Stream, *const c_char, *const Buffer, c_int, *const PerChannel, *mut Stream) -> c_int;
     stream_connect_record(*mut Stream, *const c_char, *const Buffer, c_int) -> c_int;
+    stream_set_name(*mut Stream, *const c_char, Option<OnDone>, *mut c_void) -> *mut Operation;
     stream_disconnect(*mut Stream) -> c_int;
     stream_begin_write(*mut Stream, *mut *mut c_void, *mut usize) -> c_int;
     stream_cancel_write(*mut Stream) -> c_int;

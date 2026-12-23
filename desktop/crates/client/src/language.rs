@@ -4,14 +4,24 @@ use crate::{
     http::{Api, checked, read},
 };
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Presentation on the native UI thread only. Protocol workers retain the
 // default locale, and never rely on display strings for wire values.
 thread_local! {
     static ACTIVE: std::cell::Cell<Locale> = const {std::cell::Cell::new(Locale::Pl)};
 }
+/// The interface's language, as its place in `Locale::ALL`, for `follow`.
+static SHOWN: AtomicUsize = AtomicUsize::new(0);
 pub fn activate(locale: Locale) -> Locale {
+    SHOWN.store(locale as usize, Ordering::Relaxed);
     ACTIVE.replace(locale)
+}
+/// Puts this thread, one that gives the system words to show, into the
+/// interface's language. Whether it was in another.
+pub fn follow() -> bool {
+    let shown = Locale::ALL[SHOWN.load(Ordering::Relaxed)];
+    ACTIVE.replace(shown) != shown
 }
 pub fn current() -> Locale {
     ACTIVE.get()

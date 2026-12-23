@@ -5,6 +5,7 @@ use super::super::{Devices, Flag, N, plugged::plugged};
 use super::{FURTHER, Sound};
 use crate::{
     journal,
+    language::{self, Locale},
     voice::devices::{DeviceKind, Fallback, Routes},
 };
 use std::{
@@ -350,6 +351,24 @@ fn the_chosen_microphone_is_the_one_recorded() {
     let chosen = Instant::now();
     call.goes_on("the other", |call| call.hears() < SILENT);
     println!("on the other within {:?}", chosen.elapsed());
+    // The system's mixer calls both streams by the app's language, and by
+    // another once the person picks it.
+    let named = |kind: &str, name: &str| {
+        let name = format!("media.name = \"{name}\"");
+        pactl(&["list", kind]).contains(&name)
+    };
+    let before = language::current();
+    for (locale, microphone, speaker) in [
+        (Locale::En, "Microphone", "Playback"),
+        (Locale::De, "Mikrofon", "Wiedergabe"),
+        (Locale::Pl, "Mikrofon", "Odtwarzanie"),
+    ] {
+        language::activate(locale);
+        call.goes_on(speaker, |_| {
+            named("source-outputs", microphone) && named("sink-inputs", speaker)
+        });
+    }
+    language::activate(before);
     // The monitor of what plays is offered to nobody, and is no microphone.
     let listing = plugged().unwrap();
     assert!(!listing.names[0].iter().any(|n| n == "loud.monitor"));

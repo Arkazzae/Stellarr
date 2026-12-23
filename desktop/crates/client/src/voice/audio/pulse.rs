@@ -18,6 +18,7 @@ use super::{
     Flag,
     plugged::Listing,
 };
+use crate::{language, tr};
 use library::*;
 use names::{Node as Device, Survey};
 use std::{
@@ -270,6 +271,11 @@ impl Desk {
                     }
                 }
             };
+            if language::follow() {
+                for voice in &self.voices {
+                    voice.raw.call(title(voice.ear.records()));
+                }
+            }
             if let Some(job) = job {
                 self.used = Instant::now();
                 self.answer(job);
@@ -561,7 +567,7 @@ impl Desk {
         };
         let buffer = buffer(input, ear.ahead.get());
         let flags = TIMED | WHOLE_LATENCY;
-        let name = if input { c"Microphone" } else { c"Playback" };
+        let name = title(input);
         // SAFETY: the context stands. The caller holds `ear` for as long as
         // the stream has callbacks, which `Running` takes from it first.
         unsafe {
@@ -636,6 +642,15 @@ impl Desk {
             }
             self.voices.push(voice);
         }
+    }
+}
+
+/// What the system's mixer calls a stream, beside the app's name.
+fn title(input: bool) -> &'static CStr {
+    if input {
+        tr!(c"Mikrofon", c"Microphone", c"Mikrofon")
+    } else {
+        tr!(c"Odtwarzanie", c"Playback", c"Wiedergabe")
     }
 }
 
@@ -868,6 +883,16 @@ impl Running {
     fn state(&self) -> c_int {
         // SAFETY: the stream is held until this goes.
         unsafe { (self.lib.stream_get_state)(self.raw) }
+    }
+    /// Gives it another name in the system's mixer.
+    fn call(&self, name: &CStr) {
+        // SAFETY: as above. The name is copied.
+        unsafe {
+            let told = (self.lib.stream_set_name)(self.raw, name.as_ptr(), None, null_mut());
+            if !told.is_null() {
+                (self.lib.operation_unref)(told);
+            }
+        }
     }
     fn stop(&self) {
         // SAFETY: as above. Without its callbacks it reaches no ear.
