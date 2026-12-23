@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Installs the deb or the rpm, checks what it put where, starts the app once
-# and removes it again, checking that nothing stays behind. Runs from
-# desktop/, as root in a container or as a user with sudo on a CI machine.
+# Installs the deb, the rpm or the Arch package, checks what it put where,
+# starts the app once and removes it again, checking that nothing stays behind.
+# Runs from desktop/, as root in a container or as a user with sudo on a CI
+# machine.
 #
 #   bash packaging/linux/install-test.sh <package directory>
 #
-# The directory holds the deb, the rpm signed with a test key and that key as
-# test-key.asc. EXPECT_PROFILE=loaded or absent checks the AppArmor profile of
-# the engine helper on a machine with AppArmor; containers have none.
+# The directory holds the deb, the Arch package, the rpm signed with a test key
+# and that key as test-key.asc. EXPECT_PROFILE=loaded or absent checks the
+# AppArmor profile of the engine helper on a machine with AppArmor; containers
+# have none.
 # VALIDATE_METADATA=1 also checks the installed desktop entry and AppStream
 # file with the system's validators. ENGINE_TEST names the engine helper's
 # boot test, built elsewhere, to start the installed helper in the sandbox
@@ -34,9 +36,10 @@ is_elf() {
 case " $ID ${ID_LIKE:-} " in
     *' debian '* | *' ubuntu '*) format=deb ;;
     *' fedora '* | *' suse '* | *' opensuse '*) format=rpm ;;
+    *' arch '*) format=pacman ;;
     *) fail "no package format known for $PRETTY_NAME" ;;
 esac
-echo "Testing the $format on $PRETTY_NAME"
+echo "Testing the $format package on $PRETTY_NAME"
 
 # Install the package, with an X server and software rendering for the smoke
 # test and a user to run it as.
@@ -59,6 +62,12 @@ rpm)
         bash tools/rpm-install.sh "$rpm" xorg-x11-server-Xvfb Mesa-dri Mesa-libEGL1 \
             libvulkan_lvp shadow util-linux findutils
     fi
+    ;;
+pacman)
+    package=$(ls "$dir"/stellarr-desktop-*-x86_64.pkg.tar.zst)
+    bash tools/pacman-install.sh "$package" xorg-server-xvfb vulkan-swrast shadow util-linux findutils
+    # The files are as makepkg wrote them down, with their owners and rights.
+    pacman -Qkk stellarr-desktop
     ;;
 esac
 
@@ -170,6 +179,7 @@ rpm)
         as_root zypper --non-interactive --no-refresh remove stellarr-desktop
     fi
     ;;
+pacman) as_root pacman --noconfirm -Rs stellarr-desktop ;;
 esac
 for path in "$lib" /usr/share/stellarr /usr/bin/stellarr-desktop "$profile" /var/cache/stellarr-update \
     /usr/share/applications/online.stellarr.Stellarr.desktop \
@@ -179,4 +189,4 @@ done
 if [[ $expect_profile == loaded ]] && as_root aa-status | grep -q stellarr-engine-helper; then
     fail 'the profile is still loaded after removal'
 fi
-echo "The $format installs, starts and leaves cleanly on $PRETTY_NAME."
+echo "The $format package installs, starts and leaves cleanly on $PRETTY_NAME."

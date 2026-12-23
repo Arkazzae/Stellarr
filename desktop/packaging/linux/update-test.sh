@@ -107,7 +107,9 @@ arrived() {
 }
 
 setup=(xvfb mesa-vulkan-drivers libgl1-mesa-dri procps pkexec)
-if ! command -v apt-get >/dev/null; then
+if command -v pacman >/dev/null; then
+    setup=(xorg-server-xvfb vulkan-swrast findutils procps-ng util-linux shadow polkit dbus)
+elif ! command -v apt-get >/dev/null; then
     setup=(xorg-x11-server-Xvfb findutils procps util-linux)
     if command -v dnf >/dev/null; then
         setup+=(mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL shadow-utils dbus-daemon polkit dejavu-sans-fonts)
@@ -226,6 +228,7 @@ appimage() {
 package() {
     local format=deb new old
     command -v apt-get >/dev/null || format=rpm
+    ! command -v pacman >/dev/null || format=pacman
     # Installs what the rpm asks for. Where it leaves a choice, one of them is
     # in the list above, and dnf looks for files only when it may read more than
     # it has here.
@@ -247,11 +250,17 @@ package() {
         required "$old" "${setup[@]}"
         as_root rpm --install --nosignature "$old"
         ;;
+    pacman)
+        old=$(ls "$older"/stellarr-desktop-*-x86_64.pkg.tar.zst)
+        new=$release/files/stellarr-desktop-${version}-1-x86_64.pkg.tar.zst
+        bash tools/pacman-install.sh "$old" "${setup[@]}"
+        ;;
     esac
     installed() {
         case $format in
         deb) dpkg-query -W -f='${Version}' stellarr-desktop ;;
         rpm) rpm -q --queryformat '%{VERSION}' stellarr-desktop ;;
+        pacman) pacman -Q stellarr-desktop | sed 's/.* //; s/-1$//' ;;
         esac
     }
     [[ $(installed) == 0.0.1 ]] || fail "the older version installed is $(installed)"
@@ -280,6 +289,22 @@ package() {
     as_root mount -t tmpfs -o size=10m,mode=700 tmpfs /var/cache/stellarr-update
     stops 'a full disk' 7 "$program" "$manifest" "$new"
     as_root umount /var/cache/stellarr-update
+    if [[ $format == pacman ]]; then
+        # Another one is at work and does not end, or ends in time. Then the
+        # new version needs more than the older one, which was built without
+        # the engine: what pacman could fetch as of the system's last update,
+        # or could not even name.
+        local lock=/var/lib/pacman/db.lck lists=/var/lib/pacman/sync
+        as_root touch "$lock"
+        stops 'pacman at work' 5 "$program" "$manifest" "$new"
+        (sleep 2 && as_root rm "$lock") &
+        stops 'packages the system lacks' 8 "$program" "$manifest" "$new"
+        wait $!
+        as_root mv "$lists" "$lists.away"
+        stops 'packages no list names' 8 "$program" "$manifest" "$new"
+        as_root rm -rf "$lists"
+        as_root mv "$lists.away" "$lists"
+    fi
     [[ $(as_root ls -A /var/cache/stellarr-update) == lock ]] || fail 'the program for root left something'
     local code=0
     "${run[@]}" "$program" "$manifest" "$new" || code=$?
@@ -331,7 +356,7 @@ RULE
     said "version $version is out, not for here: the app's place cannot be written to"
     stop
     as_root umount -l "$lib"
-    ! grep -E '\.(deb|rpm)' "$release/requests.txt" || fail 'it was downloaded for nothing'
+    ! grep -E '\.(deb|rpm|zst)' "$release/requests.txt" || fail 'it was downloaded for nothing'
     ok 'a system that is never written to is told of the page at once'
     # What the app does not know of stops the package manager: the person told
     # apt to leave the package as it is, or the new version needs more than the
@@ -340,6 +365,7 @@ RULE
     case $format in
     deb) as_root apt-mark hold stellarr-desktop ;;
     rpm) ! as_root rpm --upgrade --nosignature --test "$new" || fail 'the new rpm needs no more than the old one' ;;
+    pacman) [[ $(pacman -U --print --print-format=%n "$new") != stellarr-desktop ]] || fail 'the new package needs no more than the old one' ;;
     esac
     start stellarr-desktop
     said "version $version: the package manager would not install it"
@@ -348,14 +374,42 @@ RULE
     case $format in
     deb) as_root apt-mark unhold stellarr-desktop ;;
     rpm) required "$new" ;;
+    pacman)
+        local needs
+        mapfile -t needs < <(bsdtar -xOf "$new" .PKGINFO | sed -n 's/^depend = //p')
+        bash tools/pacman-install.sh "${needs[@]}"
+        ;;
     esac
     ok 'what the package manager does not take is left to the person'
+    if [[ $format == pacman ]]; then
+        # Another one starts between the look at the lock and the installing.
+        (until pgrep -f 'pacman -U --print' > /dev/null; do :; done && as_root touch "$lock") &
+        stops 'pacman at work a moment later' 5 "$program" "$manifest" "$new"
+        wait $!
+        as_root rm "$lock"
+        local conf=/etc/pacman.conf
+        as_root sed -i.before '/^LocalFileSigLevel/d; /^\[options\]$/a LocalFileSigLevel = Required' "$conf"
+        stops 'an administrator who wants signatures' 8 "$program" "$manifest" "$new"
+        as_root mv "$conf.before" "$conf"
+        # A hook of the person's own that fails does not make it a failure.
+        as_root mkdir -p /etc/pacman.d/hooks
+        as_root tee /etc/pacman.d/hooks/stellarr-test.hook > /dev/null <<'HOOK'
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = *
+[Action]
+When = PostTransaction
+Exec = /usr/bin/false
+HOOK
+    fi
 
     home=$work/asked
     start stellarr-desktop
-    arrived "the $format"
+    arrived "the $format package"
     [[ $(installed) == "$version"* ]] || fail "the package manager has $(installed)"
     [[ $(as_root ls -A /var/cache/stellarr-update) == lock ]] || fail 'the program for root left the package'
+    [[ $format != pacman ]] || grep -q "running 'stellarr-test.hook'" /var/log/pacman.log || fail 'the hook never ran'
     # The old program saw the new one start, and goes.
     lingers() {
         [[ -n $(as_root find /proc/[0-9]*/exe -maxdepth 0 -lname "$lib/*(deleted)" 2>/dev/null) ]]
@@ -366,7 +420,7 @@ RULE
     done
     ! lingers || fail 'an old program still runs'
     stop
-    ok "the $format went from 0.0.1 to $(installed)"
+    ok "the $format package went from 0.0.1 to $(installed)"
 }
 
 "$what"
