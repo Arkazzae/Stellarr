@@ -47,6 +47,8 @@ if [[ ${1:-} == --within ]]; then
         pipewire)
             pipewire & parts+=($!)
             wireplumber 2> /dev/null & parts+=($!)
+            # One of the tests holds it up for a while.
+            export SOUND_MANAGER_PID=$!
             keep pipewire-pulse & parts+=($!)
             ;;
         pulseaudio)

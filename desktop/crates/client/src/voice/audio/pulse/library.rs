@@ -102,6 +102,7 @@ pub struct Told {
 pub const CONTEXT_READY: c_int = 4;
 pub const CONTEXT_FAILED: c_int = 5;
 /// `pa_stream_state_t`.
+pub const STREAM_CREATING: c_int = 1;
 pub const STREAM_READY: c_int = 2;
 pub const STREAM_FAILED: c_int = 3;
 /// `pa_operation_state_t`.

@@ -6,8 +6,9 @@
 //! The connection, its streams and everything asked of the server live on
 //! one thread, which waits in the library's own loop and lets go of the
 //! server once nothing has used it for a while. The others hand it jobs. A
-//! stream's sound is taken and given in the loop's callbacks: they copy, and
-//! never wait for anybody.
+//! stream that is slow to begin, and a device that is waited for, hold up
+//! only whoever asked for them. A stream's sound is taken and given in the
+//! loop's callbacks: they copy, and never wait for anybody.
 mod library;
 #[cfg(test)]
 mod live;
@@ -28,7 +29,7 @@ use std::{
     sync::{
         Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{Receiver, SendError, Sender, channel},
+        mpsc::{Receiver, RecvTimeoutError, SendError, Sender, channel},
     },
     time::{Duration, Instant},
 };
@@ -77,16 +78,20 @@ enum Job {
     /// Whether sound goes through a server.
     Reach(Sender<bool>),
     List(Sender<Option<Listing>>),
-    Open {
-        /// A device by the server's name for it, or the system's for none.
-        device: Option<String>,
-        sound: Sound,
-        /// Raised when the stream has lost its device or the server.
-        failed: Flag,
-        answer: Sender<Result<u64, String>>,
-    },
+    Open(Order),
     Close(u64),
 }
+/// A stream asked for.
+struct Order {
+    /// A device by the server's name for it, or the system's for none.
+    device: Option<String>,
+    sound: Sound,
+    /// Raised when the stream has lost its device or the server.
+    failed: Flag,
+    answer: Answer,
+}
+/// Where the number of a stream goes, or why there is none.
+type Answer = Sender<Result<u64, String>>;
 
 /// An open stream; it closes when dropped.
 pub(in crate::voice) struct Stream(u64);
@@ -118,11 +123,13 @@ pub(super) fn called() -> String {
 /// Opens the device of this name, or the system's. An error is for the log.
 pub(super) fn open(device: Option<&str>, sound: Sound, failed: Flag) -> Result<Stream, String> {
     let device = device.map(str::to_owned);
-    ask(|answer| Job::Open {
-        device,
-        sound,
-        failed,
-        answer,
+    ask(|answer| {
+        Job::Open(Order {
+            device,
+            sound,
+            failed,
+            answer,
+        })
     })
     .unwrap_or_else(|| Err(UNANSWERED.into()))
     .map(Stream)
@@ -192,6 +199,10 @@ struct Desk {
     turning: *mut Mainloop,
     // The streams go before the server they are on.
     voices: Vec<Voice>,
+    /// Streams asked for just after the server was lost, whose device has yet
+    /// to come back, and when it is looked for next.
+    orders: Vec<Order>,
+    retry: Option<Instant>,
     server: Option<Server>,
     /// When the server last went away by itself, and whether it still is.
     lost: Option<Instant>,
@@ -222,6 +233,8 @@ impl Desk {
             lib,
             turning,
             voices: Vec::new(),
+            orders: Vec::new(),
+            retry: None,
             server: None,
             lost: None,
             away: false,
@@ -235,13 +248,20 @@ impl Desk {
         // thread gone and starts one with a loop of its own.
         while !self.broken.get() {
             let job = if self.server.is_none() {
-                match jobs.recv() {
+                let next = match self.retry {
+                    Some(at) => jobs.recv_timeout(at.saturating_duration_since(Instant::now())),
+                    None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                match next {
                     Ok(job) => Some(job),
-                    Err(_) => return,
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
                 }
             } else {
                 let idle = self.voices.is_empty().then(|| self.used + IDLE);
-                let until = self.look.into_iter().chain(idle).min();
+                let coming = self.voices.iter().filter_map(|v| v.coming.as_ref());
+                let until = coming.map(|c| c.until).chain(self.look);
+                let until = until.chain(self.retry).chain(idle).min();
                 match self.turn(until, Some(jobs)) {
                     Ok(job) => job,
                     Err(Broken) => {
@@ -265,33 +285,18 @@ impl Desk {
             Job::List(answer) => {
                 let _ = answer.send(self.list());
             }
-            Job::Open {
-                device,
-                sound,
-                failed,
-                answer,
-            } => {
-                let asked = Asked {
-                    input: matches!(sound, Sound::Records(_)),
-                    chosen: device.is_some(),
-                };
-                let ear = Rc::new(Ear {
-                    lib: self.lib,
-                    asked,
-                    sound: RefCell::new(sound),
-                    failed,
-                    opened: Cell::new(false),
-                    begun: Cell::new(false),
-                    ahead: Cell::new(AHEAD),
-                });
-                let _ = answer.send(self.open(device, ear));
-            }
+            Job::Open(order) => self.open(order),
             Job::Close(id) => self.voices.retain(|v| v.id != id),
         }
     }
     /// What there is to do between jobs.
     fn attend(&mut self) {
         let now = Instant::now();
+        if self.retry.take_if(|at| *at <= now).is_some() {
+            for order in std::mem::take(&mut self.orders) {
+                self.open(order);
+            }
+        }
         let Some(server) = &self.server else { return };
         if !server.stands() {
             return self.lose();
@@ -299,6 +304,7 @@ impl Desk {
         if server.stirred.take() && !self.voices.is_empty() {
             self.look.get_or_insert(now + LOOK);
         }
+        self.settle(now);
         if self.look.is_some_and(|at| at <= now) {
             self.look = None;
             self.look_after(now);
@@ -437,56 +443,112 @@ impl Desk {
         Some(survey.listing())
     }
 
-    fn open(&mut self, device: Option<String>, ear: Rc<Ear>) -> Result<u64, String> {
-        let on = self.found(device.as_deref(), ear.records())?;
-        let raw = self.connect(device.as_deref(), &ear)?;
-        ear.opened.set(true);
-        let id = OPENED.fetch_add(1, Ordering::Relaxed);
-        self.voices.push(Voice {
-            id,
-            raw,
-            ear,
-            on,
-            gone: None,
+    /// Begins a stream, which `settle` answers for once it runs. Just after
+    /// the server was lost its device is waited for.
+    fn open(&mut self, order: Order) {
+        let input = matches!(order.sound, Sound::Records(_));
+        let on = match self.found(order.device.as_deref(), input) {
+            Ok(on) => on,
+            Err(why) if self.lost.is_none_or(|at| at.elapsed() >= RETURN) => {
+                let _ = order.answer.send(Err(why.into()));
+                return;
+            }
+            Err(_) => {
+                self.orders.push(order);
+                self.retry.get_or_insert_with(|| Instant::now() + LOOK);
+                return;
+            }
+        };
+        let Order {
+            device,
+            sound,
+            failed,
+            answer,
+        } = order;
+        let chosen = device.is_some();
+        let ear = Rc::new(Ear {
+            lib: self.lib,
+            asked: Asked { input, chosen },
+            sound: RefCell::new(sound),
+            failed,
+            opened: Cell::new(false),
+            begun: Cell::new(false),
+            ahead: Cell::new(AHEAD),
         });
-        Ok(id)
-    }
-    /// The device of this name, or none in particular for the system's own.
-    /// Just after the server was lost it is waited for.
-    fn found(&mut self, device: Option<&str>, input: bool) -> Result<Option<Device>, &'static str> {
-        loop {
-            let mut why = UNANSWERED;
-            if self.reach()
-                && let Some(survey) = self.survey()
-            {
-                let node = match device {
-                    Some(name) => survey.find(input, name).cloned().map(Some),
-                    None if input && !survey.has_microphone() => None,
-                    None => Some(None),
-                };
-                if let Some(node) = node {
-                    return Ok(node);
-                }
-                why = "there is none";
-            }
-            if self.lost.is_none_or(|at| at.elapsed() >= RETURN) {
-                return Err(why);
-            }
-            if self.server.is_some() {
-                self.until(LOOK, || false);
-            } else {
-                std::thread::sleep(LOOK);
+        match self.connect(device.as_deref(), &ear) {
+            Ok(raw) => self.voices.push(Voice {
+                id: OPENED.fetch_add(1, Ordering::Relaxed),
+                raw,
+                ear,
+                on,
+                gone: None,
+                coming: Some(Coming::new(Some(answer))),
+            }),
+            Err(why) => {
+                let _ = answer.send(Err(why));
             }
         }
     }
-    /// Makes a stream for `ear` and waits until it runs.
+    /// The device of this name, or none in particular for the system's own.
+    fn found(&mut self, device: Option<&str>, input: bool) -> Result<Option<Device>, &'static str> {
+        if !self.reach() {
+            return Err(UNANSWERED);
+        }
+        let survey = self.survey().ok_or(UNANSWERED)?;
+        match device {
+            Some(name) => survey.find(input, name).cloned().map(Some),
+            None if input && !survey.has_microphone() => None,
+            None => Some(None),
+        }
+        .ok_or("there is none")
+    }
+    /// Answers for the streams that run by now, or never will.
+    fn settle(&mut self, now: Instant) {
+        if self.voices.iter().all(|voice| voice.coming.is_none()) {
+            return;
+        }
+        let refused = self.refused();
+        self.voices.retain_mut(|voice| {
+            let state = voice.raw.state();
+            let Some(coming) = voice
+                .coming
+                .take_if(|c| state >= STREAM_READY || c.until <= now)
+            else {
+                return true;
+            };
+            let end = match state {
+                STREAM_READY => Ok(voice.id),
+                state if state > STREAM_READY => Err(refused.clone()),
+                _ => Err("the server took too long".to_owned()),
+            };
+            match (end, coming.answer) {
+                (Ok(id), answer) => {
+                    voice.ear.opened.set(true);
+                    // Whoever has stopped waiting for it lets it close.
+                    answer.is_none_or(|answer| answer.send(Ok(id)).is_ok())
+                }
+                (Err(why), Some(answer)) => {
+                    let _ = answer.send(Err(why));
+                    false
+                }
+                (Err(why), None) => {
+                    voice.ear.broke(&format!("it came back, but {why}"));
+                    true
+                }
+            }
+        });
+    }
+    /// Why the server took no stream last.
+    fn refused(&self) -> String {
+        let error = self.server.as_ref().map_or(0, |server| {
+            // SAFETY: the context is good until the server goes.
+            unsafe { (self.lib.context_errno)(server.raw) }
+        });
+        format!("the server refused, with error {error}")
+    }
+    /// Makes a stream for `ear`, which runs in a moment.
     fn connect(&self, device: Option<&str>, ear: &Rc<Ear>) -> Result<Running, String> {
         let server = self.server.as_ref().ok_or(UNANSWERED)?;
-        let refused = || {
-            // SAFETY: the context is good until the server goes.
-            let error = unsafe { (self.lib.context_errno)(server.raw) };
-            format!("the server refused, with error {error}")
-        };
         let device = device.map(CString::new).transpose();
         let device = device.map_err(|_| "its name has a zero in it")?;
         let device = device.as_deref().map_or(null(), CStr::as_ptr);
@@ -502,12 +564,16 @@ impl Desk {
         let name = if input { c"Microphone" } else { c"Playback" };
         // SAFETY: the context stands. The caller holds `ear` for as long as
         // the stream has callbacks, which `Running` takes from it first.
-        let stream = unsafe {
+        unsafe {
             let raw = (self.lib.stream_new)(server.raw, name.as_ptr(), &form, null());
             if raw.is_null() {
-                return Err(refused());
+                return Err(self.refused());
             }
-            let stream = Running(self.lib, raw);
+            let stream = Running {
+                lib: self.lib,
+                raw,
+                ended: Cell::new(false),
+            };
             let to = Rc::as_ptr(ear).cast_mut().cast::<c_void>();
             (self.lib.stream_set_state_callback)(raw, Some(on_state), to);
             let asked = if input {
@@ -520,19 +586,9 @@ impl Desk {
                 (self.lib.stream_connect_playback)(raw, device, &buffer, flags, same, null_mut())
             };
             if asked < 0 {
-                return Err(refused());
+                return Err(self.refused());
             }
-            stream
-        };
-        let state = Cell::new(0);
-        let settled = self.until(ENTRY, || {
-            state.set(stream.state());
-            state.get() >= STREAM_READY
-        });
-        match state.get() {
-            STREAM_READY => Ok(stream),
-            _ if settled => Err(refused()),
-            _ => Err("the server took too long".into()),
+            Ok(stream)
         }
     }
     /// Follows the devices of the streams through a change. The server moves
@@ -566,7 +622,9 @@ impl Desk {
                     voice.raw.stop();
                     match self.connect(Some(&node.name), &voice.ear) {
                         Ok(raw) => {
-                            (voice.raw, voice.on, voice.gone) = (raw, Some(node.clone()), None)
+                            (voice.raw, voice.on, voice.gone) = (raw, Some(node.clone()), None);
+                            let answer = voice.coming.take().and_then(|c| c.answer);
+                            voice.coming = Some(Coming::new(answer));
                         }
                         Err(why) => voice.ear.broke(&format!("it came back, but {why}")),
                     }
@@ -773,6 +831,23 @@ struct Voice {
     on: Option<Device>,
     /// Since when that device is not there.
     gone: Option<Instant>,
+    /// It does not run yet.
+    coming: Option<Coming>,
+}
+/// A stream on its way.
+struct Coming {
+    /// When it is given up on.
+    until: Instant,
+    /// Who asked for it, unless it takes the place of one that ran.
+    answer: Option<Answer>,
+}
+impl Coming {
+    fn new(answer: Option<Answer>) -> Self {
+        Self {
+            until: Instant::now() + ENTRY,
+            answer,
+        }
+    }
 }
 impl Drop for Voice {
     fn drop(&mut self) {
@@ -782,28 +857,58 @@ impl Drop for Voice {
     }
 }
 /// The library's own stream.
-struct Running(&'static Library, *mut library::Stream);
+struct Running {
+    lib: &'static Library,
+    raw: *mut library::Stream,
+    /// Its end was asked for. Once is enough: the server may have given its
+    /// number to the next stream by a second time, which would end that one.
+    ended: Cell<bool>,
+}
 impl Running {
     fn state(&self) -> c_int {
         // SAFETY: the stream is held until this goes.
-        unsafe { (self.0.stream_get_state)(self.1) }
+        unsafe { (self.lib.stream_get_state)(self.raw) }
     }
     fn stop(&self) {
         // SAFETY: as above. Without its callbacks it reaches no ear.
         unsafe {
-            (self.0.stream_set_state_callback)(self.1, None, null_mut());
-            (self.0.stream_set_write_callback)(self.1, None, null_mut());
-            (self.0.stream_set_underflow_callback)(self.1, None, null_mut());
-            (self.0.stream_set_read_callback)(self.1, None, null_mut());
-            (self.0.stream_disconnect)(self.1);
+            (self.lib.stream_set_state_callback)(self.raw, None, null_mut());
+            (self.lib.stream_set_write_callback)(self.raw, None, null_mut());
+            (self.lib.stream_set_underflow_callback)(self.raw, None, null_mut());
+            (self.lib.stream_set_read_callback)(self.raw, None, null_mut());
+            if self.state() == STREAM_READY && !self.ended.replace(true) {
+                (self.lib.stream_disconnect)(self.raw);
+            }
         }
     }
 }
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop();
-        // SAFETY: the last use of the stream on this side.
-        unsafe { (self.0.stream_unref)(self.1) }
+        if self.state() == STREAM_CREATING {
+            // The server may still make it, and it can be ended only then.
+            let lib = std::ptr::from_ref(self.lib).cast_mut().cast();
+            // SAFETY: the stream goes on to `on_late`, which lets go of it.
+            unsafe { (self.lib.stream_set_state_callback)(self.raw, Some(on_late), lib) }
+        } else {
+            // SAFETY: the last use of the stream on this side.
+            unsafe { (self.lib.stream_unref)(self.raw) }
+        }
+    }
+}
+/// A stream nobody waits for any more came after all, or its connection went.
+unsafe extern "C" fn on_late(stream: *mut library::Stream, lib: *mut c_void) {
+    // SAFETY: the library `Running` gave, which is never unloaded.
+    let lib = unsafe { &*lib.cast::<Library>() };
+    // SAFETY: the stream that calls, held until it has ended.
+    unsafe {
+        match (lib.stream_get_state)(stream) {
+            STREAM_READY => {
+                (lib.stream_disconnect)(stream);
+            }
+            STREAM_FAILED.. => (lib.stream_unref)(stream),
+            _ => {}
+        }
     }
 }
 /// What a stream's callbacks reach.

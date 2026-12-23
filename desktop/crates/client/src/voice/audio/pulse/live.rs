@@ -184,6 +184,8 @@ struct Call {
     routes: Routes,
     changes: Vec<(DeviceKind, Fallback)>,
     microphone: Vec<f32>,
+    /// How many turns there was none, once there had been one.
+    without: Option<u32>,
 }
 impl Call {
     fn on(microphone: Option<&str>, speaker: Option<&str>) -> Self {
@@ -196,6 +198,7 @@ impl Call {
             },
             changes: vec![],
             microphone: vec![],
+            without: None,
         };
         call.devices.route(&call.routes);
         call.goes_on("a speaker", |call| call.devices.speaker().is_some());
@@ -213,6 +216,9 @@ impl Call {
         }
         if let Some(microphone) = self.devices.microphone() {
             microphone.read(usize::MAX, |x| self.microphone.push(x));
+            self.without.get_or_insert(0);
+        } else if let Some(without) = &mut self.without {
+            *without += 1;
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -239,6 +245,10 @@ impl Call {
     }
     fn heard_at<const K: usize>(&mut self, speakers: [&str; K]) -> [f32; K] {
         self.during(|| heard_at(speakers))
+    }
+    fn choose(&mut self, kind: DeviceKind, name: &str) {
+        self.routes.selected[kind as usize] = Some(name.into());
+        self.devices.route(&self.routes);
     }
     /// How loud the tone is in the next half a second of the microphone.
     fn hears(&mut self) -> f32 {
@@ -315,8 +325,7 @@ fn the_chosen_speaker_plays_and_the_others_do_not() {
         speaker.delay_ms()
     );
     // Another choice moves it.
-    call.routes.selected[1] = Some("two".into());
-    call.devices.route(&call.routes);
+    call.choose(DeviceKind::Speaker, "two");
     let heard = call.heard_at(["one", "two", "three"]);
     println!("playing on two: {heard:?}");
     assert!(heard[0] < SILENT && heard[1] > LOUD && heard[2] < SILENT);
@@ -335,8 +344,7 @@ fn the_chosen_microphone_is_the_one_recorded() {
     make_default("quiet");
     let mut call = Call::on(Some("near"), Some("loud"));
     let near = call.hears();
-    call.routes.selected[0] = Some("far".into());
-    call.devices.route(&call.routes);
+    call.choose(DeviceKind::Microphone, "far");
     let far = call.hears();
     println!("near: {near}, far: {far}");
     assert!(near > LOUD && far < SILENT);
@@ -344,6 +352,75 @@ fn the_chosen_microphone_is_the_one_recorded() {
     let listing = plugged().unwrap();
     assert!(!listing.names[0].iter().any(|n| n == "loud.monitor"));
     assert_eq!(call.changes, []);
+    // One that will not open leaves the call where it was.
+    call.choose(DeviceKind::Microphone, "near");
+    assert!(call.hears() > LOUD);
+    call.choose(DeviceKind::Microphone, "gone");
+    call.goes_on("the way back", |call| !call.changes.is_empty());
+    assert_eq!(call.changes, [kept("gone", "near")]);
+    assert!(call.hears() > LOUD);
+    // Through all of it there was one to listen on.
+    assert_eq!(call.without, Some(0));
+}
+fn kept(tried: &str, device: &str) -> (DeviceKind, Fallback) {
+    let [tried, device] = [tried, device].map(|name| Some(name.to_owned()));
+    (DeviceKind::Microphone, Fallback::Kept { tried, device })
+}
+
+/// A process held up until this is dropped.
+struct Stopped<'a>(&'a str);
+impl<'a> Stopped<'a> {
+    fn now(process: &'a str) -> Self {
+        tool(&["kill", "-STOP", process]).unwrap();
+        Self(process)
+    }
+}
+impl Drop for Stopped<'_> {
+    fn drop(&mut self) {
+        let _ = tool(&["kill", "-CONT", self.0]);
+    }
+}
+/// PipeWire's streams begin once its session manager has linked them. While
+/// that one is stopped every new stream hangs, and those there go on.
+#[test]
+#[ignore = "needs a sound server: tools/sound-server-test.sh"]
+fn a_microphone_that_hangs_holds_up_neither_the_call_nor_the_settings() {
+    let Ok(manager) = std::env::var("SOUND_MANAGER_PID") else {
+        return println!("not on {}", server());
+    };
+    let _made = [
+        Made::speaker("loud", "Loud"),
+        Made::microphone("near", "Near", "loud"),
+        Made::microphone("hangs", "Hangs", "loud"),
+    ];
+    make_default("loud");
+    let mut call = Call::on(Some("near"), Some("loud"));
+    assert!(call.hears() > LOUD);
+    let stopped = Stopped::now(&manager);
+    let asked = Instant::now();
+    call.choose(DeviceKind::Microphone, "hangs");
+    call.during(|| std::thread::sleep(Duration::from_secs(1)));
+    let listed = call.during(|| {
+        let asked = Instant::now();
+        (plugged(), asked.elapsed())
+    });
+    println!("listed after {:?}", listed.1);
+    assert!(listed.0.is_some() && listed.1 < Duration::from_secs(1));
+    assert!(call.hears() > LOUD && call.changes.is_empty());
+    call.goes_on("the way back", |call| !call.changes.is_empty());
+    println!("given up on after {:?}", asked.elapsed());
+    drop(stopped);
+    assert_eq!(call.changes, [kept("hangs", "near")]);
+    assert!(call.hears() > LOUD);
+    // The server makes the other too, late, and nobody goes on recording
+    // with it. No tool can look before the manager goes on.
+    let recording = || pactl(&["list", "short", "source-outputs"]).lines().count();
+    println!("streams that record: {}", recording());
+    call.goes_on("the end of the other", |_| recording() == 1);
+    // It takes over once the server is itself again.
+    call.choose(DeviceKind::Microphone, "hangs");
+    assert!(call.hears() > LOUD);
+    assert_eq!((call.changes.len(), call.without), (1, Some(0)));
 }
 
 #[test]
