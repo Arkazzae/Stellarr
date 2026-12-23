@@ -101,7 +101,7 @@ impl Vault {
     /// while the kept key is of no use or there is none: another one starts
     /// over.
     pub(crate) fn next_newest(&mut self) -> Option<Wanted> {
-        if self.away {
+        if self.is_away() {
             return None;
         }
         let kept = self.locker.kept();

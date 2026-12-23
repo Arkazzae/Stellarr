@@ -500,7 +500,7 @@ The app keeps the current text channel and three recent channels in memory, up t
 
 After a reconnect the app also asks the server again what you may see. If that answer is lost, the app keeps trying after 1, 2, 4 and up to 30 seconds; you stay signed in, and the local history and a call stay.
 
-A private message, a file, an answer to an invitation or a private call asked for while the connection is lost waits for it. The app then tries to connect about a second after its last attempt instead of after its pause, and refuses what waits only when that attempt fails.
+A private message, a file, an answer to an invitation or a private call asked for while the connection is lost waits for it. The app then tries to connect about a second after its last attempt instead of after its pause, and refuses what waits only when that attempt fails. A file already being uploaded or saved goes on.
 
 ### What sites in links learn
 

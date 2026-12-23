@@ -37,9 +37,8 @@ fn no_keys(chat: &Chat) -> bool {
 #[tokio::test]
 async fn a_lost_connection_keeps_the_keys_and_seals_nothing_before_they_are_checked() {
     let (mut chat, first, ends) = calling(false, false).await;
-    let transfer = (chat.vault).guarded(std::future::pending::<ResultWire<()>>());
+    let stops = chat.vault.stops.subscribe();
     chat.vault.away();
-    assert_eq!(transfer.await, Err(LOCKED));
     assert!(chat.vault.reader(&chat.id, &fixture()["message"]).is_ok());
     let reads = chat.stand.lock().unwrap().reads;
     assert!(matches!(keys(&mut chat).await, Err(NETWORK)));
@@ -69,6 +68,8 @@ async fn a_lost_connection_keeps_the_keys_and_seals_nothing_before_they_are_chec
     assert_eq!(keys(&mut chat).await.unwrap().id(), first.id());
     sent(chat.send("back").await, "back");
     assert!(chat.epochs().is_empty() && !ends.has_changed().unwrap());
+    // Nor did it stop a transfer.
+    assert!(!stops.has_changed().unwrap());
 }
 
 #[tokio::test]
@@ -107,6 +108,7 @@ async fn a_changed_account_or_device_drops_the_keys_whenever_it_is_heard_of() {
     for change in ["device removed", "device replaced", "account key", "backup"] {
         for away in [false, true] {
             let (mut chat, _, ends) = calling(true, false).await;
+            let transfer = (chat.vault).guarded(std::future::pending::<ResultWire<()>>());
             if away {
                 chat.vault.away();
             }
@@ -136,6 +138,7 @@ async fn a_changed_account_or_device_drops_the_keys_whenever_it_is_heard_of() {
             };
             assert!(matches!(view, View::Changed(id, _) if id == chat.id));
             assert!(ends.has_changed().unwrap() && no_keys(&chat), "{change}");
+            assert_eq!(transfer.await, Err(LOCKED), "{change}");
             assert!(matches!(keys(&mut chat).await, Err(LOCKED)));
         }
     }

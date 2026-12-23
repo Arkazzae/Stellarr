@@ -3,7 +3,7 @@
 //! uploadAttachment). In an encrypted conversation a file leaves this device
 //! only sealed, under a key that stays here until its message carries it.
 use super::*;
-use crate::chat_ops::uploads::{Jobs, Refusal, send_file};
+use crate::chat_ops::uploads::{Jobs, Refusal, send_held};
 use crate::e2ee::{Interlock, Uploaded, Vault};
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -56,17 +56,20 @@ impl Uploads {
         }
         let (place, size) = (conversation.clone(), source.size());
         let (lock, switched) = (vault.interlock(), vault.protection(conversation.clone()));
-        let keys = vault.stops.subscribe();
+        let (keys, away) = (vault.stops.subscribe(), vault.outage());
         self.0.run(place, id, size, |sent, total| {
             let job = vault.guarded(async move {
                 let file = if sealed {
                     Uploaded::seal(&api, conversation, source, sent, total).await?
                 } else {
+                    let place = [&*conversation, &*peer];
                     plain_call(&api, &lock, &conversation, &peer).await?;
+                    let (hold, held) = watch::channel(false);
                     let file = tokio::select! {
                         biased;
                         _ = switched => return Err(crate::e2ee::PLAIN_REFUSED),
-                        file = send_file(&api, source, sent, total) => file,
+                        why = over_outages(&api, &lock, place, away, hold) => return Err(why),
+                        file = send_held(&api, source, sent, total, Some(held)) => file,
                     };
                     let file = file.map_err(|_| INVALID)?;
                     Uploaded::Plain {
@@ -113,6 +116,31 @@ impl Finished {
             .ok()
             .and_then(|(file, keys)| vault.keep_upload(self.id.clone(), file, &keys));
         View::Upload(self.id, kept.map_or(Upload::Failed, Upload::Ready))
+    }
+}
+
+/// Holds a plain file on its way back while the connection is lost, as the
+/// hub cannot say then that the conversation is encrypted now. It goes on
+/// once the server says that it is not. Ends with why it may not go on.
+async fn over_outages(
+    api: &Api,
+    lock: &Interlock,
+    [conversation, peer]: [&str; 2],
+    mut away: watch::Receiver<bool>,
+    hold: watch::Sender<bool>,
+) -> &'static str {
+    loop {
+        if away.wait_for(|away| *away).await.is_err() {
+            return INVALID;
+        }
+        hold.send_replace(true);
+        if away.wait_for(|away| !away).await.is_err() {
+            return INVALID;
+        }
+        if let Err(why) = plain_call(api, lock, conversation, peer).await {
+            return why;
+        }
+        hold.send_replace(false);
     }
 }
 

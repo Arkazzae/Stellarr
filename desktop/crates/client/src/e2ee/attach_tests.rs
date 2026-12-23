@@ -4,7 +4,11 @@ use crate::chat_ops::uploads::{Source, Waiting};
 use crate::social::{self, Op, Upload, View, attach::Uploads};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::mpsc;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::time::Duration;
 
 const WORDS: &[u8] = b"bardzo tajna trasa";
@@ -14,6 +18,8 @@ struct Place {
     me: String,
     peer: String,
     id: String,
+    /// Whether the server says that the conversation is encrypted.
+    on: Arc<AtomicBool>,
 }
 impl Place {
     fn new() -> (Self, Value) {
@@ -25,6 +31,7 @@ impl Place {
             me: word(&keys["self"], "userId"),
             peer: word(&keys["peer"], "userId"),
             id: word(&keys, "conversationId"),
+            on: Arc::default(),
             keys,
         };
         (place, f)
@@ -62,81 +69,93 @@ impl Place {
         });
         let (told, asked) = mpsc::channel();
         let (keys, me, [id, peer]) = (self.keys.clone(), self.me.clone(), self.both());
-        std::thread::spawn(move || {
-            let mut hanging = vec![];
-            let mut sealed: Vec<Vec<u8>> = vec![];
-            for stream in listener.incoming() {
-                let mut stream = BufReader::new(stream.unwrap());
-                let mut headers = String::new();
-                while !headers.ends_with("\r\n\r\n") {
-                    if stream.read_line(&mut headers).unwrap_or(0) == 0 {
-                        break;
-                    }
+        let on = self.on.clone();
+        let sealed: Mutex<Vec<Vec<u8>>> = Mutex::default();
+        // Each on a thread of its own: one may wait for the rest of a file.
+        let answer = Arc::new(move |stream: std::net::TcpStream| {
+            let mut stream = BufReader::new(stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                if stream.read_line(&mut headers).unwrap_or(0) == 0 {
+                    break;
                 }
-                let lower = headers.to_lowercase();
-                let mut lines = lower.lines();
-                let len = lines.find_map(|l| l.strip_prefix("content-length: "));
-                let mut body = vec![0; len.map_or(0, |n| n.parse().unwrap())];
-                stream.read_exact(&mut body).unwrap();
-                let Some(path) = headers.split_whitespace().nth(1).map(str::to_owned) else {
-                    continue;
-                };
-                let upload = path.starts_with("/api/uploads/");
-                let reply = match &*path {
-                    "/api/social" => json!({
-                        "requests": [], "friends": [], "blocked": [],
-                        "conversations": [{
-                            "id": id, "unread": 0, "encryption": { "state": "off" },
-                            "peer": { "id": peer, "username": "other", "displayName": "Peer" },
-                        }],
-                    }),
-                    "/api/uploads/images" => json!({
-                        "id": "plain-1", "size": WORDS.len(),
-                        "name": "trasa.txt", "contentType": "text/plain",
-                    }),
-                    "/api/uploads/encrypted" => {
-                        sealed.push(file_in(&body).to_vec());
-                        let size = sealed.last().unwrap().len();
-                        json!({ "id": format!("sealed-{}", sealed.len()), "size": size })
-                    }
-                    p if p.starts_with("/assets/sealed-") => {
-                        let n: usize = p["/assets/sealed-".len()..].parse().unwrap();
-                        let data = &sealed[n - 1];
-                        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", data.len());
-                        let mut stream = stream.into_inner();
-                        write!(stream, "{head}\r\nConnection: close\r\n\r\n").unwrap();
-                        stream.write_all(data).unwrap();
-                        continue;
-                    }
-                    p if p.ends_with("/encryption/keys") => keys.clone(),
-                    p if p.ends_with("/messages") => {
-                        let posted: Value = serde_json::from_slice(&body).unwrap();
-                        let files = posted["attachmentIds"].as_array().unwrap().iter();
-                        json!({
-                            "channelId": id, "id": posted["clientMessageId"],
-                            "author": { "id": me, "displayName": "Me", "username": "me" },
-                            "content": posted["content"].as_str().unwrap_or(""),
-                            "encrypted": posted["encrypted"],
-                            "attachments": files.map(|id| json!({ "id": id })).collect::<Vec<_>>(),
-                            "createdAt": "2026-01-01T00:00:00Z",
-                        })
-                    }
-                    _ => panic!("unexpected path {path}"),
+            }
+            let lower = headers.to_lowercase();
+            let mut lines = lower.lines();
+            let len = lines.find_map(|l| l.strip_prefix("content-length: "));
+            let mut body = vec![0; len.map_or(0, |n| n.parse().unwrap())];
+            let whole = stream.read_exact(&mut body).is_ok();
+            let path = headers.split_whitespace().nth(1).map(str::to_owned);
+            let Some(path) = path.filter(|_| whole) else {
+                return;
+            };
+            let upload = path.starts_with("/api/uploads/");
+            let reply = match &*path {
+                "/api/social" => json!({
+                    "requests": [], "friends": [], "blocked": [],
+                    "conversations": [{
+                        "id": id, "unread": 0,
+                        "encryption": match on.load(Ordering::Relaxed) {
+                            true => json!({ "state": "on", "enabledAt": "now" }),
+                            false => json!({ "state": "off" }),
+                        },
+                        "peer": { "id": peer, "username": "other", "displayName": "Peer" },
+                    }],
+                }),
+                "/api/uploads/images" => json!({
+                    "id": "plain-1", "size": WORDS.len(),
+                    "name": "trasa.txt", "contentType": "text/plain",
+                }),
+                "/api/uploads/encrypted" => {
+                    let mut sealed = sealed.lock().unwrap();
+                    sealed.push(file_in(&body).to_vec());
+                    let size = sealed.last().unwrap().len();
+                    json!({ "id": format!("sealed-{}", sealed.len()), "size": size })
                 }
-                .to_string();
-                if told.send((path, body)).is_err() {
+                p if p.starts_with("/assets/sealed-") => {
+                    let n: usize = p["/assets/sealed-".len()..].parse().unwrap();
+                    let data = sealed.lock().unwrap()[n - 1].clone();
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", data.len());
+                    let mut stream = stream.into_inner();
+                    write!(stream, "{head}\r\nConnection: close\r\n\r\n").unwrap();
+                    stream.write_all(&data).unwrap();
                     return;
                 }
-                if upload && hangs {
-                    hanging.push(stream);
-                    continue;
+                p if p.ends_with("/encryption/keys") => keys.clone(),
+                p if p.ends_with("/messages") => {
+                    let posted: Value = serde_json::from_slice(&body).unwrap();
+                    let files = posted["attachmentIds"].as_array().unwrap().iter();
+                    json!({
+                        "channelId": id, "id": posted["clientMessageId"],
+                        "author": { "id": me, "displayName": "Me", "username": "me" },
+                        "content": posted["content"].as_str().unwrap_or(""),
+                        "encrypted": posted["encrypted"],
+                        "attachments": files.map(|id| json!({ "id": id })).collect::<Vec<_>>(),
+                        "createdAt": "2026-01-01T00:00:00Z",
+                    })
                 }
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", reply.len());
-                write!(
-                    stream.into_inner(),
-                    "{head}\r\nConnection: close\r\n\r\n{reply}"
-                )
-                .unwrap();
+                _ => panic!("unexpected path {path}"),
+            }
+            .to_string();
+            if told.send((path, body)).is_err() {
+                return;
+            }
+            if upload && hangs {
+                // Until the client has had enough.
+                let _ = stream.read(&mut [0]);
+                return;
+            }
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", reply.len());
+            write!(
+                stream.into_inner(),
+                "{head}\r\nConnection: close\r\n\r\n{reply}"
+            )
+            .unwrap();
+        });
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let answer = answer.clone();
+                std::thread::spawn(move || answer(stream));
             }
         });
         (api, asked)
@@ -321,6 +340,45 @@ async fn an_upload_ends_with_the_keys_or_the_plainness_it_began_under() {
         let ended = tokio::time::timeout(Duration::from_secs(2), done(&mut uploads, &mut vault));
         assert_eq!(ended.await.unwrap(), Upload::Failed);
         assert!(vault.uploaded.is_empty());
+    }
+}
+
+/// A lost connection alone ends none. A sealed file goes on at once, and one
+/// that goes as it is once the server says again that it may.
+#[tokio::test]
+async fn an_upload_goes_on_over_a_lost_connection() {
+    for (sealed, on) in [(true, false), (false, false), (false, true)] {
+        let (place, f) = Place::new();
+        let (api, asked) = place.serve(false);
+        let (mut vault, mut uploads) = (Vault::default(), Uploads::default());
+        if sealed {
+            place.open(&f, &mut vault);
+        }
+        let file = file();
+        let started = uploads.start(api, &vault, place.both(), file.clone(), sealed);
+        assert_eq!(started, None);
+        vault.away();
+        if !sealed {
+            let soon = tokio::time::timeout(Duration::from_millis(300), uploads.finished());
+            assert!(soon.await.is_err());
+            assert_eq!(uploads.progress().count(), 0, "a byte left");
+            let paths: Vec<_> = asked.try_iter().map(|(path, _)| path).collect();
+            assert_eq!(paths, ["/api/social"]);
+            // The other person accepted a request that this device missed.
+            place.on.store(on, Ordering::Relaxed);
+            vault.back();
+        }
+        let ended = done(&mut uploads, &mut vault).await;
+        let up = asked
+            .try_iter()
+            .any(|(path, _)| path.starts_with("/api/uploads/"));
+        if on {
+            assert_eq!((ended, up), (Upload::Failed, false));
+            assert!(!vault.plain(&place.id));
+        } else {
+            assert_eq!((ended, up), (Upload::Ready(WORDS.len() as u64), true));
+            assert!(vault.uploaded.contains_key(&file.id));
+        }
     }
 }
 

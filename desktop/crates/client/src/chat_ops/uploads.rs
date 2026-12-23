@@ -16,9 +16,12 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
-use tokio::task::{AbortHandle, JoinHandle, JoinSet};
+use tokio::{
+    sync::watch,
+    task::{AbortHandle, JoinHandle, JoinSet},
+};
 use zeroize::Zeroizing;
 
 pub(crate) mod extras;
@@ -189,6 +192,29 @@ struct Counted {
     left: u64,
     sent: Arc<AtomicU64>,
     from: Reader,
+    brake: Option<Brake>,
+}
+
+/// Holds a body back between two frames for as long as it is told to.
+struct Brake {
+    on: watch::Receiver<bool>,
+    /// Ends when it is told no more.
+    off: Option<JoinHandle<()>>,
+}
+impl Brake {
+    fn poll_off(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.off.is_none() && *self.on.borrow() {
+            let mut on = self.on.clone();
+            self.off = Some(tokio::spawn(async move {
+                let _ = on.wait_for(|on| !on).await;
+            }));
+        }
+        if let Some(off) = &mut self.off {
+            let _ = ready!(Pin::new(off).poll(cx));
+            self.off = None;
+        }
+        Poll::Ready(())
+    }
 }
 
 enum Reader {
@@ -224,6 +250,9 @@ impl http_body::Body for Counted {
         loop {
             if this.left == 0 {
                 return Poll::Ready(None);
+            }
+            if let Some(brake) = &mut this.brake {
+                ready!(brake.poll_off(cx));
             }
             let chunk = match &mut this.from {
                 Reader::Memory(data) => data.split_to(data.len().min(CHUNK)),
@@ -275,6 +304,7 @@ pub(crate) fn counted(data: Bytes, sent: Arc<AtomicU64>) -> reqwest::Body {
         left: data.len() as u64,
         sent,
         from: Reader::Memory(data),
+        brake: None,
     })
 }
 
@@ -314,6 +344,16 @@ pub(crate) async fn send_file(
     source: Source,
     sent: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
+) -> Result<Attachment, Refusal> {
+    send_held(api, source, sent, total, None).await
+}
+/// The same, with none of the file leaving while `hold` says so.
+pub(crate) async fn send_held(
+    api: &Api,
+    source: Source,
+    sent: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    hold: Option<watch::Receiver<bool>>,
 ) -> Result<Attachment, Refusal> {
     let spoken = match &source {
         Source::Voice(clip) => Some(clip.seconds()),
@@ -384,6 +424,7 @@ pub(crate) async fn send_file(
         left: size,
         sent,
         from,
+        brake: hold.map(|on| Brake { on, off: None }),
     };
     let part = Part::stream_with_length(reqwest::Body::wrap(body), size)
         .file_name(name)

@@ -778,7 +778,7 @@ pub(crate) struct Vault {
     read_under: Value,
     // The connection was lost and the account is yet to be read again:
     // nothing is sealed meanwhile.
-    away: bool,
+    away: tokio::sync::watch::Sender<bool>,
     // The conversations that take no plaintext. A plain file on its way to
     // one of them stops as soon as it is here.
     protected: Interlock,
@@ -941,18 +941,23 @@ impl Vault {
         self.ends.send_replace(());
     }
     /// The connection is lost. The keys stay and a call goes on with the
-    /// one it has, as on the web, while transfers stop and nothing more is
-    /// sealed until `returned` and `back`.
+    /// one it has, as on the web, while no message is sealed until
+    /// `returned` and `back`. Transfers go on: the key of a sealed file
+    /// stays here until its message goes. A file that goes up as it is waits
+    /// for that (`outage`).
     pub(crate) fn away(&mut self) {
-        self.away = true;
-        self.stops.send_replace(());
+        self.away.send_replace(true);
     }
     pub(crate) fn is_away(&self) -> bool {
-        self.away
+        *self.away.borrow()
+    }
+    /// Follows whether the connection is lost.
+    pub(crate) fn outage(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.away.subscribe()
     }
     /// Everything that may have changed during an outage was read again.
     pub(crate) fn back(&mut self) {
-        self.away = false;
+        self.away.send_replace(false);
         self.newest.again();
     }
     /// After an outage. The hub does not repeat what it said meanwhile, so
@@ -1772,7 +1777,7 @@ impl Vault {
         id: &str,
         peer: &str,
     ) -> ResultWire<std::sync::Arc<Epoch>> {
-        if self.away {
+        if self.is_away() {
             return Err(NETWORK);
         }
         self.ready(id, peer)?;
