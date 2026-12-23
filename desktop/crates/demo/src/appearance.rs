@@ -441,7 +441,7 @@ impl ChatScene {
         } else {
             Page::Appearance
         });
-        a.profile.open(&self.shell.me_id);
+        a.profile.open();
         a.switches.open();
         a.popups.open();
         a.encryption.open();

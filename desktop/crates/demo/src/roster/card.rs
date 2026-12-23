@@ -7,6 +7,7 @@ use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
 use crate::controls::{Place, turning};
 use crate::dialog::VIEW_IN;
+use crate::images::soon::Soon;
 use crate::inline::profile::{Leads, Profile};
 use crate::select::{CardWords, List, Page};
 use crate::shell::{VEIL, VEIL_HOT};
@@ -64,9 +65,15 @@ pub(crate) enum Answer {
     Refused,
 }
 
+/// What lies under a person's banner: their hue, which shows until it is
+/// there, and their default scene where they have none of their own.
+struct Ground {
+    hue: Vec<u8>,
+    scene: Option<Soon<Vec<u8>>>,
+}
+
 pub(crate) struct Card {
-    /// The default scene, or the person's own hue under a banner of theirs.
-    banner: Option<Vec<u8>>,
+    banner: Option<Ground>,
     facts: Option<Membership>,
     pub(super) id: String,
     anchor: Anchor,
@@ -390,16 +397,15 @@ impl ChatScene {
         person: Option<Member>,
         anchor: Anchor,
     ) {
-        // Their own banner covers their hue, which shows until it is there.
-        let banner = if banner_url.is_some() {
-            Some(Self::banner_ground(&id, WIDTH, BANNER as u32))
-        } else {
-            stellarr_client::images::default_banner(&id)
-        };
+        let hue = Self::banner_ground(&id, WIDTH, BANNER as u32);
+        let scene = banner_url.is_none().then(|| {
+            let id = id.clone();
+            Soon::new(move || stellarr_client::images::default_banner(&id))
+        });
         if self.live.is_some() && self.action.is_none() {
             self.action = Some(Action::Social(Op::Profile(id.clone(), banner_url)));
         }
-        let mut card = Card::new(id, banner, anchor, None);
+        let mut card = Card::new(id, Some(Ground { hue, scene }), anchor, None);
         card.person = person;
         self.raise(card);
     }
@@ -1136,12 +1142,19 @@ impl ChatScene {
     fn paint_banner(&self, s: &mut Surface, l: &Layout, c: &Card, m: &Member) {
         let r = l.put(Rect::new(0, 0, l.rect.width, BANNER as u32));
         let own = m.banner_url.as_deref();
-        let ground = c.banner.as_deref().map(|rgba| Picture {
-            id: images::picture_id(if own.is_some() { "hue" } else { "scene" }, &c.id),
-            version: 0,
-            width: WIDTH,
-            height: BANNER as u32,
-            rgba,
+        let scene = c.banner.as_ref().and_then(|b| b.scene.as_ref()?.get(s));
+        let ground = c.banner.as_ref().map(|ground| {
+            let (name, rgba) = match &scene {
+                Some(scene) => ("scene", &**scene),
+                None => ("hue", &ground.hue),
+            };
+            Picture {
+                id: images::picture_id(name, &c.id),
+                version: 0,
+                width: WIDTH,
+                height: BANNER as u32,
+                rgba,
+            }
         });
         let picture = own.and_then(|url| self.kept_picture(url));
         // Only the card's own corners are round, and the banner's top ones
@@ -1340,7 +1353,7 @@ impl ChatScene {
     }
 }
 impl Card {
-    fn new(id: String, banner: Option<Vec<u8>>, anchor: Anchor, posted: Option<Posted>) -> Self {
+    fn new(id: String, banner: Option<Ground>, anchor: Anchor, posted: Option<Posted>) -> Self {
         let mut draft = Draft::default();
         draft.remember();
         Self {

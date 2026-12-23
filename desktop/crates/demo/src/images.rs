@@ -1,6 +1,7 @@
 pub(crate) mod absent;
 mod faces;
 mod gallery;
+pub(crate) mod soon;
 pub(crate) mod stills;
 use super::*;
 use std::collections::{HashMap, VecDeque};

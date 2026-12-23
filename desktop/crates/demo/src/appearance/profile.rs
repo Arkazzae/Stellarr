@@ -5,14 +5,17 @@ use super::rows::{LABEL, NOTE, Rows, SENTENCE, Seat, Words, px, snap};
 use super::*;
 use crate::controls::{State, Well};
 use crate::editor::paint_grip;
+use crate::images::soon::Soon;
 use crate::settings_frame::{SaveBar, SavePlace, flashed};
 use crate::settings_security::in_line;
+use std::cell::{OnceCell, RefCell};
 use std::path::PathBuf;
 use stellarr_client::chat_ops::admin::{
     Account, Panel, Request,
     assets::{self, Picture},
 };
 use stellarr_client::chat_ops::{Op, ResultView};
+use stellarr_client::images::{Scene, default_scene};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose};
 use stellarr_ui::text::{Face, breaks, centred};
@@ -73,9 +76,29 @@ pub(super) struct Profile {
     /// where it was taken and how high the field was then.
     tall: Option<i32>,
     held: Option<(i32, i32)>,
-    /// The account's default scene, and its pixels at the size last shown.
-    scene: Option<stellarr_client::images::Scene>,
-    banner: std::cell::RefCell<Option<(u32, u32, Vec<u8>)>>,
+    /// What the banner shows without a background of the account's own, and
+    /// what lies under one and under the scene until that is there.
+    scene: OnceCell<Soon<Scenery>>,
+    hue: RefCell<Option<Pixels>>,
+}
+/// RGBA pixels and their size.
+type Pixels = ((u32, u32), Vec<u8>);
+/// The account's default scene, and its pixels at the size last shown.
+struct Scenery(Scene, Pixels);
+impl Scenery {
+    fn new(id: &str, size: (u32, u32)) -> Option<Self> {
+        let scene = default_scene(id)?;
+        let pixels = scene.fill(size.0, size.1)?;
+        Some(Self(scene, (size, pixels)))
+    }
+    /// Cropped again only when the card changes size, so the banner is never
+    /// stretched from a small copy.
+    fn at(&mut self, size: (u32, u32)) -> Option<&[u8]> {
+        if self.1.0 != size {
+            self.1 = (size, self.0.fill(size.0, size.1)?);
+        }
+        Some(&self.1.1)
+    }
 }
 fn units(s: &str) -> usize {
     s.encode_utf16().count()
@@ -104,7 +127,7 @@ impl Profile {
         self.error = None;
     }
     /// Starts the clean slate a newly opened sheet shows.
-    pub fn open(&mut self, me: &str) {
+    pub fn open(&mut self) {
         self.reset();
         self.saved = false;
         self.saved_until = None;
@@ -114,19 +137,6 @@ impl Profile {
         self.refused = None;
         self.sent.iter_mut().for_each(|s| s.1 = None);
         (self.tall, self.held) = (None, None);
-        if self.scene.is_none() {
-            self.scene = stellarr_client::images::default_scene(me);
-        }
-    }
-    /// The default scene cropped to the card, made again only when the card
-    /// changes size, so the banner is never stretched from a small copy.
-    fn banner(&self, w: u32, h: u32) -> Option<std::cell::Ref<'_, [u8]>> {
-        let fresh = matches!(&*self.banner.borrow(), Some((bw, bh, _)) if (*bw, *bh) == (w, h));
-        if !fresh {
-            let pixels = self.scene.as_ref().and_then(|s| s.fill(w, h));
-            *self.banner.borrow_mut() = pixels.map(|p| (w, h, p));
-        }
-        std::cell::Ref::filter_map(self.banner.borrow(), |b| b.as_ref().map(|b| &b.2[..])).ok()
     }
     pub fn close(&mut self) {
         self.blocked = false;
@@ -1192,12 +1202,27 @@ impl ChatScene {
         }
         true
     }
-    /// The background that was chosen, or the scene that stands in for one.
+    /// The background that was chosen, or the scene that stands in for one,
+    /// over the person's hue.
     fn paint_profile_banner(&self, s: &mut Surface, r: Rect, own: Option<&str>) {
-        if let Some(bytes) = self.appearance.profile.banner(r.width, r.height) {
-            s.bitmap(r, r.width, r.height, &bytes, false);
-        } else {
-            s.fill(r, SOFT);
+        let (p, id) = (&self.appearance.profile, &self.shell.me_id);
+        let size = (r.width, r.height);
+        if own.is_none() {
+            let id = id.clone();
+            let scene = (p.scene).get_or_init(|| Soon::new(move || Scenery::new(&id, size)));
+            if let Some(mut scene) = scene.get(s)
+                && let Some(rgba) = scene.at(size)
+            {
+                s.bitmap(r, r.width, r.height, rgba, false);
+                return;
+            }
+        }
+        let mut hue = p.hue.borrow_mut();
+        if hue.as_ref().is_none_or(|hue| hue.0 != size) {
+            *hue = Some((size, Self::banner_ground(id, r.width, r.height)));
+        }
+        if let Some((_, rgba)) = &*hue {
+            s.bitmap(r, r.width, r.height, rgba, false);
         }
         if let Some(path) = own {
             self.draw_preview_image(s, path, r, false);

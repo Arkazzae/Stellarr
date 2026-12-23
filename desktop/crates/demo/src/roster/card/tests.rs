@@ -885,6 +885,9 @@ fn a_card_comes_in_and_is_gone_at_once() {
     use stellarr_ui::motion::{Reduce, STANDARD};
     let mut scene = fixture(1280, 800, "invite");
     scene.steady_caret();
+    // Without a clock it waits for the scene on the banner, which would have
+    // the frames below look for it.
+    scene.paint_card(&mut Surface::recorder(1280, 800));
     let mut s = Surface::recorder(1280, 800);
     // The groups on their way, whether anything is drawn, and whether the
     // next frame changes it.
