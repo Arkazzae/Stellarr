@@ -37,7 +37,7 @@ pub(in crate::voice) fn plugged() -> Option<Listing> {
         return super::pulse::list();
     }
     use cpal::traits::{DeviceTrait, HostTrait};
-    let host = cpal::default_host();
+    let host = super::port::system();
     let name = |device: Option<cpal::Device>| device.and_then(|d| d.name().ok());
     let listing = Listing {
         names: [

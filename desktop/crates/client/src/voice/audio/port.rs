@@ -75,7 +75,7 @@ impl Port {
         input: bool,
         denied: &Flag,
     ) -> Result<(Device, SupportedStreamConfig), String> {
-        let host = cpal::default_host();
+        let host = system();
         let named = |d: &Device| d.name().is_ok_and(|n| Some(n.as_str()) == name);
         let dev = match (name, input) {
             (Some(_), true) => host.input_devices().map_err(said)?.find(named),
@@ -138,9 +138,26 @@ pub(in crate::voice) fn one_at_a_time(a: Option<&str>, b: Option<&str>) -> bool 
     let _ = (a, b);
     false
 }
+/// The system's devices as CPAL finds them, for any thread that asks.
+pub(super) fn system() -> cpal::Host {
+    #[cfg(windows)]
+    lasting();
+    cpal::default_host()
+}
+/// Keeps Windows' COM up for good. CPAL holds on to the first object it asks
+/// for devices with, and Windows takes the code behind it away as soon as no
+/// thread uses COM, which the threads here do only for as long as they live.
+#[cfg(windows)]
+fn lasting() {
+    use windows::Win32::System::Com::CoIncrementMTAUsage;
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    // SAFETY: it takes nothing, and what it adds is never taken back. Where
+    // it fails COM is as it was.
+    KEPT.call_once(|| drop(unsafe { CoIncrementMTAUsage() }));
+}
 /// How sound goes where no sound server takes it.
 fn host() -> String {
-    let name = cpal::default_host().id().name();
+    let name = system().id().name();
     if cfg!(target_os = "linux") {
         format!("{name} without a sound server")
     } else {
@@ -256,4 +273,16 @@ where
         breaks,
         None,
     )
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::super::plugged::plugged;
+
+    #[test]
+    fn devices_are_found_after_the_thread_that_first_asked_is_gone() {
+        for _ in 0..3 {
+            assert!(std::thread::spawn(plugged).join().is_ok());
+        }
+    }
 }

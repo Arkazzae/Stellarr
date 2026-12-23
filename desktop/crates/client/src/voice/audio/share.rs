@@ -153,7 +153,7 @@ fn run(permit: &Permit, samples: Queue, failed: Flag) -> ResultWire<()> {
     }
     // CPAL WASAPI explicitly sets AUDCLNT_STREAMFLAGS_LOOPBACK when
     // building an input stream on a render endpoint. Require output config.
-    let output = cpal::default_host().default_output_device().ok_or(DEVICE)?;
+    let output = port::system().default_output_device().ok_or(DEVICE)?;
     let config = output.default_output_config().map_err(|_| DEVICE)?;
     let hz = config.sample_rate().0;
     if permit.revoked() || config.channels() == 0 || !(8_000..=192_000).contains(&hz) {
