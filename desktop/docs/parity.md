@@ -94,7 +94,6 @@ Known differences:
 
 Known differences:
 
-- A pressed sound or video waits for the whole file, where a browser starts sooner.
 - Raw AAC with more than two channels does not play, and raw HE-AAC plays without its highest frequencies.
 - A Vimeo link opens in the browser instead of playing in its card: Vimeo sends its films in H.264, which the engine does not play.
 - A YouTube video kept only in H.264, as some live streams are, shows YouTube's own message in its card.
