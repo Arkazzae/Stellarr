@@ -393,7 +393,7 @@ Choose the gear beside your account at the bottom of either rail. The panes stan
 - **Dźwięki** sets your own join sound, which **Posłuchaj** plays, the sounds of people joining and leaving, and the soundboard volume.
 - **Głos i wideo** works in a call and outside one: the microphone, speakers and camera, voice activity or push to talk with its key, sensitivity, gain, gate, noise reduction, echo, automatic gain, quality, the playback profile and equaliser, and **Przywróć domyślne**. Its checks show the microphone's level, play a test sound and show the camera's picture; the microphone and the camera close when you leave the pane, hide the window or join a call.
 - **Skróty klawiszowe** records a call's shortcuts: select a shortcut's keys and press the new ones. Escape keeps the old ones and Backspace clears them.
-- **Zaawansowane** sets whether the app starts with the system; this applies to the installation, not the account. On macOS it works once the app is in **Applications**. **Tryb dewelopera** adds **Kopiuj identyfikator** to menus. The pane also says the app's version and where its log is.
+- **Zaawansowane** sets whether the app starts with the system; this applies to the installation, not the account. On macOS it works once the app is in **Applications**. **Tryb dewelopera** adds **Kopiuj identyfikator** to menus. **O aplikacji** says the app's version and where its log is, and **Zapisz logi…** saves [one file to send](#errors-and-the-log) when something does not work.
 
 The avatar can be up to 4 MiB and the banner up to 8 MiB. A banner, and an avatar sent with **Zachowaj oryginalną animację**, keep the original file, so strip location data before uploading.
 
@@ -456,7 +456,20 @@ Open **Integracje → Boty** to review installations, bot versions, operators an
 
 If the connection stops on an error inside the app, the account screens say **Połączenie przerwał błąd aplikacji** and offer **Połącz ponownie**. It reconnects to the same server with the session kept on this device, or asks the server what it offers. **Zmień** at the foot goes back to the address. If the app itself has to stop, a dialog says why and names the log. On Linux the dialog needs zenity; without it the reason goes only to the log and the standard error.
 
-The log is `%LOCALAPPDATA%\stellarr\logs\stellarr.log` on Windows and `$XDG_STATE_HOME/stellarr/stellarr.log` on Linux, by default under `~/.local/state/stellarr/`. On macOS it is `~/Library/Logs/stellarr/stellarr.log`. Past 1 MiB it moves to `stellarr.old.log` and a new one starts. It holds each start, the graphics card with its driver and how it shows frames, the certificate steps, window errors and why the app or a connection stopped. A crash's thread and place go in, but its message only when it is a fixed sentence, since a formatted one can carry what someone wrote.
+The log is `%LOCALAPPDATA%\stellarr\logs\stellarr.log` on Windows and `$XDG_STATE_HOME/stellarr/stellarr.log` on Linux, by default under `~/.local/state/stellarr/`. On macOS it is `~/Library/Logs/stellarr/stellarr.log`. Past 1 MiB it moves to `stellarr.old.log` and a new one starts.
+
+To report a problem, open **Ustawienia użytkownika → Zaawansowane** and press **Zapisz logi…**. The app writes `stellarr-logi-<date>-<time>.txt` to your downloads folder, says so in the same row, and the button becomes **Pokaż w folderze**. For an app that does not start, `stellarr-desktop --logs` writes the same file and prints its path. The file begins with what the app runs on: its version and package, the system, the desktop and whether it uses X11 or Wayland, the sound server, FFmpeg, the graphics card and its driver, the display, the activity engine with its sandbox, and the server's version. The older log and the current one follow. The file stays on your computer until you send it to somebody.
+
+The log holds one line for each of these:
+
+- each start and close, window and graphics errors, the certificate steps, and why the app or a session stopped;
+- the connection: when the hub connected, was lost and why, and how long it took to come back;
+- calls: joining and leaving, each turn of the connection, the codecs, and one summary of loss, delay and bitrate when the connection ends;
+- the microphone and the speaker: that one opened and through what (PipeWire, PulseAudio, ALSA without a sound server, or the system's own), why one did not or broke off, a sound server that went and came back, and a speaker that ran out of sound;
+- the camera and the shared screen: which encoder started and why one did not;
+- activities and players in messages: opening and closing, a page that did not load, a request that failed with its status or network error, a script error's kind and place, a video that failed with the engine's code, one that waits longer than five seconds for data and when it went on, and a process of the engine that ended.
+
+The log never holds what anyone wrote, names of people, servers, channels, activities, films or devices, tokens, codes, IP addresses, or what a page printed. Your server is called "the server" in it, an address keeps only a known site and the plain parts of its path, and your home folder is `~`. What repeats is written five times in a minute and then counted. A crash's thread and place go in, but its message only when it is a fixed sentence, since a formatted one can carry what someone wrote.
 
 ## History, synchronization and privacy
 
