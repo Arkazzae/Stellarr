@@ -169,6 +169,15 @@ impl ChatScene {
         self.field_bar()
             .filter(|bar| bar.held || over == Cursor::Text)
     }
+    /// The field of the open sheet, while the pointer is on the corner that
+    /// sizes it.
+    pub(crate) fn over_words_corner(&self) -> Option<Rect> {
+        let (r, hand, draft, at) = self.agenda_words()?;
+        let at = at.filter(|&at| Stretch::corner(r, at))?;
+        // With the line round it.
+        let field = Rect::new(r.x - 1, r.y - 1, r.width + 2, r.height + 2);
+        draft.bar_at(r, hand, at).is_none().then_some(field)
+    }
     /// The bar of one of them whose page a press beside the thumb turned:
     /// as it was, whether it is along the foot, and where the press was.
     pub(crate) fn field_track(&self) -> Option<(Bar, bool, i32)> {

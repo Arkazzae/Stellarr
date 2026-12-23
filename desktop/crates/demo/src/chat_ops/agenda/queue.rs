@@ -9,7 +9,7 @@
 //! sends change the lists in place, keeping scroll, focus and an open edit.
 use super::*;
 use crate::controls::{Button, Look, Place, State as Held};
-use crate::editor::Written;
+use crate::editor::{Stretch, Written};
 use crate::suggestions::people::scroll_mark;
 use fields::{Column, Words, edit, inside, paint_words, put, px};
 use picker::{Hit, Part};
@@ -146,6 +146,8 @@ const BODY_X: i32 = 88;
 /// Three lines to write in, 8 px over and under them and the line around, in
 /// hundredths of a pixel, as is the shared button.
 const EDIT: u32 = 8520;
+/// Its `min-height`, in pixels.
+const EDIT_LEAST: i32 = 64;
 const BUTTON: u32 = 3600;
 /// The page's scroll bar.
 const BAR: u32 = 8;
@@ -171,6 +173,8 @@ pub(in crate::chat_ops) struct Queue {
     scroll: u32,
     /// The row whose words are being changed, and the words.
     pub editing: Option<(String, Draft)>,
+    /// How high the corner of their field was dragged.
+    stretch: Stretch,
     /// A press in the words is held: it marks them.
     marking: bool,
     /// The row getting a new time, and the card that picks it.
@@ -333,6 +337,7 @@ impl Queue {
             scroll: 0,
             editing: None,
             marking: false,
+            stretch: Stretch::default(),
             moving: None,
             copied: None,
             sent: vec![],
@@ -655,8 +660,9 @@ impl ChatScene {
         let under_time = c.y;
         c.y = top;
         if q.editing_row() == Some(i) {
-            c.part(Spot::Field, BODY_X, room, EDIT);
-            c.y += EDIT + 800;
+            let tall = q.stretch.tall().map_or(EDIT, |tall| 100 * tall as u32);
+            c.part(Spot::Field, BODY_X, room, tall);
+            c.y += tall + 800;
             let wide = |look, name| Place::Room.width(&Button::new(look, name));
             let no = wide(Look::Plain, web!("common.cancel"));
             let yes = wide(Look::Primary, web!("common.save"));
@@ -1074,6 +1080,7 @@ impl ChatScene {
                         ..Draft::default()
                     };
                     q.editing = Some((r.id, words));
+                    q.stretch = Stretch::default();
                     q.focus = Some(Spot::Field);
                 }
             }
@@ -1245,7 +1252,10 @@ impl ChatScene {
             // The inbox leaves what is beside it in reach.
             return None;
         }
+        let corner = || self.over_words_corner().is_some();
         Some(match l.hit(x, y) {
+            _ if q.stretch.held() => Cursor::ResizeHeight,
+            Some(Spot::Field) if corner() => Cursor::ResizeHeight,
             Some(Spot::Field) => Cursor::Text,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
@@ -1270,7 +1280,16 @@ impl ChatScene {
         if let Some(card) = &l.popover {
             return self.queue_when_event(e, card);
         }
-        let focus = self.queue().and_then(|q| q.focus);
+        let (focus, at) = (self.queue().and_then(|q| q.focus), self.pointer);
+        let on_field = || at.and_then(|(x, y)| l.hit(x, y)) == Some(Spot::Field);
+        let corner = self.over_words_corner().filter(|_| on_field());
+        let stretch = &mut self.queue_mut().unwrap().stretch;
+        if stretch.hear(e, at, corner, (EDIT_LEAST, i32::MAX)) {
+            if let Event::Move(x, y) = *e {
+                self.pointer = Some((x, y));
+            }
+            return true;
+        }
         if focus == Some(Spot::Field) && self.queue_typing(e, &l) {
             return true;
         }

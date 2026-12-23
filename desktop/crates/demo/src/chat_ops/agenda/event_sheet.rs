@@ -4,7 +4,7 @@
 //! or before the start is on the next day.
 use super::*;
 use crate::controls::{Choice as Offer, Pick as Picked, Place, Select, Spot, State};
-use crate::editor::Written;
+use crate::editor::{Stretch, Written};
 use fields::{Column, INPUT, Paper, TEXT, Well, edit, inside, laid, one_line, put, px, typed};
 use picker::{Hit, Part, Picker, read_time};
 use stellarr_client::chat_ops::agenda::{
@@ -25,6 +25,8 @@ const DAYS_AHEAD: i64 = 365;
 /// Three rows of the description with their padding, `.area`, in hundredths
 /// of a pixel.
 const AREA: u32 = 8290;
+/// Its `min-height`, in pixels.
+const AREA_LEAST: i32 = 72;
 const ABOUT_HAND: Hand = Hand::area(2030, 14, 10);
 /// The month's card under the day.
 const MONTH: u32 = 300;
@@ -142,6 +144,8 @@ pub(in crate::chat_ops) struct EventSheet {
     pub start: Draft,
     pub end: Draft,
     pub about: Draft,
+    /// How high its corner was dragged.
+    stretch: Stretch,
     pub limited: bool,
     pub count: Draft,
     pub repeat: usize,
@@ -250,6 +254,7 @@ impl EventSheet {
             scroll: 0,
             down: None,
             marking: false,
+            stretch: Stretch::default(),
             voices,
             texts,
             zone,
@@ -585,7 +590,8 @@ impl EventSheet {
         self.write_when(c, phone);
         let optional = web!("composer.event.optional");
         c.label_with(web!("composer.event.description"), optional, false);
-        c.field(Field::About, AREA);
+        let tall = self.stretch.tall().map(|tall| 100 * tall as u32);
+        c.field(Field::About, tall.unwrap_or(AREA));
         self.say(c, Said::Text);
         c.label(web!("composer.event.seats"));
         let limits = [
@@ -1039,6 +1045,13 @@ impl ChatScene {
             Some(Under::Field(field)) => Some(field),
             _ => None,
         };
+        let corner = self
+            .over_words_corner()
+            .filter(|_| pressed == Some(Field::About) && !sheet.open);
+        let sheet = self.event_sheet_mut().unwrap();
+        if sheet.stretch.hear(e, at, corner, (AREA_LEAST, i32::MAX)) {
+            return true;
+        }
         let composing = !self.preedit.is_empty();
         match e {
             // What is marked goes on from the field the press began in.
@@ -1181,7 +1194,10 @@ impl ChatScene {
     pub(super) fn event_sheet_cursor(&self) -> Option<Cursor> {
         let l = self.event_layout()?;
         let sheet = self.event_sheet()?;
+        let corner = || !sheet.open && self.over_words_corner().is_some();
         Some(match self.event_hot(&l) {
+            _ if sheet.stretch.held() => Cursor::ResizeHeight,
+            Some(Under::Field(Field::About)) if corner() => Cursor::ResizeHeight,
             Some(Under::Field(Field::Month)) => Cursor::Default,
             Some(Under::Field(field)) if sheet.draft(field).is_some() => Cursor::Text,
             Some(Under::Field(_) | Under::Day(_)) => Cursor::Pointer,
@@ -1463,6 +1479,19 @@ mod tests {
         let (r, ..) = c.event_about().unwrap();
         c.event(Event::Move(r.x + 14, r.y + 38), 0);
         c.event(Event::Down, 0);
+        c.event(Event::Up, 0);
+        assert_eq!(form(&mut c).about.caret, 4);
+        // Its corner drags it taller and leaves the caret be.
+        let tall = |c: &ChatScene| c.event_about().unwrap().0.height as i32;
+        let first = tall(&c);
+        let (end, foot) = (r.x + r.width as i32, r.y + r.height as i32);
+        c.event(Event::Move(end - 4, foot - 4), 0);
+        assert_eq!(c.event_sheet_cursor(), Some(Cursor::ResizeHeight));
+        c.event(Event::Down, 0);
+        c.event(Event::Move(end - 4, foot + 26), 0);
+        assert_eq!(tall(&c), first + 30);
+        c.event(Event::Move(end - 4, foot - 200), 0);
+        assert_eq!(tall(&c), AREA_LEAST - 2);
         c.event(Event::Up, 0);
         assert_eq!(form(&mut c).about.caret, 4);
         form(&mut c).name = picker::draft("Piknik".into());

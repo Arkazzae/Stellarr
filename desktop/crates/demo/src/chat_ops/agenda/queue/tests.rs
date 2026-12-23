@@ -178,6 +178,20 @@ fn the_words_being_changed_take_the_pointer_and_the_arrows() {
     assert!(c.ime_position().is_some_and(|(x, _)| x > r.x));
     c.event(Event::Text("ą".into()), 0);
     assert_eq!(caret(&c), (2, 2..2));
+    // The corner drags their field taller, until the next words.
+    let tall = |c: &ChatScene| c.queue_words().unwrap().0.height as i32;
+    let first = tall(&c);
+    let (end, foot) = (r.x + r.width as i32, r.y + r.height as i32);
+    c.event(Event::Move(end - 4, foot - 4), 0);
+    assert_eq!(c.cursor(), Cursor::ResizeHeight);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(end - 4, foot + 26), 0);
+    c.event(Event::Up, 0);
+    assert_eq!(tall(&c), first + 30);
+    assert_eq!(caret(&c), (2, 2..2));
+    press(&mut c, Spot::Discard);
+    press(&mut c, Spot::Edit(0));
+    assert_eq!(tall(&c), first);
 }
 
 #[test]
