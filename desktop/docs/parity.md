@@ -306,7 +306,7 @@ The window opens at the size and place it was left in. F11 fills the screen, and
 Known differences:
 
 - At 125 to 175 % long settings panes end 1 to 8 device pixels low, and messages over a picture, a file or a block of code stand 1 to 4 pixels high.
-- Windows' setting for lines per wheel notch is not read. The call's own window and picture in picture take a notch at once.
+- Windows' setting for lines per wheel notch is not read.
 - A finger held on the words of a profile card selects nothing, where a browser selects the word.
 - Under 320 × 300 px the view's top left part shows, and a window past the GPU's largest texture shows the part that fits.
 

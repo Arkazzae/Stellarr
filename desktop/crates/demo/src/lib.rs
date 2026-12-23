@@ -1286,10 +1286,11 @@ impl ChatScene {
             | self.event_tick(now_ms)
             | self.saves_tick(now_ms);
         let (stage, apart) = (self.stage_tick(now_ms), self.parked());
+        let scrolled = self.popout_tick(now_ms);
         Advance {
             moving,
             main: changed || stage && !apart,
-            stage: stage && apart,
+            stage: stage && apart || scrolled,
         }
     }
 }

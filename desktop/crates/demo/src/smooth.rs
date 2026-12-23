@@ -84,10 +84,16 @@ pub(crate) fn scripted(px: i32) -> Timing {
     Timing::new(ms.min(1500.0) as u32, curve)
 }
 
+/// What is on its way in one window.
 #[derive(Default)]
 pub(crate) struct Smooth {
     run: Option<Run>,
     glide: Option<Glide>,
+}
+impl Smooth {
+    pub(crate) fn runs(&self) -> bool {
+        self.run.is_some()
+    }
 }
 
 /// Where a glide takes the reader.
@@ -432,6 +438,14 @@ impl ChatScene {
         }
     }
 
+    /// Hands the event to the window whose scroll this is.
+    fn scroll_event(&mut self, event: Event, now: u64) -> bool {
+        if self.in_popout() {
+            self.popout_input(event, now)
+        } else {
+            self.handle_event(event, now)
+        }
+    }
     /// Scrolls `step` pixels; true if anything moved.
     fn scroll_step(&mut self, by: By, step: i64, now: u64) -> bool {
         match by {
@@ -448,9 +462,9 @@ impl ChatScene {
             // The finger is gone, so there is a pointer for the scroll alone.
             By::Finger((x, y)) => {
                 let here = self.pointer;
-                self.handle_event(Event::Move(x, y), now);
-                let moved = self.handle_event(Event::Scroll(step), now);
-                self.handle_event(
+                self.scroll_event(Event::Move(x, y), now);
+                let moved = self.scroll_event(Event::Scroll(step), now);
+                self.scroll_event(
                     match here {
                         Some((x, y)) => Event::Move(x, y),
                         None => Event::Leave,
@@ -469,13 +483,15 @@ impl ChatScene {
                     true => Event::Aside(step),
                     false => Event::Scroll(step),
                 };
-                let moved = self.handle_event(event, now);
-                self.wheel_turned(now);
+                let moved = self.scroll_event(event, now);
+                if !self.in_popout() {
+                    self.wheel_turned(now)
+                }
                 if self.pointer == at {
                     self.pointer = here;
                 }
                 // The hover follows the pointer where it is now.
-                if here != at {
+                if here != at && !self.in_popout() {
                     self.refresh();
                 }
                 moved

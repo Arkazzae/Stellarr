@@ -35,6 +35,8 @@ pub(crate) struct Popout {
     press: Option<Control>,
     focus: Focus<Control>,
     field_menu: crate::field_menu::FieldMenu,
+    /// What scrolls on in it by itself.
+    smooth: crate::smooth::Smooth,
     /// Its view is the scene's, and the main window's waits here.
     pub(crate) active: bool,
     /// Asked to come to the front.
@@ -62,6 +64,7 @@ impl Popout {
             press: None,
             focus: Focus::default(),
             field_menu: Default::default(),
+            smooth: Default::default(),
             active: false,
             raise: true,
             closing: false,
@@ -219,6 +222,7 @@ impl ChatScene {
         std::mem::swap(&mut self.shell.share_warning, &mut p.share_warning);
         std::mem::swap(&mut self.shell.media_focus, &mut p.media_focus);
         std::mem::swap(&mut self.field_menu, &mut p.field_menu);
+        std::mem::swap(&mut self.smooth, &mut p.smooth);
     }
     /// While the stage has its own window, the call's panels open there,
     /// and it comes to the front. False when there is no such window.
@@ -374,6 +378,11 @@ impl ChatScene {
     }
     /// The same, past the menu of a field.
     pub(crate) fn popout_input(&mut self, event: Event, now: u64) -> bool {
+        match event {
+            Event::Wheel(delta) => return self.wheel(delta, false, now),
+            Event::Fling { at, velocity } => return self.fling(at, velocity, now),
+            _ => {}
+        }
         if matches!(event, Event::Down | Event::Secondary) {
             self.hush_titles(matches!(event, Event::Down))
         }
@@ -413,10 +422,22 @@ impl ChatScene {
     pub fn popout_fullscreen(&mut self) -> bool {
         self.with_popout(|c| c.stage_fullscreen()).unwrap_or(false)
     }
-    /// When the stage's window next changes on its own: its clock, its
-    /// controls going idle, an ended stream's note.
+    /// When the stage's window next changes on its own: at once while it
+    /// scrolls on, else its clock, its controls going idle, an ended stream's
+    /// note.
     pub fn popout_deadline(&self) -> Option<u64> {
+        if self.popout_scrolls() {
+            return Some(0);
+        }
         self.parked().then(|| self.stage_deadline()).flatten()
+    }
+    fn popout_scrolls(&self) -> bool {
+        let p = self.shell.popout.as_ref().filter(|_| self.parked());
+        p.is_some_and(|p| p.smooth.runs())
+    }
+    /// Moves what scrolls on there to `now`; true when anything did.
+    pub(crate) fn popout_tick(&mut self, now: u64) -> bool {
+        self.popout_scrolls() && self.with_popout(|c| c.smooth_tick(now)).is_some()
     }
     /// The stage's window was closed; the stage comes back.
     pub fn popout_closed(&mut self) {
@@ -818,6 +839,40 @@ mod tests {
         scene.with_popout(|c| c.relayout());
         assert_eq!(scene.geometry.w, 1600);
         assert_eq!(scene.geometry.rail.width, rail.width);
+    }
+
+    /// As in the main window, by the frames of its own, and what a finger
+    /// swiped runs on.
+    #[test]
+    fn voice_popout_eases_a_notch_of_the_wheel() {
+        crate::smooth_scrolling(true);
+        let mut scene = call(12);
+        scene.media_action(PopOut);
+        scene.popout_resize(420, 400);
+        let stage = |scene: &mut ChatScene| {
+            let scrolled = scene.with_popout(|c| c.stage_scrolled());
+            scrolled.flatten().unwrap()
+        };
+        let (port, tall, at) = stage(&mut scene);
+        assert!(at == 0 && tall - port.height as i32 > 120);
+        let over = (port.x + 40, port.y + 40);
+        scene.popout_event(Event::Move(over.0, over.1), 0);
+        assert!(scene.popout_event(Event::Wheel(100), 1000));
+        assert_eq!(stage(&mut scene).2, 0);
+        // Its window is asked for one frame after another until it is there.
+        assert_eq!(scene.popout_deadline(), Some(0));
+        assert!(scene.advance(1050).stage);
+        let on_its_way = stage(&mut scene).2;
+        assert!(on_its_way > 0 && on_its_way < 100);
+        assert!(scene.advance(1300).stage);
+        assert_eq!(stage(&mut scene).2, 100);
+        assert_ne!(scene.popout_deadline(), Some(0));
+        let velocity = -900.;
+        scene.popout_event(Event::Fling { at: over, velocity }, 2000);
+        assert!(scene.with_popout(|c| c.flung()).unwrap() && !scene.flung());
+        scene.advance(2100);
+        assert!(stage(&mut scene).2 < 100);
+        crate::smooth_scrolling(false);
     }
 
     fn key(k: Key) -> Event {

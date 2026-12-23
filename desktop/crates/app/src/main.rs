@@ -1431,11 +1431,6 @@ impl State {
                     if self.muted_already(&action) {
                         continue;
                     }
-                    // The call's own window has no eased scrolling.
-                    let action = match action {
-                        Event::Wheel(delta) => Event::Scroll(delta),
-                        action => action,
-                    };
                     let hover = matches!(action, Event::Move(..) | Event::Leave);
                     if self.scene.popout_event(action, now) {
                         self.redraw(if hover {
