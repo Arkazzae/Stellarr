@@ -36,6 +36,9 @@ const STATS: Duration = Duration::from_millis(250);
 const LINK: Duration = Duration::from_secs(2);
 /// The least between two looks str0m takes at its estimate alone.
 const REST: Duration = Duration::from_millis(10);
+/// The most looks a turn of the call takes at what is due, before it sees to
+/// the rest. A turn that is late writes five voice packets at most.
+const LOOKS: usize = 64;
 
 struct Peer {
     wanted: Vec<Track>,
@@ -328,6 +331,27 @@ impl Peer {
     fn look(&mut self, now: Instant) -> Result<(), RtcError> {
         self.looked = now;
         self.rtc.handle_input(Input::Timeout(now))
+    }
+    /// What the connection has to give, or when to look at it again.
+    ///
+    /// str0m 0.25 lets one packet go for each time it is handed the time. If
+    /// each waited for a turn of the call, they would queue up on a busy
+    /// machine, and a voice would go out seconds late, also after a mute. So
+    /// it is handed the time here for as long as something is due, `looks`
+    /// times at most.
+    fn output(&mut self, looks: &mut usize) -> Result<RtcOutput, RtcError> {
+        loop {
+            let output = self.rtc.poll_output()?;
+            let RtcOutput::Timeout(t) = output else {
+                return Ok(output);
+            };
+            let (t, now) = (self.due(t), Instant::now());
+            if t > now || *looks == 0 {
+                return Ok(RtcOutput::Timeout(t));
+            }
+            *looks -= 1;
+            self.look(now)?;
+        }
     }
     /// Gives one layer of a source a new stream, which can resend or not and
     /// has nothing queued. The media server follows the new SSRC by section
@@ -972,9 +996,10 @@ pub(super) async fn run(
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
             }
         }
+        let mut looks = LOOKS;
         let deadline = loop {
             // A connection that broke is lost as one the server closed.
-            let Ok(output) = peer.rtc.poll_output() else {
+            let Ok(output) = peer.output(&mut looks) else {
                 lost = true;
                 break Instant::now();
             };
@@ -985,7 +1010,7 @@ pub(super) async fn run(
                 arrivals.packet(&data.mid);
             }
             match output {
-                RtcOutput::Timeout(t) => break peer.due(t),
+                RtcOutput::Timeout(t) => break t,
                 RtcOutput::Transmit(t) => {
                     if t.proto == Protocol::Tcp {
                         tcp.send(t, session_up)
@@ -1727,6 +1752,69 @@ mod tests {
     fn a_deafened_seats_voice_arrives_over_sfu() {
         exchange(None, false, Says::Deafened);
         exchange(None, true, Says::Deafened);
+    }
+    // A turn that is late writes several frames, and none of them waits in the
+    // connection for the turns after it.
+    #[test]
+    fn all_the_voice_a_turn_writes_goes_out_in_it() {
+        let [here, server] = ["192.0.2.2:45000", "192.0.2.1:49000"].map(|a| a.parse().unwrap());
+        let config = CoreConfig {
+            candidates: vec![server],
+            receive_label: None,
+        };
+        let mut core = Core::new(config, "test".into());
+        let (mut peer, offer) = Peer::new(here, Instant::now(), false).unwrap();
+        let id = "00000000-0000-4000-8000-000000000001";
+        let id = core.create_session(Instant::now(), id, id).unwrap();
+        let id = id.session_id;
+        core.offer(Instant::now(), &id, offer["sdp"].as_str().unwrap())
+            .unwrap();
+        let (mut seq, mut up) = (0, false);
+        let began = Instant::now();
+        while !up {
+            assert!(began.elapsed() < Duration::from_secs(20), "no connection");
+            for event in core.events(Some("test"), seq).events {
+                seq = event.seq;
+                let v = serde_json::to_value(&*event).unwrap();
+                let (kind, payload) = (v["kind"].as_str().unwrap(), v["payload"].clone());
+                peer.signal(&Directory::default(), kind, payload).unwrap();
+            }
+            core.handle_timeout(Instant::now());
+            for t in core.take_outgoing() {
+                let r = Receive::new(Protocol::Udp, server, here, &t.contents).unwrap();
+                let input = Input::Receive(Instant::now(), r);
+                peer.rtc.handle_input(input).unwrap();
+            }
+            let mut looks = LOOKS;
+            loop {
+                match peer.output(&mut looks).unwrap() {
+                    RtcOutput::Timeout(_) => break,
+                    RtcOutput::Transmit(t) => {
+                        core.handle_datagram(Instant::now(), here, &t.contents)
+                    }
+                    RtcOutput::Event(event) => up |= matches!(event, RtcEvent::Connected),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        for n in 0..5 {
+            let packet = vec![0xf8, 0xff, 0xfe];
+            peer.send(n * 20, Instant::now(), packet, false).unwrap();
+        }
+        let (mut sent, mut looks) = (0, LOOKS);
+        loop {
+            match peer.output(&mut looks).unwrap() {
+                RtcOutput::Timeout(_) => break,
+                // RTP, without the RTCP that shares its first bits.
+                RtcOutput::Transmit(t) => {
+                    let of = t.contents[1] & 0x7f;
+                    sent += usize::from(t.contents[0] >> 6 == 2 && !(64..96).contains(&of));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(sent, 5);
+        assert!(looks > 0);
     }
     /// What the seats of an exchange send.
     #[derive(Clone, Copy, PartialEq)]
