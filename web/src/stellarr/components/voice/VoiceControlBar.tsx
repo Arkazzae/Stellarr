@@ -3,6 +3,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Icon } from "@stellarr/icons";
 import { ActivityIcon } from "@/components/activities/ActivityIcon";
 import type { PopoverTriggerProps } from "@/components/primitives/Popover";
+import { enterFullscreen } from "@/lib/activities/fullscreen";
 import type { KeyChord } from "@/lib/keybinds/keybinds";
 import type { Sound, SoundboardLive, SuppressorDownload, VoiceSettings } from "@/ports";
 import { useLanguage } from "@/state/LanguageProvider";
@@ -174,7 +175,7 @@ export function VoiceControlBar({
       void document.exitFullscreen?.();
       return;
     }
-    void fullscreenTarget?.()?.requestFullscreen?.();
+    enterFullscreen(fullscreenTarget?.());
   };
 
   const drawerState = (id: Drawer) => ({

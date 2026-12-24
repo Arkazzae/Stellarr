@@ -54,11 +54,29 @@ export interface DockState {
  */
 export type DockRequest = "hold" | "release" | "peek" | "reset";
 
-/** The page's dock, for an activity that may hold its edge. The SDK hears it only where this is given. */
+/** The keyboard over a full-screen activity, as the activity is told it (`session.shell.keyboard`). */
+export interface KeyboardState {
+  /** The browser gives the activity Esc and its own shortcuts too. */
+  locked: boolean;
+}
+
+/** What the activity asks of the keyboard, and `reset` as for the dock. */
+export type KeyboardRequest = "hold" | "release" | "reset";
+
+/** The page's dock and keyboard, for an activity that may hold them. The SDK hears each only where it is given. */
 export interface FrameShell {
   /** Keep it the same object while nothing in it changes: each new one is sent to the activity. */
   dock: DockState;
   onDock: (request: DockRequest) => void;
+  /** Given for a release that declares `input.keyboardLock`; the same object while nothing changes. */
+  keyboard?: { state: KeyboardState; onKeyboard: (request: KeyboardRequest) => void };
+}
+
+const shellState = ({ dock, keyboard }: Pick<FrameShell, "dock" | "keyboard">) => ({ dock, ...(keyboard ? { keyboard: keyboard.state } : {}) });
+/** The frame's page is gone, and what it held goes with it. */
+function resetShell(shell: FrameShell | undefined) {
+  shell?.onDock("reset");
+  shell?.keyboard?.onKeyboard("reset");
 }
 
 /** What the frame knows, for a bar that draws the controls. */
@@ -149,9 +167,11 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
     media.current?.setVolume(level);
   }, [level]);
   const dock = shell?.dock;
+  const keyboard = shell?.keyboard;
   useEffect(() => {
-    if (dock) portRef.current?.postMessage({ shell: { dock } });
-  }, [dock]);
+    // Both at once: an activity built with an older SDK takes a missing dock for a hidden one.
+    if (dock) portRef.current?.postMessage({ shell: shellState({ dock, keyboard }) });
+  }, [dock, keyboard]);
   const callMuted = useRef(muted);
   useEffect(() => { callMuted.current = muted; }, [muted]);
   useEffect(() => { if (!cameraOn) media.current?.stopCamera(); }, [cameraOn]);
@@ -196,8 +216,8 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
       connected = event.ports[0];
       const port = connected;
       portRef.current = port;
-      // A frame that connects again starts without the hold its last page had.
-      shellRef.current?.onDock("reset");
+      // A frame that connects again starts without what its last page held.
+      resetShell(shellRef.current);
       let roomEvents = false;
       let rosterVersion = -1;
       let rosterSignature = "";
@@ -206,14 +226,13 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
         if (!data || !Number.isSafeInteger(data.id) || !data.input) return;
         try {
           const op = data.input.op;
-          // The dock is the page's, so this never reaches the session.
+          // The dock and the keyboard are the page's, so this never reaches the session.
           if (op === "shell") {
-            const asked = data.input.dock;
+            const { dock: edge, keyboard: keys } = data.input;
             const page = shellRef.current;
-            if (!page || !["hold", "release", "peek"].includes(asked)) {
-              throw Object.assign(new Error("Unknown session operation."), { status: 400 });
-            }
-            page.onDock(asked);
+            if (page?.keyboard && ["hold", "release"].includes(keys)) page.keyboard.onKeyboard(keys);
+            else if (page && ["hold", "release", "peek"].includes(edge)) page.onDock(edge);
+            else throw Object.assign(new Error("Unknown session operation."), { status: 400 });
             port.postMessage({ id: data.id, value: {} });
             return;
           }
@@ -241,7 +260,7 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
             roomEvents = Boolean(liveRoom && realtime && value.roomHub);
             value.roomEvents = roomEvents && data.input.roomEvents === true;
             value.volume = levelRef.current;
-            if (shellRef.current) value.shell = { dock: shellRef.current.dock };
+            if (shellRef.current) value.shell = shellState(shellRef.current);
             if (embedHosts) value.embedHosts = nonce ? embedHosts.filter(host => "https://" + host !== location.origin) : embedHosts;
             value.hostedEmbeds = Boolean(nonce);
             if (store) value.assets = true;
@@ -269,7 +288,7 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
       window.removeEventListener("message", bind);
       connected?.close();
       portRef.current = undefined;
-      shellRef.current?.onDock("reset");
+      resetShell(shellRef.current);
       setDevices([]);
       if (frameId) void room({ op: "disconnect", frame: frameId }, new AbortController().signal).catch(() => {});
       const host = media.current;

@@ -10,6 +10,8 @@ import { createActivityFiles } from "@/lib/activities/sharedFiles";
 import { ActivityCameraTransport } from "@/lib/activities/camera";
 import { activitiesApi } from "@/lib/activities/api";
 import { dockAlways, setDockAlways, useDockAlways } from "@/lib/activities/dockPreference";
+import { enterFullscreen, keepKeyboardLock } from "@/lib/activities/fullscreen";
+import { confirmBeforeClosing } from "@/lib/platform/closing";
 import {
   useActivities,
   useDirectory,
@@ -24,6 +26,7 @@ import {
 import { useOptionalRealtime } from "@/state/PortsProvider";
 import type { SessionSlot } from "@/state/ActivitiesProvider";
 
+import { createKeyboardLock } from "../../../../sdk/host/keyboard.js";
 import {
   ActivityFrame,
   type DeviceKind,
@@ -31,6 +34,7 @@ import {
   type DockState,
   type FrameParts,
   type FrameShell,
+  type KeyboardRequest,
 } from "./ActivityFrame";
 
 /** How long the dock shows by itself: on entering full screen, and when the activity asks. */
@@ -177,6 +181,8 @@ interface PanelProps {
  * activity. In full screen a small dock comes up when the pointer reaches the
  * bottom edge and drops again when it leaves; the activity may hold that edge
  * (`shell.dock.hold()`), and then a handle, the keyboard and Esc still reach it.
+ * With `input.keyboardLock` the keys are the activity's in full screen, and
+ * the handle or holding Esc is the way out.
  */
 export function ActivityPanel({ slot, session, target }: PanelProps) {
   const { t } = useLanguage();
@@ -320,7 +326,35 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
     () => ({ fullscreen, visible, held, height: visible ? dockHeight : 0 }),
     [fullscreen, visible, held, dockHeight],
   );
-  const shell = useMemo<FrameShell>(() => ({ dock, onDock }), [dock, onDock]);
+
+  // ---------- The keyboard ----------
+  // A release that declares it gets every key while its panel has the screen,
+  // Esc included, which the player then holds to leave. The page takes the
+  // lock, since a browser refuses it to a frame.
+  const keyboardAllowed = session.permissions.includes("input.keyboardLock");
+  const [keyboardLocked, setKeyboardLocked] = useState(false);
+  const [keyboardHeld, setKeyboardHeld] = useState(false);
+  useEffect(() => {
+    if (!keyboardAllowed || panel === null) return;
+    const lock = createKeyboardLock({ onChange: setKeyboardLocked });
+    const forget = keepKeyboardLock(panel, lock);
+    // The activity may also ask full screen of something of its own, and then the frame has it.
+    const follow = () => lock.fullscreen(document.fullscreenElement !== null && panel.contains(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", follow);
+    return () => {
+      document.removeEventListener("fullscreenchange", follow);
+      forget();
+    };
+  }, [keyboardAllowed, panel]);
+  // While the activity holds the keys, Ctrl+W in a window would still close
+  // the tab with it, so the browser asks first.
+  useEffect(() => (keyboardHeld ? confirmBeforeClosing() : undefined), [keyboardHeld]);
+  const onKeyboard = useCallback((request: KeyboardRequest) => setKeyboardHeld(request === "hold"), []);
+  const keyboard = useMemo<FrameShell["keyboard"]>(
+    () => (keyboardAllowed ? { state: { locked: keyboardLocked }, onKeyboard } : undefined),
+    [keyboardAllowed, keyboardLocked, onKeyboard],
+  );
+  const shell = useMemo<FrameShell>(() => ({ dock, onDock, keyboard }), [dock, onDock, keyboard]);
 
   // Closing a menu while the pointer is elsewhere lets the dock drop.
   const changeMenu = (open: boolean) => {
@@ -427,7 +461,7 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
       void document.exitFullscreen?.().catch(() => undefined);
       return;
     }
-    void panel?.requestFullscreen?.().catch(() => undefined);
+    enterFullscreen(panel);
   };
 
   const nameOf = (id: string) =>
