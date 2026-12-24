@@ -200,7 +200,7 @@ In `npx stellarr dev`, `media.gifs` answers from an offline set of generated SVG
 
 ---
 
-## 4. Pointer lock, clipboard and keeping the screen on
+## 4. Pointer lock, the keyboard, clipboard and keeping the screen on
 
 A first-person game needs the mouse, a party game copies its room code, and a film should not let the screen sleep. Declare each in `stellarr.json`:
 
@@ -227,7 +227,41 @@ canvas.addEventListener("click", () => {
 });
 ```
 
-Esc always gives the pointer back, and the browser blocks taking it again without another click. In full screen one Esc also leaves full screen, and `requestFullscreen()` uses up the click it runs in, so ask for full screen and pointer lock in separate clicks. While the pointer is locked the player cannot reach Stellarr's dock with the mouse; Esc frees it. `stellarr dev` grants the same permissions to the same frame.
+Esc always gives the pointer back, and the browser blocks taking it again without another click. In full screen one Esc also leaves full screen (unless the activity has [the keyboard](#the-keyboard-in-a-game)), and `requestFullscreen()` uses up the click it runs in, so ask for full screen and pointer lock in separate clicks. While the pointer is locked the player cannot reach Stellarr's dock with the mouse; Esc frees it. `stellarr dev` grants the same permissions to the same frame.
+
+### The keyboard in a game
+
+*Since `0.6.4`.* On Windows and Linux a player who crouches with Ctrl and walks with W presses Ctrl+W, which closes the tab. Declare `input.keyboardLock`, and hold the keys while a round runs:
+
+```json
+{ "permissions": ["input.keyboardLock", "input.pointerLock"] }
+```
+
+```ts
+const { keyboard } = session.shell;
+let keys = keyboard.hold();      // the round starts
+
+function openMenu() {
+  document.exitPointerLock();
+  keys.release();                // in a menu the browser's shortcuts work again
+}
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && keyboard.get().locked) openMenu();
+});
+keyboard.subscribe(({ locked }) => {
+  hint.textContent = locked ? "Hold Esc to leave full screen" : "";
+});
+```
+
+| Where | With the permission | With a `hold()` as well |
+| --- | --- | --- |
+| Full screen, `locked` | Every key reaches the activity, Esc included. Holding Esc leaves full screen, as the browser says on the way in | Browser shortcuts do nothing else, so Ctrl+W is only the game's |
+| Full screen, not `locked` (the browser has no keyboard lock, or refused) | One Esc leaves full screen | Shortcuts the browser lets a page keep do nothing else, and closing the tab asks first |
+| A window | Nothing changes | The browser still takes Ctrl+W, Ctrl+T and Ctrl+N, but asks before the tab closes. Ctrl+S, Ctrl+R and the like do nothing |
+
+Browsers give the lock only to the page, never to a frame, so `navigator.keyboard.lock()` in the activity always fails and Stellarr takes the lock for it: Chrome and Edge once the activity has the screen, Firefox from 151 and Safari from 26.4 with the request for full screen. With the lock on in Chrome, one Esc no longer frees a locked pointer, so call `document.exitPointerLock()` when you open the menu.
+
+A hold leaves F11, F12 and everything that types or edits in a text field alone. Release it in menus and lobbies: a tab that always asks before it closes is a nuisance. `stellarr dev` does the same in full screen from its tools' menu, and asks before its tab closes too.
 
 ## 5. Frame limits: workers, threads and audio
 
