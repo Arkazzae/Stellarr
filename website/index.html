@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Stellarr | Talk on your own server</title>
-    <meta name="description" content="Stellarr is self-hosted text and voice chat for small groups who already know each other. One Docker image runs all of it." />
+    <meta name="description" content="Stellarr is self-hosted text and voice chat for small groups who already know each other. One Docker image runs the server, and friends join from the browser or the app for Windows, macOS and Linux." />
     <meta name="theme-color" content="#09090b" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" type="image/svg+xml" href="./src/images/logo/small.svg" />
@@ -28,6 +28,7 @@
       <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M8.5 2.5L15.5 2.5C19.7 2.5 21.5 4.3 21.5 8.5L21.5 15.5C21.5 19.7 19.7 21.5 15.5 21.5L8.5 21.5C4.3 21.5 2.5 19.7 2.5 15.5L2.5 8.5C2.5 4.3 4.3 2.5 8.5 2.5Z"/><path d="M7 9L10 12L7 15"/><path d="M12.5 15H17"/></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8.5 5.75C8.75 3.5 10.1 2.5 13 2.5H17C20.3 2.5 21.5 3.7 21.5 7V11C21.5 14.1 20.4 15.3 18.25 15.5"/><path d="M7 8.5L11 8.5C14.15 8.5 15.5 9.85 15.5 13L15.5 17C15.5 20.15 14.15 21.5 11 21.5L7 21.5C3.85 21.5 2.5 20.15 2.5 17L2.5 13C2.5 9.85 3.85 8.5 7 8.5Z"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5L9.5 17L19 7.5"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3V14.5"/><path d="M8.5 11L12 14.5L15.5 11"/><path d="M3 15L3 16.5C3 19.5 4.5 21 7.5 21L16.5 21C19.5 21 21 19.5 21 16.5L21 15"/></symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12H20"/><path d="M14 6L20 12L14 18"/></symbol>
       <symbol id="i-server" viewBox="0 0 24 24"><path d="M8 2.5L16 2.5C19.5 2.5 21 4 21 7.5L21 16.5C21 20 19.5 21.5 16 21.5L8 21.5C4.5 21.5 3 20 3 16.5L3 7.5C3 4 4.5 2.5 8 2.5Z"/><path d="M3 12H21"/><path d="M7 7.25H7.01M7 16.75H7.01"/><path d="M11 7.25H17M11 16.75H17"/></symbol>
       <symbol id="i-key" viewBox="0 0 24 24"><path d="M8 11.5C10.49 11.5 12.5 13.51 12.5 16C12.5 18.49 10.49 20.5 8 20.5C5.51 20.5 3.5 18.49 3.5 16C3.5 13.51 5.51 11.5 8 11.5Z"/><path d="M11.2 12.8L20.5 3.5"/><path d="M17.5 6.5L19.5 8.5M15 9L16.5 10.5"/></symbol>
@@ -72,6 +73,7 @@
         <a class="nav__logo" href="#top" aria-label="Stellarr home"><img src="./src/images/logo/lockup-small.svg" alt="Stellarr" width="133" height="34" /></a>
         <div class="nav__links">
           <a href="#features">Features</a>
+          <a href="#download">Download</a>
           <a href="#install">Self-hosting</a>
           <a href="https://arkazzae.github.io/Stellarr/">Docs</a>
         </div>
@@ -86,6 +88,7 @@
         <button class="menu-button" type="button" aria-label="Close menu" data-close><svg class="icon"><use href="#i-x" /></svg></button>
       </div>
       <a class="drawer__link" href="#features" data-close>Features</a>
+      <a class="drawer__link" href="#download" data-close>Download</a>
       <a class="drawer__link" href="#install" data-close>Self-hosting</a>
       <a class="drawer__link" href="https://arkazzae.github.io/Stellarr/">Docs</a>
       <a class="btn" href="https://github.com/Arkazzae/Stellarr"><svg class="icon"><use href="#i-code" /></svg>GitHub</a>
@@ -105,11 +108,12 @@
           <div class="hero__head">
             <h1 id="hero-title">Talk on your own server.</h1>
             <div class="hero__side">
-              <p class="hero__lead">Stellarr is self-hosted text and voice chat for small groups who already know each other. One Docker image runs all of it. Messages and files stay on your server, and calls need no third-party media service.</p>
+              <p class="hero__lead">Stellarr is self-hosted text and voice chat for small groups who already know each other. One Docker image runs the server, and friends join in the browser or the app. Messages and files stay on your server, and calls need no third-party media service.</p>
               <div class="hero__actions">
                 <a class="btn btn--large" href="#install"><svg class="icon"><use href="#i-terminal" /></svg>Install the server</a>
-                <a class="btn btn--graphite btn--large" href="https://github.com/Arkazzae/Stellarr"><svg class="icon"><use href="#i-code" /></svg>View the source</a>
+                <a class="btn btn--graphite btn--large" id="get-app" href="#download"><svg class="icon"><use href="#i-download" /></svg><span>Download the app</span></a>
               </div>
+              <p class="hero__note"><span id="get-app-note">For Windows, macOS and Linux. On a phone, open your server in the browser.</span> <a href="#download" id="get-app-all" hidden>All downloads</a></p>
             </div>
           </div>
           <div class="hero__stage">
@@ -256,7 +260,7 @@
             <li>
               <svg class="icon"><use href="#i-language" /></svg>
               <b>Translate inside the chat</b>
-              <span>Mozilla's Bergamot engine translates in your browser, with no character limits. The models download from your own server and are checked against their SHA-256 hashes. English and Polish work today, with more languages planned.</span>
+              <span>Mozilla's Bergamot models translate on your own device, with no character limits. They download from your own server and are checked against their SHA-256 hashes. English and Polish work today, with more languages planned.</span>
             </li>
             <li>
               <svg class="icon"><use href="#i-palette" /></svg>
@@ -395,7 +399,7 @@
         <section class="privacy container" aria-labelledby="privacy-title">
           <div class="privacy__text">
             <h2 id="privacy-title">Private by design</h2>
-            <p>Your server stays on your machine, with no cloud accounts, ads or subscriptions. Noise suppression and translation run in the browser, and your server fetches link previews, so friends' browsers never contact outside sites.</p>
+            <p>Your server stays on your machine, with no cloud accounts, ads or subscriptions. Noise suppression and translation run on each person's own device, and your server fetches link previews, so a preview never makes a friend's device contact the site.</p>
             <div class="e2ee">
               <svg class="icon"><use href="#i-lock" /></svg>
               <p><strong>Optional 1:1 end-to-end encryption</strong> covers DMs, file uploads and calls, with a recovery code for your key backup and safety codes for verifying contacts. It is experimental and has not been independently audited yet.</p>
@@ -418,6 +422,58 @@
           </div>
         </section>
       </div>
+
+      <section class="download container" id="download" aria-labelledby="download-title">
+        <div class="download__head">
+          <div class="download__text">
+            <h2 id="download-title">Get the app for your computer</h2>
+            <p>The channels, calls and settings you know from the browser, in a window of their own. Push to talk can work while a game is in front, and the app updates itself.</p>
+            <p>At the first start, enter your server's address, then sign in or use your invite. The server needs Stellarr 0.7.0 or later and an <code>https</code> address.</p>
+          </div>
+          <img class="download__shot" src="./src/images/readme/desktop-app.webp" width="1600" height="1000" alt="Stellarr Desktop with the general channel of a server called Friday Co-op open, where Jonas, Maya, Ola and Claire plan a game night." loading="lazy" decoding="async" />
+        </div>
+        <ul class="systems">
+          <li>
+            <div class="systems__name">
+              <h3>Windows</h3>
+              <p>64-bit Windows 10 or later, Intel or AMD</p>
+            </div>
+            <div class="systems__files">
+              <a class="btn btn--graphite btn--sm" href="/desktop-downloads/windows"><svg class="icon"><use href="#i-download" /></svg>Windows installer</a>
+              <a class="btn btn--graphite btn--sm" href="/desktop-downloads/windows-portable">Portable ZIP</a>
+            </div>
+            <p class="systems__start">The app is not signed by a publisher Windows knows, so SmartScreen may say <b>Windows protected your PC</b>. Choose <b>More info</b>, then <b>Run anyway</b>.</p>
+          </li>
+          <li>
+            <div class="systems__name">
+              <h3>macOS</h3>
+              <p>Apple silicon, macOS 13 or later</p>
+            </div>
+            <div class="systems__files">
+              <a class="btn btn--graphite btn--sm" href="/desktop-downloads/macos"><svg class="icon"><use href="#i-download" /></svg>macOS disk image</a>
+            </div>
+            <p class="systems__start">The app has no Apple developer's signature, so macOS stops the first start. Choose <b>Done</b>, then <b>Open Anyway</b> in <b>System Settings</b>, under <b>Privacy &amp; Security</b>.</p>
+          </li>
+          <li id="download-linux">
+            <div class="systems__name">
+              <h3>Linux</h3>
+              <p>64-bit Intel or AMD, from Ubuntu 22.04 or Debian 12 on</p>
+            </div>
+            <div class="systems__files">
+              <a class="btn btn--graphite btn--sm" href="/desktop-downloads/deb">deb for Debian, Ubuntu</a>
+              <a class="btn btn--graphite btn--sm" href="/desktop-downloads/rpm">rpm for Fedora, openSUSE</a>
+              <a class="btn btn--graphite btn--sm" href="/desktop-downloads/arch">Arch package</a>
+              <a class="btn btn--graphite btn--sm" href="/desktop-downloads/appimage">AppImage for the rest</a>
+            </div>
+            <p class="systems__start">Install the package with <code>apt</code>, <code>dnf</code>, <code>zypper</code> or <code>pacman</code>; the installation guide has each command. Make the AppImage executable, then run it.</p>
+          </li>
+        </ul>
+        <div class="download__more">
+          <p>Compare the file with <code>SHA256SUMS</code> from its release before you run it.</p>
+          <a class="link-arrow" href="https://github.com/Arkazzae/Stellarr/blob/main/desktop/packaging/README.md#install-a-release">Installation guide <svg class="icon"><use href="#i-arrow" /></svg></a>
+          <a class="link-arrow" href="https://github.com/Arkazzae/Stellarr/releases?q=desktop-v">Release notes and checksums <svg class="icon"><use href="#i-arrow" /></svg></a>
+        </div>
+      </section>
 
       <section class="hosting" aria-labelledby="hosting-title">
         <div class="container">
@@ -478,7 +534,7 @@
       <section class="roadmap container" aria-labelledby="roadmap-title">
         <h2 id="roadmap-title">Coming next</h2>
         <ul>
-          <li><svg class="icon"><use href="#i-mobile" /></svg><b>Desktop and mobile apps</b><span>Dedicated clients alongside the web app.</span></li>
+          <li><svg class="icon"><use href="#i-mobile" /></svg><b>Mobile apps</b><span>Dedicated clients alongside the web and desktop apps.</span></li>
           <li><svg class="icon"><use href="#i-language" /></svg><b>More translation languages</b><span>Offline translation beyond English and Polish.</span></li>
         </ul>
       </section>
@@ -518,7 +574,8 @@
             <nav aria-label="Stellarr">
               <h3>Stellarr</h3>
               <a href="#features">Features</a>
-              <a href="#install">Install</a>
+              <a href="#download">Download the app</a>
+              <a href="#install">Install the server</a>
               <a href="https://github.com/Arkazzae/Stellarr">Source code</a>
               <a href="https://github.com/Arkazzae/Stellarr/issues">Report a problem</a>
             </nav>

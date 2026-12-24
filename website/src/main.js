@@ -167,6 +167,40 @@ function initBots() {
   });
 }
 
+// The hero's button hands over this computer's package. A browser names the
+// system but seldom the distribution, and only some tell the processor, so
+// whoever has no package here, or cannot be told apart, gets the whole list.
+function initDownload() {
+  const agent = navigator.userAgent;
+  const [name, note, kind] =
+    /Windows NT/.test(agent) ? ['Windows', 'For 64-bit Windows 10 or later.', 'windows']
+    : /Macintosh/.test(agent) && navigator.maxTouchPoints < 2 ? ['Mac', 'For Apple silicon, macOS 13 or later.', 'macos']
+    : /Ubuntu; Linux x86_64/.test(agent) ? ['Ubuntu', 'For 64-bit Ubuntu 22.04 or later.', 'deb']
+    : /Fedora; Linux x86_64/.test(agent) ? ['Fedora', 'For 64-bit Fedora.', 'rpm']
+    : /X11; Linux/.test(agent) ? ['Linux', 'As a deb, an rpm, an Arch package or an AppImage.']
+    : [];
+  if (!name) return;
+  const button = document.getElementById('get-app');
+  const label = button.querySelector('span');
+  const about = document.getElementById('get-app-note');
+  const all = document.getElementById('get-app-all');
+  const own = kind && document.querySelector(`.systems a[href="/desktop-downloads/${kind}"]`);
+  const before = [label.textContent, about.textContent];
+  label.textContent = `Download for ${name}`;
+  about.textContent = note;
+  all.hidden = !kind;
+  button.href = own ? own.href : '#download-linux';
+  own?.classList.remove('btn--graphite');
+  if (!own) return;
+  navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then(({ architecture }) => {
+    if (!architecture || architecture === (kind === 'macos' ? 'arm' : 'x86')) return;
+    [label.textContent, about.textContent] = before;
+    all.hidden = true;
+    button.href = '#download';
+    own.classList.add('btn--graphite');
+  }).catch(() => {});
+}
+
 function initSky() {
   for (const section of document.querySelectorAll('[data-sky]')) new ShaderSky(section);
 }
@@ -377,6 +411,7 @@ function initThemeDemo() {
 initAnnouncement();
 initDrawer();
 initTopbar();
+initDownload();
 initSky();
 new Drift('.story__art, .hosting__art, .install__art');
 initCallPanel();
