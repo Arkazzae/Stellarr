@@ -294,6 +294,15 @@ const awake = await navigator.wakeLock.request("screen"); // display.wakeLock; e
 
 Pointer lock and the clipboard need a click in the activity, and Esc always gives the player the pointer back (in full screen one Esc also leaves full screen, so ask for full screen and pointer lock in separate clicks). Without the declaration each call fails as before.
 
+*Since `0.6.4`*, `input.keyboardLock` gives the activity every key in full screen, Esc and browser shortcuts included, and `session.shell.keyboard.hold()` keeps Ctrl+W from closing the tab in the middle of a round:
+
+```js
+const keys = session.shell.keyboard.hold(); // the round starts
+keys.release();                             // the menu opens
+```
+
+In a window no page can stop Ctrl+W, so there the browser asks before the tab closes. [The keyboard in a game](https://github.com/Arkazzae/Stellarr/blob/main/docs/sdk/media-and-publishing.md#the-keyboard-in-a-game) has the details.
+
 ### 9. Full screen and Stellarr's dock (`session.shell.dock`)
 
 In full screen a small dock comes up from the bottom edge with the call and the way out. If your game needs that edge (edge scrolling, a bottom HUD), hold it while a round runs and let it go afterwards:
