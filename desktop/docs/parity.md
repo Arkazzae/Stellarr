@@ -285,7 +285,7 @@ Known differences:
 - The 29 letters Outfit lacks and other scripts come from the system's fonts, and so can look different on each system. On a system with no fonts at all the app still draws Outfit.
 - A soft hyphen lets a line end but is not drawn there. The web shows it as a hyphen.
 - A line that is within a few 64ths of a pixel of its room may end a word earlier or later than on the web, as each letter's width is rounded to 1/64 px.
-- At 125 % and above small text in some rows sits 1, seldom 2 to 4, device pixels above or below the web's.
+- At 125 % and above some text sits 1, seldom 2 or 3, device pixels above or below the web's.
 - On macOS code is drawn in Menlo unless SF Mono is installed as a font.
 
 ## Motion
@@ -307,7 +307,8 @@ The window opens at the size and place it was left in. F11 fills the screen, and
 
 Known differences:
 
-- At 125 to 175 % long settings panes end 1 to 8 device pixels low, and messages over a picture, a file or a block of code stand 1 to 4 pixels high.
+- Above 100 % a whole list of messages may stand 1 device pixel higher or lower than the web's, as some conversations do, and up to 3 in a window as narrow as a phone.
+- At 125 to 175 % long settings panes and the dialog for a new event end 1 to 5 device pixels low. The lower edges of cards and groups are up to 1 off, dashed lines have dashes of another length, and the arrows of folded categories are sharper than the web's.
 - With Windows set to scroll one screen at a time, a notch goes by a page in the messages, the columns beside them, the settings and a call's tiles. Smaller lists, such as the emoji and the room's dialogs, go by three lines.
 - A finger held on the words of a profile card selects nothing, where a browser selects the word.
 - Under 320 × 300 px the view's top left part shows, and a window past the GPU's largest texture shows the part that fits.
