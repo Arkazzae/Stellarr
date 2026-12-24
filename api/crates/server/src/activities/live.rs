@@ -616,17 +616,23 @@ pub(super) async fn available(
     };
     // The releases whose files this person's device may keep: each enabled
     // installation's current one, whatever it launches in, and below the one
-    // pinned by any session they are in. The web client deletes the rest.
+    // pinned by any session they are in, unless the owner lets devices keep
+    // none of its files. The web client deletes the rest.
+    let kept: HashSet<Id> = all
+        .iter()
+        .filter(|entry| entry.keep_files)
+        .map(|entry| entry.install)
+        .collect();
     let mut installed: Vec<Value> = all
         .iter()
-        .filter(|entry| entry.enabled)
+        .filter(|entry| entry.enabled && entry.keep_files)
         .map(|entry| json!({"install": entry.install, "digest": entry.digest}))
         .collect();
     let (listed, changed) = state.activities().update(Some(channel), |rooms| -> ApiResult<(Vec<Value>, Option<Value>)> {
         prune(rooms, &state, Some(channel));
         for ((install, _), room) in rooms.iter_mut() {
             let live = room.get_mut().unwrap();
-            if live.leases.contains_key(&caller.user) {
+            if live.leases.contains_key(&caller.user) && kept.contains(install) {
                 let pinned = json!({"install": install, "digest": live.installed.digest});
                 if !installed.contains(&pinned) {
                     installed.push(pinned);
@@ -732,6 +738,10 @@ pub(super) async fn launch(
             }
         };
         let key = (install_id, channel);
+        // As the library has it now, not as it was when the room started.
+        let keep_files = all
+            .iter()
+            .any(|entry| entry.install == install_id && entry.keep_files);
         let current = all
             .into_iter()
             .find(|a| a.install == install_id && a.enabled);
@@ -822,6 +832,9 @@ pub(super) async fn launch(
             // The release this launch runs, which keys the copies of its files
             // that the web client keeps.
             "digest": live.installed.digest,
+            // False when the owner lets devices keep none: the client then
+            // holds the files for this frame alone.
+            "keepFiles": keep_files,
             "src": src,
             "access": token,
             "title": live.installed.manifest.name,

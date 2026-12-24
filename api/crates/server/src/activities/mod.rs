@@ -233,6 +233,9 @@ struct Installed {
     updated_at: Option<Timestamp>,
     /// What the last look for a newer release than the current version found.
     check: Option<updates::Check>,
+    /// Whether players' devices may keep its files between sessions
+    /// (`session.assets`), which the owner switches in Cockpit.
+    keep_files: bool,
 }
 impl Installed {
     /// Whether it came from a file the owner sent, and so has no repository.
@@ -242,7 +245,7 @@ impl Installed {
 }
 
 const LIBRARY: &str = "SELECT i.Id,i.Source,i.Enabled,v.Digest,NULLIF(v.Revision,''),NULLIF(v.Release,''),v.Bytes,v.Manifest,
-    i.InstalledAt,v.InstalledAt,c.CheckedAt,c.Version,c.Release,c.Error
+    i.InstalledAt,v.InstalledAt,c.CheckedAt,c.Version,c.Release,c.Error,i.KeepFiles
     FROM ActivityInstalls i JOIN ActivityVersions v ON v.Install=i.Id AND v.Digest=i.Digest
     LEFT JOIN ActivityUpdateChecks c ON c.Install=i.Id AND c.Digest=i.Digest";
 fn installed(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installed> {
@@ -272,6 +275,7 @@ fn installed(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installed> {
                 })
             })
             .transpose()?,
+        keep_files: row.get(14)?,
     })
 }
 async fn library(state: &AppState) -> ApiResult<Vec<Installed>> {
@@ -432,7 +436,10 @@ impl Arriving {
                 old.install
             } else {
                 let id=Id::random();
-                tx.execute("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled,InstalledAt) VALUES(?1,?2,?3,?4,1,?5)",params![id,source,manifest.id,digest,now])?;
+                // A copy on a device outlives a membership, so the files of an
+                // activity that is not public stay on none until the owner says so.
+                let keep_files=source!=from_file::SOURCE;
+                tx.execute("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled,InstalledAt,KeepFiles) VALUES(?1,?2,?3,?4,1,?5,?6)",params![id,source,manifest.id,digest,now,keep_files])?;
                 id
             };
             tx.execute("INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes,InstalledAt) VALUES(?1,?2,?3,?4,?5,?6,?7)",
@@ -444,11 +451,14 @@ impl Arriving {
     }
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "camelCase")]
 enum Change {
     Enable,
     Disable,
     Uninstall,
+    /// Whether players' devices keep its files between sessions.
+    KeepFiles,
+    DropFiles,
 }
 #[derive(Deserialize)]
 struct Set {
@@ -463,7 +473,7 @@ async fn manage(
         .await?
         .body
         .ok_or_else(ApiError::bad_request)?;
-    let end = !matches!(input.action, Change::Enable);
+    let end = matches!(input.action, Change::Disable | Change::Uninstall);
     let _gate = state.activities().changes.write().await;
     state
         .database()
@@ -475,6 +485,10 @@ async fn manage(
                 Change::Enable | Change::Disable => tx.execute(
                     "UPDATE ActivityInstalls SET Enabled=?1 WHERE Id=?2",
                     params![!end, id],
+                )?,
+                Change::KeepFiles | Change::DropFiles => tx.execute(
+                    "UPDATE ActivityInstalls SET KeepFiles=?1 WHERE Id=?2",
+                    params![matches!(input.action, Change::KeepFiles), id],
                 )?,
             };
             if count == 0 {
