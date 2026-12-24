@@ -318,3 +318,13 @@ One GitHub repository can host either a single activity or dozens of independent
 2. Select the activity from the picker, review its size, permissions, and `connects` hosts, and click **Install and enable**.
 
 When you publish a higher SemVer tag later, Cockpit offers **Update**, highlights any changed permissions or external hosts before approval, and lets any in-progress sessions finish undisturbed on their original release origin.
+
+### Install from a file
+
+An activity from a private repository, or from none, does not need a public release. The instance owner opens **Cockpit → Activities → Add activity → File**, chooses the `.zip` that `stellarr pack` wrote (`stellarr-release.json` is not needed) and reviews the same size, permissions and hosts before **Install and enable**.
+
+- **Updating:** the instance has no repository to check, so there is no update notice. Pack a higher version with the same `id`, then choose **Update from a file** in the activity's menu. The review marks what changed, as for a release from GitHub.
+- **One way in per installation:** an activity installed from a file is updated from a file, and one installed from a repository from that repository. To change over, uninstall it first; that deletes its shared storage too.
+- **Files on players' devices:** off for an activity installed from a file, because a copy would outlive the person's account on the instance. Each launch then downloads what it needs through [`session.assets`](api-reference.md#files-of-the-release-sessionassets) again. The owner turns copies on in the activity's **Details** with **Keep files on players' devices**, which is worth it for large packs. For an activity from a public repository the switch starts on.
+
+The file is sent in parts, so a proxy's limit on one request does not matter as long as it lets `8 MiB` through. A file that was sent waits `30` minutes for the owner's decision and is then deleted.
