@@ -5,3 +5,5 @@
 # tools/update-key.mjs makes them: the release's own key, and a spare whose
 # secret half never leaves its owner. packaging/README.md tells when a line
 # may go.
+release-1 nw1jYPN5Hw2J+lewFpkWIGJuOO8hLW7osVfMy+IS5FQ=
+spare-1 2W8o7aUZb/4cN+s/0zi9McK79YZDBWC6JamO9+gJDQ0=
