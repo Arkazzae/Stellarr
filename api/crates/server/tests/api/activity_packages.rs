@@ -157,6 +157,68 @@ async fn a_package_from_a_file_is_reviewed_installed_launched_and_updated_by_a_n
     assert_eq!(review["update"], Value::Null);
 }
 
+/// Launches `install` solo and lists the activities, as the web client does.
+async fn launched_and_listed(who: &Person, install: &str) -> (Value, Value) {
+    let personal = |route: &str, body: Value| {
+        let path = format!("/api/activities/personal/{route}");
+        let request = Request::new(Method::POST, &path)
+            .header("Origin", ORIGIN)
+            .header("X-Forwarded-Host", "chat.test")
+            .header("X-Forwarded-Proto", "https");
+        who.client.send(request.json(&body))
+    };
+    let launched = personal("launch", json!({"install":install,"device":"desktop"})).await;
+    assert_eq!(launched.status, 200, "{}", launched.text());
+    let listed = personal("list", json!({"device":"desktop"})).await;
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    (launched.json(), listed.json())
+}
+
+#[tokio::test]
+async fn devices_keep_the_files_of_a_package_from_a_file_only_when_the_owner_says_so() {
+    let server = Server::start_with(ACTIVITIES).await;
+    let owner = server.found("owner").await;
+    let upload = sent(&owner, &package("1.0.0", json!({}))).await;
+    let review = post(&owner, &format!("{upload}/review"), json!({})).await.json::<Value>();
+    let digest = &review["digest"];
+    let installed = post(&owner, &format!("{upload}/install"), json!({"digest":digest})).await;
+    assert_eq!(installed.status, 200, "{}", installed.text());
+    let entry = library(&owner).await[0].clone();
+    let id = entry["install"].as_str().unwrap().to_owned();
+    assert_eq!(entry["keepFiles"], false);
+
+    let (launch, list) = launched_and_listed(&owner, &id).await;
+    assert_eq!(launch["keepFiles"], false);
+    assert_eq!(list["installed"], json!([]), "a device deletes what it kept");
+    assert_eq!(list["activities"][0]["install"], id);
+
+    // Switched on, a launch of the room that runs already hears of it.
+    let manage = format!("/api/cockpit/activities/{id}/manage");
+    assert_eq!(post(&owner, &manage, json!({"action":"keepFiles"})).await.status, 200);
+    let (launch, list) = launched_and_listed(&owner, &id).await;
+    assert_eq!(launch["keepFiles"], true);
+    assert_eq!(list["installed"], json!([{"install":id,"digest":digest}]));
+
+    // Switched off, it ends no session.
+    assert_eq!(post(&owner, &manage, json!({"action":"dropFiles"})).await.status, 200);
+    let open = json!({"install":id,"access":launch["access"],
+        "action":{"op":"open","initialState":{},"frame":"05245c20-5a7a-4464-a422-595ff87e9e84"}});
+    let request = Request::new(Method::POST, "/api/activities/personal/room")
+        .header("Origin", ORIGIN)
+        .header("X-Forwarded-Host", "chat.test")
+        .header("X-Forwarded-Proto", "https");
+    assert_eq!(owner.client.send(request.json(&open)).await.status, 200);
+
+    // An update leaves the choice alone.
+    let newer = sent(&owner, &package("1.1.0", json!({}))).await;
+    let review = post(&owner, &format!("{newer}/review"), json!({})).await.json::<Value>();
+    assert_eq!(post(&owner, &manage, json!({"action":"keepFiles"})).await.status, 200);
+    let update = json!({"digest":review["digest"],"update":id});
+    assert_eq!(post(&owner, &format!("{newer}/install"), update).await.status, 200);
+    let entry = library(&owner).await[0].clone();
+    assert_eq!((&entry["keepFiles"], &entry["enabled"]), (&json!(true), &json!(true)));
+}
+
 #[tokio::test]
 async fn parts_may_come_again_but_leave_no_gap_and_no_more_than_was_announced() {
     let server = Server::start_with(ACTIVITIES).await;
