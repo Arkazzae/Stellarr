@@ -66,7 +66,7 @@ pub(super) struct Looked {
 }
 
 /// Whether `found` takes precedence over `installed`, as an update must.
-fn newer(installed: &str, found: &str) -> ApiResult<bool> {
+pub(super) fn newer(installed: &str, found: &str) -> ApiResult<bool> {
     let installed = semver::Version::parse(installed).map_err(ApiError::internal)?;
     let found = semver::Version::parse(found).map_err(ApiError::internal)?;
     Ok(found.cmp_precedence(&installed).is_gt())
@@ -192,6 +192,10 @@ async fn round(state: &AppState, stop: &Stop) -> ApiResult<()> {
     let now = Timestamp::now();
     let due = due(state).await?;
     for entry in library(state).await? {
+        // What came from a file has no repository to look at.
+        if entry.is_from_file() {
+            continue;
+        }
         if due.get(&entry.install).is_some_and(|at| *at > now) {
             continue;
         }
