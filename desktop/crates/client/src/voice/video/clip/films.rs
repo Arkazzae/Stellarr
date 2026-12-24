@@ -472,14 +472,40 @@ fn a_film_keeps_the_times_of_its_pictures() {
 #[test]
 #[ignore = "optional system FFmpeg; synthetic file only"]
 fn a_film_shows_up_to_sixty_pictures_a_second_and_is_as_wide_as_it_is_meant() {
-    for (rate, count) in [(60, 80..=121), (120, 80..=121), (25, 35..=50)] {
+    for (rate, shown) in [(60, 60), (120, 60), (25, 25)] {
         let source = format!("testsrc2=s=320x180:r={rate}:d=2");
-        let mut show = Show::of(made_of(&source, &["-c:v", "libvpx"]), 0.);
-        assert_eq!(show.until(|_| false), Some(Ok(())));
-        let seen = seconds(&show.seen);
-        assert!(count.contains(&seen.len()), "{rate}: {}", seen.len());
-        let least = seen.windows(2).map(|w| w[1] - w[0]).fold(1., f64::min);
+        let film = made_of(&source, &["-c:v", "libvpx"]);
+        // What there is to show, however long it takes to come.
+        let mut strip = Strip::start(&programs()[0], film.clone(), Ask::default(), 0).unwrap();
+        let (started, mut all) = (Instant::now(), vec![]);
+        while !strip.over() {
+            assert!(started.elapsed() < Duration::from_secs(30), "no end");
+            if strip.fill() {
+                all.extend(strip.next.take().map(|shot| shot.at));
+            } else {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert!(all.len().abs_diff(2 * shown) < 2, "{rate}: {}", all.len());
+        let least = all.windows(2).map(|w| w[1] - w[0]).fold(1., f64::min);
         assert!(least > 0.014, "{rate}: {least} s apart");
+        // Each look shows the picture of its moment. How many looks there are
+        // is this machine's matter: a Mac may sleep far longer than asked.
+        let mut show = Show::of(film, 0.);
+        let (started, mut moments) = (Instant::now(), HashSet::new());
+        let ended = loop {
+            assert!(started.elapsed() < Duration::from_secs(30), "no end");
+            let ended = show.look();
+            if ended.is_some() {
+                break ended;
+            }
+            let moment = (show.player.position() + SLACK) * shown as f64;
+            moments.insert((moment as usize).min(2 * shown - 1));
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(ended, Some(Ok(())));
+        let (seen, moments) = (show.seen.pictures.len(), moments.len());
+        assert!(10 * seen >= 9 * moments, "{rate}: {seen} at {moments}");
     }
     // Its pixels are twice as wide as tall, and the colours are named.
     let args = [
