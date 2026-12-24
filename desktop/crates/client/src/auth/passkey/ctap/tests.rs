@@ -1,6 +1,10 @@
 use super::memory::{Key, Memory, Touch};
 use super::*;
-use std::{collections::VecDeque, sync::Mutex, thread};
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, PoisonError},
+    thread,
+};
 
 const RP: &str = "chat.example";
 
@@ -403,6 +407,7 @@ fn a_key_is_let_go_when_it_is_no_longer_wanted() {
         assert_eq!((key.heard.len(), key.cancelled), (before + 1, 1));
     }
     // The app ends: it waits for the key, and no longer than that.
+    let _quitting = QUITTING.lock().unwrap_or_else(PoisonError::into_inner);
     let key = [blinking(false)];
     let started = Instant::now();
     thread::scope(|scope| {
@@ -460,6 +465,158 @@ fn another_program_at_the_key_is_waited_for() {
         }
     }));
     go(&key, &make, "2580").unwrap();
+}
+
+/// Held by a test in which the app ends: that lets go of every key there is.
+static QUITTING: Mutex<()> = Mutex::new(());
+
+/// How a ceremony ends as a key hands over one of its answers, and what is
+/// sent to any key after that.
+struct Ending {
+    /// How many answers are taken before that one.
+    left: usize,
+    end: Box<dyn Fn() + Send>,
+    ended: bool,
+    after: Vec<u8>,
+}
+struct Ended(Memory, Arc<Mutex<Ending>>);
+impl Wire for Ended {
+    fn id(&self) -> u64 {
+        self.0.id()
+    }
+    fn send(&mut self, report: &[u8; 64]) -> Result<(), Lost> {
+        let mut ending = self.1.lock().unwrap();
+        if ending.ended {
+            ending.after.push(report[4]);
+        }
+        self.0.send(report)
+    }
+    fn take(&mut self, wait: Duration) -> Result<Option<[u8; 64]>, Lost> {
+        let report = self.0.take(wait)?;
+        // The last part of an answer, not a word that the key still waits.
+        let whole = report.is_some_and(|report| report[4] != 0xbb);
+        if whole && self.0.key().out.is_empty() {
+            let mut ending = self.1.lock().unwrap();
+            match ending.left.checked_sub(1) {
+                Some(left) => ending.left = left,
+                None if ending.ended => {}
+                None => {
+                    (ending.end)();
+                    ending.ended = true;
+                }
+            }
+        }
+        Ok(report)
+    }
+}
+
+#[test]
+fn a_ceremony_that_is_over_sends_nothing_but_a_cancel() {
+    let _quitting = QUITTING.lock().unwrap_or_else(PoisonError::into_inner);
+    // Runs one that ends as answer number `at` is there. Says how it went, if
+    // it got that far before `time` ran out.
+    let ends = |keys: &[Memory], options: &Options, at: usize, how: &str, time: Duration| {
+        let until = Instant::now() + time;
+        let watch = Watch { until, ..watch() };
+        let stop = watch.stop.clone();
+        let end: Box<dyn Fn() + Send> = match how {
+            "given up" => Box::new(move || stop.store(true, Ordering::Relaxed)),
+            "quit" => Box::new(|| at_work::let_security_keys_go(Duration::ZERO)),
+            _ => Box::new(move || {
+                while Instant::now() < until {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }),
+        };
+        let ending = Arc::new(Mutex::new(Ending {
+            left: at,
+            end,
+            ended: false,
+            after: Vec::new(),
+        }));
+        let wire = |key: &Memory| Box::new(Ended(key.clone(), ending.clone())) as Box<dyn Wire>;
+        let wires = keys.iter().map(wire).collect();
+        let _work = at_work::AtWork::new(&watch);
+        let said = run(wires, options, &Secret::new("2580".into()), None, &watch);
+        let ending = ending.lock().unwrap();
+        // A cancel is all that is ever sent then.
+        assert!(ending.after.iter().all(|sent| *sent == 0x91), "{how}, {at}");
+        ending.ended.then_some(said)
+    };
+    let make = options(true, &[]);
+
+    // One key, as far as its answer to the PIN: a channel, what it is, its
+    // tries, its half of the secret, and that.
+    let tasks = [&[][..], &[], &[1], &[1, 2], &[1, 2, 9]];
+    for how in ["given up", "quit", "out of time"] {
+        let mut time = if how == "out of time" {
+            Duration::from_millis(1)
+        } else {
+            LONG
+        };
+        for (at, tasks) in tasks.iter().enumerate() {
+            let key = loop {
+                // With a wrong PIN, which would take a try.
+                let key = Memory::new(Key {
+                    pin: "1590",
+                    ..Key::new()
+                });
+                let said = ends(std::slice::from_ref(&key), &make, at, how, time);
+                if let Some(said) = said {
+                    assert_eq!(said, Err(Fail::End(CLOSED)), "{how}, {at}");
+                    break key;
+                }
+                // The machine took longer than that to get there.
+                assert_eq!(how, "out of time");
+                time *= 2;
+            };
+            assert_eq!(key.key().tasks(), *tasks, "{how}, {at}");
+            assert_eq!(key.key().tries, if at < 4 { 8 } else { 7 });
+        }
+    }
+
+    // Two keys, one of which tires of waiting and is asked again; one that is
+    // busy at first; and a list it takes in parts.
+    let two = || {
+        let right = Memory::new(Key {
+            number: 2,
+            ..Key::new()
+        });
+        let mut tired = true;
+        right.key().twist = Some(Box::new(move |command, answer| {
+            if command == 11 && std::mem::take(&mut tired) {
+                *answer = vec![0x2f];
+            }
+        }));
+        (vec![blinking(false), right], make.clone())
+    };
+    let busy = || {
+        let away = (3, 6);
+        (vec![Memory::new(Key { away, ..Key::new() })], make.clone())
+    };
+    let long = || {
+        let key = Memory::new(Key::new());
+        go(&key, &make, "2580").unwrap();
+        let ids = [others(20, 48), key.key().ids()].concat();
+        (vec![key], options(false, &ids))
+    };
+    for (kind, last) in [("two", 10), ("busy", 8), ("long", 8)] {
+        let new = || match kind {
+            "two" => two(),
+            "busy" => busy(),
+            _ => long(),
+        };
+        for at in 0..last {
+            let (keys, options) = new();
+            let said = ends(&keys, &options, at, "given up", LONG);
+            assert_eq!(said, Some(Err(Fail::End(CLOSED))), "{kind}, {at}");
+            assert!(keys.iter().all(|key| key.key().waits.is_none()));
+        }
+        // Its last answer is the one the server gets.
+        let (keys, options) = new();
+        let said = ends(&keys, &options, last, "given up", LONG);
+        assert!(matches!(said, Some(Ok(_))), "{kind}: {said:?}");
+    }
 }
 
 /// Held up for so long before it looks for the answer to each report.

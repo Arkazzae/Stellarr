@@ -79,6 +79,9 @@ impl Channel {
             next: 0,
         };
         'again: for _ in 0..TRIES {
+            if watch.over() {
+                return Err(Lost::Stopped);
+            }
             // A new one each time: an answer to an earlier try is no answer.
             let mut nonce = [0; 8];
             aws_lc_rs::rand::fill(&mut nonce).map_err(|_| Lost::Broken)?;
@@ -140,15 +143,20 @@ impl Channel {
     }
 
     /// Sends a request, whose answer `poll` then waits for.
-    pub(super) fn begin(&mut self, request: Vec<u8>) -> Result<(), Lost> {
+    pub(super) fn begin(&mut self, request: Vec<u8>, watch: &Watch) -> Result<(), Lost> {
         if request.len() > LONGEST {
             return Err(Lost::Broken);
         }
         self.request = request;
         (self.busy, self.garbled) = (0, false);
-        self.repeat()
+        self.repeat(watch)
     }
-    fn repeat(&mut self) -> Result<(), Lost> {
+    /// Every request goes out here, and none does once the ceremony is over:
+    /// the next one may be the PIN, and cost a try after it was given up.
+    fn repeat(&mut self, watch: &Watch) -> Result<(), Lost> {
+        if watch.over() {
+            return Err(Lost::Stopped);
+        }
         (self.again, self.length) = (None, 0);
         self.heard = Instant::now();
         let request = std::mem::take(&mut self.request);
@@ -157,16 +165,21 @@ impl Channel {
         self.request = request;
         sent
     }
-    /// One look for what the key says: the answer, once it is whole.
-    pub(super) fn poll(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, Lost> {
+    /// One look for the answer, or another try with a key that was busy.
+    pub(super) fn poll(&mut self, wait: Duration, watch: &Watch) -> Result<Option<Vec<u8>>, Lost> {
         if let Some(at) = self.again {
             let left = at.saturating_duration_since(Instant::now());
             if !left.is_zero() {
                 std::thread::sleep(left.min(wait));
                 return Ok(None);
             }
-            self.repeat()?;
+            self.repeat(watch)?;
         }
+        self.hear(wait)
+    }
+    /// One look for what the key says: the answer, once it is whole. Nothing
+    /// is sent here, so a key that is let go can still be listened to.
+    fn hear(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, Lost> {
         let Some(report) = self.wire.take(wait)? else {
             // Only now that nothing is left to hear: it may be the app that
             // was held up.
@@ -228,13 +241,13 @@ impl Channel {
     }
     /// A request and its answer, however long the key waits for a touch.
     pub(super) fn ask(&mut self, request: Vec<u8>, watch: &Watch) -> Result<Vec<u8>, Lost> {
-        self.begin(request)?;
+        self.begin(request, watch)?;
         loop {
             if watch.over() {
                 self.cancel();
                 return Err(Lost::Stopped);
             }
-            if let Some(answer) = self.poll(TICK)? {
+            if let Some(answer) = self.poll(TICK, watch)? {
                 return Ok(answer);
             }
         }
@@ -248,7 +261,7 @@ impl Channel {
         // is not sent again, whatever the key says of it.
         (self.busy, self.garbled) = (TRIES, true);
         let sent = Instant::now();
-        while sent.elapsed() < SOON && matches!(self.poll(TICK), Ok(None)) {}
+        while sent.elapsed() < SOON && matches!(self.hear(TICK), Ok(None)) {}
     }
 }
 impl Drop for Channel {

@@ -530,7 +530,7 @@ impl Key {
         accept(options, list, &body)
     }
     /// Asks for a touch that means nothing but "this one".
-    fn beckon(&mut self) -> Result<(), No> {
+    fn beckon(&mut self, watch: &Watch) -> Result<(), No> {
         let request = if self.info.selects {
             Writer::command(11)
         } else if self.info.pin.is_some() {
@@ -546,7 +546,7 @@ impl Key {
         } else {
             return Err(No::Said(0x35));
         };
-        self.channel.begin(request.done()).map_err(No::from)
+        self.channel.begin(request.done(), watch).map_err(No::from)
     }
 }
 
@@ -556,7 +556,7 @@ fn choose(keys: Vec<Key>, watch: &Watch) -> Result<Key, Fail> {
     let mut lost = No::Lost(Lost::Stopped);
     let mut waiting = Vec::new();
     for mut key in keys {
-        match key.beckon() {
+        match key.beckon(watch) {
             Ok(()) => waiting.push(key),
             Err(no) => lost = no,
         }
@@ -564,14 +564,14 @@ fn choose(keys: Vec<Key>, watch: &Watch) -> Result<Key, Fail> {
     while !waiting.is_empty() && !watch.over() {
         for at in (0..waiting.len()).rev() {
             let key: &mut Key = &mut waiting[at];
-            let heard = match key.channel.poll(Duration::from_millis(10)) {
+            let heard = match key.channel.poll(Duration::from_millis(10), watch) {
                 Ok(None) => continue,
                 Ok(Some(answer)) => match answer.first() {
                     // Touched. The older way ends in a word about the PIN,
                     // which was not sent.
                     Some(0 | 0x31 | 0x33 | 0x35) => return Ok(waiting.swap_remove(at)),
                     // It tired of waiting; the person has not.
-                    Some(0x2f | 0x3a) => key.beckon(),
+                    Some(0x2f | 0x3a) => key.beckon(watch),
                     Some(status) => Err(No::Said(*status)),
                     None => Err(GARBLED),
                 },
