@@ -26,6 +26,12 @@ describe("categoryLabel", () => {
 
 describe("permissionLabel", () => {
   it.each([
+    [
+      "input.keyboardLock",
+      "Oddawanie aktywności wszystkich klawiszy na pełnym ekranie, także skrótów przeglądarki i Esc (przytrzymanie Esc kończy " +
+        "pełny ekran), oraz pytanie przed zamknięciem karty w trakcie gry",
+      "Blokada klawiatury",
+    ],
     ["input.pointerLock", "Przechwytywanie wskaźnika myszy po kliknięciu w aktywności. Esc zawsze go zwalnia", "Blokada wskaźnika"],
     ["clipboard.write", "Kopiowanie do schowka po kliknięciu w aktywności, bez odczytu schowka", "Schowek"],
     ["display.wakeLock", "Utrzymywanie włączonego ekranu, gdy aktywność jest widoczna", "Ekran włączony"],

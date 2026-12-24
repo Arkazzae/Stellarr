@@ -218,6 +218,7 @@ export function permissionLabel(name: string): string {
   if (name === "media.cameraTile") return t("activities.camera");
   if (name === "media.gifs") return t("activities.gifs");
   if (name === "storage.shared") return t("activities.storageShared");
+  if (name === "input.keyboardLock") return t("activities.keyboardLock");
   if (name === "input.pointerLock") return t("activities.pointerLock");
   if (name === "clipboard.write") return t("activities.clipboardWrite");
   if (name === "display.wakeLock") return t("activities.wakeLock");
@@ -230,6 +231,7 @@ export function permissionShort(name: string): string {
   if (name === "media.cameraTile") return t("activities.short.camera");
   if (name === "media.gifs") return t("activities.short.gifs");
   if (name === "storage.shared") return t("activities.short.storageShared");
+  if (name === "input.keyboardLock") return t("activities.short.keyboardLock");
   if (name === "input.pointerLock") return t("activities.short.pointerLock");
   if (name === "clipboard.write") return t("activities.short.clipboardWrite");
   if (name === "display.wakeLock") return t("activities.short.wakeLock");
