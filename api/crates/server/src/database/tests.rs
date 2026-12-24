@@ -404,6 +404,33 @@ fn an_unversioned_database_upgrades_atomically_and_keeps_its_rows() {
 }
 
 #[test]
+fn a_database_from_before_the_switch_for_kept_files_gets_it_and_its_activities_keep_theirs() {
+    /// How many steps there were before the one that adds the column. Steps
+    /// are counted by place, so this stays as it is when more are appended.
+    const BEFORE: i64 = 25;
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    db.execute_batch("ALTER TABLE ActivityInstalls DROP COLUMN KeepFiles")
+        .unwrap();
+    db.execute(
+        "INSERT INTO ActivityInstalls (Id, Source, Activity, Digest, Enabled) VALUES ('A', 'source', 'demo', 'd', 1)",
+        [],
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", BEFORE).unwrap();
+
+    drop(Database::open(&settings).unwrap());
+    assert_eq!(
+        db.query_row("SELECT KeepFiles FROM ActivityInstalls", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
 fn a_database_from_a_newer_server_is_refused_with_its_version_intact() {
     let folder = TempDir::new();
     let settings = database_settings(&folder);
