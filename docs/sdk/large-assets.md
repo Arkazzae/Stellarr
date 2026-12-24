@@ -1,7 +1,7 @@
 # Large activity assets
 
 > [!NOTE]
-> **Stage 1 implemented** in `0.6.0`; stages 2–4 **Proposed**. A design for [contract](../../sdk/CONTRACT.md#5-open-platform-questions-open) §5 question 2: keeping an activity's large files on players' devices between sessions. Sections and table rows marked *Implemented in stage 1* describe how Stellarr works now; the rest is the design. The measurements come from headless Chrome 158 on macOS. Code references name functions in branch `feat/activity-asset-delivery` at `20490d74a`, including the frame-header work in progress there (`activities/frame.rs`, `sdk/host/frame.js`).
+> **Stage 1 implemented** in `0.6.0`, and stage 3's Cockpit switch (§4.4) since; the rest of stages 2–4 **Proposed**. A design for [contract](../../sdk/CONTRACT.md#5-open-platform-questions-open) §5 question 2: keeping an activity's large files on players' devices between sessions. Sections and table rows marked *Implemented in stage 1* describe how Stellarr works now; the rest is the design. The measurements come from headless Chrome 158 on macOS. Code references name functions in branch `feat/activity-asset-delivery` at `20490d74a`, including the frame-header work in progress there (`activities/frame.rs`, `sdk/host/frame.js`).
 
 Status markers follow the contract: **Implemented** describes how Stellarr works today, **Proposed** describes this design, and **Open** marks a decision for the owner.
 
@@ -126,9 +126,9 @@ The shell cleans up when it learns what is installed: after the activity list, a
 
 This gives no new ability to a determined player, who can already save every file during a session through DevTools. It changes what an ordinary device keeps afterwards: a shared computer, a lost laptop, a former member.
 
-### 4.4 Private sources
+### 4.4 Private sources (*Implemented*)
 
-Today Cockpit installs only public GitHub releases: `releases.rs` `source()` accepts `https://github.com/{owner}/{repo}` and nothing else, and §5 question 3 is open. Live previews (`stellarr dev --instance`) are served by `sdk/dev/instance.js`, not from `ActivityFiles`. Once private sources exist, a copy on a device outlives the person's membership. So: a per-installation Cockpit switch, **Keep files on players' devices**, on by default for public sources and off for private ones. When it is off, the shell holds files only for the frame's lifetime.
+Cockpit installs public GitHub releases (`releases.rs` `source()` accepts `https://github.com/{owner}/{repo}` and nothing else) and packages the owner sends as a file (`from_file.rs`), which is how an activity from a private repository arrives. Live previews (`stellarr dev --instance`) are served by `sdk/dev/instance.js`, not from `ActivityFiles`. A copy on a device outlives the person's membership. So there is a per-installation Cockpit switch, **Keep files on players' devices**, on by default for a repository and off for a file. When it is off, a launch says `keepFiles: false` and the shell stores nothing, and the activity list leaves the installation out of `installed`, so devices delete the copies they have.
 
 ### 4.5 Quotas and eviction
 
@@ -275,7 +275,7 @@ SDK (`sdk/`):
 | --- | --- | --- |
 | **1. Default mode, keyed by digest and path** (*Implemented* in `0.6.0`) | `digest` in launch, `installed` in list; file index route (`path`, `bytes`); `assets.ts` store and adapter with the bridge rules; `get` / `url` / `preload` / `status`; capability and fallback; sign-out wipe; clean-up on Disable, Uninstall and Update; simulator parity. | `sdk/test`: path checks, including paths that try to leave the launch base and paths missing from the index; limits; `notFound`; fallback without the capability; Blob replies. Web (Vitest): store and fetch; clean-up when the list drops an installation or changes its digest; wipe on both sign-out paths; wipe on account mismatch. `tests/api/activities.rs`: `digest` and `installed` in the responses; the index answers 403 without a lease, a seat or a signed-in session, and after Disable. Browser test against a real instance: a second launch makes no request for a 64 MiB file; Disable, then the list, purges it; sign-out purges everything. |
 | **2. Per-file hashes, both modes, integrity** | `Sha256` column with backfill; `sha256` in the index; file route by hash; keys by installation and hash; check after write; dedicated mode through the bridge. | Server: the file route answers 403 without a lease, seat or signed-in session, after Disable and after leaving; ranges. Web: an Update that changes one of three files downloads only that one; an identical file shipped by two installations is stored twice and reported per installation; a corrupted entry is found and fetched again; a dedicated-origin frame gets its files through the bridge. |
-| **3. Streaming, buckets, budget, Cockpit switch** | `assets.stream()` over `tee()`; Storage Bucket with expiry; 2 GiB LRU budget; **Keep files on players' devices**. | On a throttled server, the first byte arrives before the last. A frame removed mid-download still leaves a complete entry (M8). Quota forced low: the file arrives uncached. LRU order is right. With the switch off, nothing is written. |
+| **3. Streaming, buckets, budget, Cockpit switch** (the switch and the budget are *Implemented*) | `assets.stream()` over `tee()`; Storage Bucket with expiry; 2 GiB LRU budget; **Keep files on players' devices**. | On a throttled server, the first byte arrives before the last. A frame removed mid-download still leaves a complete entry (M8). Quota forced low: the file arrives uncached. LRU order is right. With the switch off, nothing is written. |
 | **4. Packs beyond 256 MiB** | Files outside SQLite, streamed responses, backup exclusion with re-fetch on restore, higher limits. | A restore from a backup without packs fetches them again. Server memory per request stays bounded. |
 
 ---
@@ -286,7 +286,7 @@ The owner accepted the recommendations for Q1–Q8 on 2026-11-30, together with 
 
 | # | Question | Decision (Q9: recommendation) |
 | --- | --- | --- |
-| Q1 | May players' devices keep an activity's files after the session by default? | Yes for public sources, behind a per-installation switch, off by default for private sources once they exist. |
+| Q1 | May players' devices keep an activity's files after the session by default? | Yes for public sources, behind a per-installation switch, off by default for private sources, which are packages installed from a file. |
 | Q2 | Should Disable delete device copies, as Uninstall does? | Yes. An activity disabled over its content should not stay on devices, and downloading again after Enable is cheap. |
 | Q3 | What device budget? | `2 GiB` across all activities per browser profile, least recently used first, plus `30` days idle expiry. |
 | Q4 | Add `blob:` to the frame's `connect-src`? | Yes. A frame can only make blob URLs from bytes it already holds, so it opens no way out, and loaders that `fetch(url)` then work with `assets.url()`. |
