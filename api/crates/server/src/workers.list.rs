@@ -1,4 +1,5 @@
 workers! {
+    activities::from_file,
     activities::updates,
     backups::schedule,
     bots::revisions,

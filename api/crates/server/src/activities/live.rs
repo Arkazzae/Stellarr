@@ -73,6 +73,8 @@ type Rooms = HashMap<Place, Mutex<Live>>;
 #[derive(Default)]
 pub(crate) struct Sessions {
     pub(crate) changes: tokio::sync::RwLock<()>,
+    /// The packages owners are sending from a file.
+    pub(super) packages: super::from_file::Packages,
     rooms: RwLock<Rooms>,
 }
 struct RoomStream {

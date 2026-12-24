@@ -686,6 +686,7 @@ async fn every_guarded_route_asks_a_stale_session_for_the_second_step_after_its_
         (Method::PUT, "/api/cockpit/secrets/x".to_string(), Some(json!({}))),
         (Method::PUT, "/api/cockpit/integrations/gifs/provider".to_string(), Some(json!({}))),
         (Method::DELETE, "/api/cockpit/secrets/x".to_string(), None),
+        (Method::POST, format!("/api/cockpit/activities/uploads/{NIL}/install"), Some(json!({}))),
         (Method::GET, "/api/cockpit/fresh-second-step".to_string(), None),
     ];
     for (method, path, body) in guarded {

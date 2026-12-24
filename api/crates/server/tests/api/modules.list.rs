@@ -1,5 +1,6 @@
 mod account_security;
 mod activities;
+mod activity_packages;
 mod assets;
 mod backups;
 mod bootstrap;

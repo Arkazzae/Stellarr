@@ -2,6 +2,7 @@
 mod artwork;
 mod authority;
 mod frame;
+pub(crate) mod from_file;
 mod live;
 pub(crate) mod hub;
 mod progress;
@@ -25,6 +26,7 @@ use crate::permissions::membership::InstanceOwner;
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 pub(crate) use live::Sessions;
+use updates::newer;
 
 static DOWNLOADS: Semaphore = Semaphore::const_new(2);
 fn invalid(message: impl Into<String>) -> ApiError {
@@ -216,11 +218,13 @@ impl Manifest {
 #[serde(rename_all = "camelCase")]
 struct Installed {
     install: Id,
+    /// The address of its repository, or [`from_file::SOURCE`].
     source: String,
     enabled: bool,
     digest: String,
-    revision: String,
-    release: String,
+    /// The commit and the page of its release; none for a package from a file.
+    revision: Option<String>,
+    release: Option<String>,
     bytes: i64,
     manifest: Manifest,
     /// When the activity was first installed, and when its current version
@@ -230,8 +234,14 @@ struct Installed {
     /// What the last look for a newer release than the current version found.
     check: Option<updates::Check>,
 }
+impl Installed {
+    /// Whether it came from a file the owner sent, and so has no repository.
+    fn is_from_file(&self) -> bool {
+        self.source == from_file::SOURCE
+    }
+}
 
-const LIBRARY: &str = "SELECT i.Id,i.Source,i.Enabled,v.Digest,v.Revision,v.Release,v.Bytes,v.Manifest,
+const LIBRARY: &str = "SELECT i.Id,i.Source,i.Enabled,v.Digest,NULLIF(v.Revision,''),NULLIF(v.Release,''),v.Bytes,v.Manifest,
     i.InstalledAt,v.InstalledAt,c.CheckedAt,c.Version,c.Release,c.Error
     FROM ActivityInstalls i JOIN ActivityVersions v ON v.Install=i.Id AND v.Digest=i.Digest
     LEFT JOIN ActivityUpdateChecks c ON c.Install=i.Id AND c.Digest=i.Digest";
@@ -354,10 +364,7 @@ async fn resolve(state: &AppState, input: Option<Review>, save: bool) -> ApiResu
                 v.install == expected && v.source == selection.source && v.manifest.id == entry.id
             })
             .ok_or_else(|| invalid("This installation changed. Reload the library."))?;
-        let old_version =
-            semver::Version::parse(&old.manifest.version).map_err(ApiError::internal)?;
-        let next_version = semver::Version::parse(&entry.version).map_err(ApiError::internal)?;
-        if !next_version.cmp_precedence(&old_version).is_gt() {
+        if !newer(&old.manifest.version, &entry.version)? {
             return Ok(Json(json!({"current":true})));
         }
     }
@@ -370,40 +377,71 @@ async fn resolve(state: &AppState, input: Option<Review>, save: bool) -> ApiResu
             "The release changed. Review the new version before installation.",
         ));
     }
-    let release = choice.release.clone();
     let package = releases::package(choice).await?;
-    let previews = artwork::preview(&package.manifest, &package.files)?;
-    let response = json!({"source":selection.source,"release":release,"revision":revision,
-        "digest":entry.sha256,"bytes":entry.bytes,"manifest":package.manifest,"artwork":previews});
-    if !save {
-        return Ok(Json(response));
+    let arriving = Arriving {
+        source: selection.source,
+        release: Some(choice.release.clone()),
+        revision: Some(revision),
+        digest: entry.sha256.clone(),
+        bytes: entry.bytes,
+        package,
+    };
+    let shown = arriving.shown()?;
+    if save {
+        arriving.save(state, input.update).await?;
     }
-    let entry = entry.clone();
-    let now = Timestamp::now();
-    let _gate = state.activities().changes.write().await;
-    state.database().write(move |tx| -> ApiResult<()> {
-        let existing=tx.query_row(&format!("{LIBRARY} WHERE i.Source=?1 AND i.Activity=?2"),
-            params![selection.source,entry.id],installed).optional()?;
-        if input.update.is_some() && input.update != existing.as_ref().map(|v|v.install) {return Err(ApiError::conflict());}
-        let id=if let Some(old)=existing {
-            let current=semver::Version::parse(&old.manifest.version).map_err(ApiError::internal)?;
-            let next=semver::Version::parse(&entry.version).map_err(ApiError::internal)?;
-            if !next.cmp_precedence(&current).is_gt(){return Err(invalid("An update must have higher SemVer precedence than the installed version."));}
-            tx.execute("UPDATE ActivityInstalls SET Digest=?1 WHERE Id=?2",params![entry.sha256,old.install])?;
-            updates::carry_over(tx,old.install,&old.digest,&entry.sha256,&entry.version)?;
-            old.install
-        } else {
-            let id=Id::random();
-            tx.execute("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled,InstalledAt) VALUES(?1,?2,?3,?4,1,?5)",params![id,selection.source,entry.id,entry.sha256,now])?;
-            id
-        };
-        tx.execute("INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes,InstalledAt) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-            params![id,entry.sha256,revision,release,serde_json::to_string(&package.manifest).map_err(ApiError::internal)?,entry.bytes as i64,now])?;
-        let mut put=tx.prepare_cached("INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES(?1,?2,?3,?4)")?;
-        for(path,bytes)in package.files{put.execute(params![id,entry.sha256,path,bytes])?;}
-        Ok(())
-    }).await?;
-    Ok(Json(response))
+    Ok(Json(shown))
+}
+
+/// One version of an activity, read and checked, on its way into the library.
+struct Arriving {
+    source: String,
+    /// The page of the release and its commit; none for a package from a file.
+    release: Option<String>,
+    revision: Option<String>,
+    digest: String,
+    bytes: u64,
+    package: releases::Package,
+}
+impl Arriving {
+    /// What the owner reviews before installing it.
+    fn shown(&self) -> ApiResult<Value> {
+        let Self { source, release, revision, digest, bytes, package } = self;
+        let artwork = artwork::preview(&package.manifest, &package.files)?;
+        Ok(
+            json!({"source":source,"release":release,"revision":revision,"digest":digest,"bytes":bytes,
+            "manifest":package.manifest,"artwork":artwork}),
+        )
+    }
+
+    /// Makes it the current version: of a new installation, or of the one its
+    /// source and id already have, which `update` must name if it names any.
+    async fn save(self, state: &AppState, update: Option<Id>) -> ApiResult<()> {
+        let Self { source, release, revision, digest, bytes, package } = self;
+        let releases::Package { manifest, files } = package;
+        let now = Timestamp::now();
+        let _gate = state.activities().changes.write().await;
+        state.database().write(move |tx| -> ApiResult<()> {
+            let existing=tx.query_row(&format!("{LIBRARY} WHERE i.Source=?1 AND i.Activity=?2"),
+                params![source,manifest.id],installed).optional()?;
+            if update.is_some() && update != existing.as_ref().map(|v|v.install) {return Err(ApiError::conflict());}
+            let id=if let Some(old)=existing {
+                if !newer(&old.manifest.version,&manifest.version)? {return Err(invalid("An update must have higher SemVer precedence than the installed version."));}
+                tx.execute("UPDATE ActivityInstalls SET Digest=?1 WHERE Id=?2",params![digest,old.install])?;
+                updates::carry_over(tx,old.install,&old.digest,&digest,&manifest.version)?;
+                old.install
+            } else {
+                let id=Id::random();
+                tx.execute("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled,InstalledAt) VALUES(?1,?2,?3,?4,1,?5)",params![id,source,manifest.id,digest,now])?;
+                id
+            };
+            tx.execute("INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes,InstalledAt) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![id,digest,revision.unwrap_or_default(),release.unwrap_or_default(),serde_json::to_string(&manifest).map_err(ApiError::internal)?,bytes as i64,now])?;
+            let mut put=tx.prepare_cached("INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES(?1,?2,?3,?4)")?;
+            for(path,content)in files{put.execute(params![id,digest,path,content])?;}
+            Ok(())
+        }).await
+    }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -560,6 +598,11 @@ async fn check(
         .into_iter()
         .find(|entry| entry.install == id)
         .ok_or_else(ApiError::not_found)?;
+    if entry.is_from_file() {
+        return Err(invalid(
+            "This activity came from a file, so there is no repository to look at. A newer package updates it.",
+        ));
+    }
     let _slot = DOWNLOADS
         .try_acquire()
         .map_err(|_| invalid("The installer is busy. Try again shortly."))?;
@@ -593,6 +636,28 @@ pub fn routes() -> Endpoints {
         .json_body()
         .authorized()
         .post("/api/cockpit/activities/install", install)
+        .json_body()
+        .authorized()
+        .post("/api/cockpit/activities/uploads", from_file::begin)
+        .json_body()
+        .authorized()
+        .put(
+            "/api/cockpit/activities/uploads/{upload}/{offset}",
+            from_file::part,
+        )
+        .authorized()
+        .delete("/api/cockpit/activities/uploads/{upload}", from_file::cancel)
+        .authorized()
+        .post(
+            "/api/cockpit/activities/uploads/{upload}/review",
+            from_file::review,
+        )
+        .json_body()
+        .authorized()
+        .post(
+            "/api/cockpit/activities/uploads/{upload}/install",
+            from_file::install,
+        )
         .json_body()
         .authorized()
         .post("/api/cockpit/activities/{id}/manage", manage)

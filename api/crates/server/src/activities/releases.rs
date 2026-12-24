@@ -2,12 +2,14 @@
 //! owner reviewed may become current; branch content is never executable input.
 use std::{
     collections::{BTreeMap, HashSet},
-    io::Cursor,
+    fs::File,
+    io::{Cursor, Read, Seek},
+    path::Path,
     sync::LazyLock,
     time::Duration,
 };
 
-use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::digest::{Context, SHA256, digest};
 use axum::http::{HeaderValue, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use stellarr_archive::{Limits, ZipArchive};
@@ -18,7 +20,8 @@ use crate::encoding::{hex_digit, hex_lower, percent_encode};
 use crate::http::{ApiError, ApiResult};
 
 const INDEX_LIMIT: u64 = 256 * 1024;
-const ARCHIVE_LIMIT: u64 = 256 * 1024 * 1024;
+/// The most a package may be, packed or unpacked.
+pub(super) const ARCHIVE_LIMIT: u64 = 256 * 1024 * 1024;
 static HTTP: LazyLock<Client> = LazyLock::new(Client::new);
 
 #[derive(Deserialize)]
@@ -514,8 +517,36 @@ fn unpack(data: Vec<u8>, entry: &Entry) -> ApiResult<Package> {
             "The release size or SHA-256 checksum changed. Review the release again.",
         ));
     }
+    let package = read(Cursor::new(data))?;
+    let manifest = &package.manifest;
+    if manifest.id != entry.id || manifest.version != entry.version || manifest.name != entry.name {
+        return Err(invalid(
+            "The built activity must match its release index.",
+        ));
+    }
+    Ok(package)
+}
+
+/// The package in a file, whole on disk, and its SHA-256.
+pub(super) fn unpack_file(path: &Path) -> ApiResult<(String, Package)> {
+    let mut file = File::open(path).map_err(ApiError::internal)?;
+    let mut hash = Context::new(&SHA256);
+    let mut chunk = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut chunk).map_err(ApiError::internal)? {
+            0 => break,
+            length => hash.update(&chunk[..length]),
+        }
+    }
+    let package = read(file)?;
+    Ok((hex_lower(hash.finish().as_ref()), package))
+}
+
+/// Reads a package: every path in it safe, its manifest within the rules, and
+/// a page to open.
+fn read<R: Read + Seek>(source: R) -> ApiResult<Package> {
     let mut zip = ZipArchive::with_limits(
-        Cursor::new(data),
+        source,
         Limits {
             max_entries: 8192,
             max_directory_bytes: 2 << 20,
@@ -559,14 +590,8 @@ fn unpack(data: Vec<u8>, entry: &Entry) -> ApiResult<Package> {
     )
     .map_err(|_| invalid("Invalid stellarr.json."))?;
     manifest.check()?;
-    if !files.contains_key("index.html")
-        || manifest.id != entry.id
-        || manifest.version != entry.version
-        || manifest.name != entry.name
-    {
-        return Err(invalid(
-            "The built activity must include index.html and match its release index.",
-        ));
+    if !files.contains_key("index.html") {
+        return Err(invalid("The built activity must include index.html."));
     }
     Ok(Package { manifest, files })
 }
