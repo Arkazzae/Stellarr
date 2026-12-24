@@ -74,6 +74,7 @@ const seat = (access: string, install = "synctube"): ActivityLaunch => ({
   host: "u-maja",
   embedHosts: [],
   digest: null,
+  keepFiles: true,
 });
 const synctube = { install: "synctube", name: "SyncTube", icon: "/icon.png", seats: null };
 const summary: VoiceActivitySummary = {

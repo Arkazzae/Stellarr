@@ -48,8 +48,8 @@ function instance(index: Record<string, { digest: string; files: Record<string, 
   });
 }
 
-function launch(key = KEY, install = A, digest = D1, account = "u-ada") {
-  const assets = createActivityAssets({ place: "personal", install, access: "lease-1", digest, account,
+function launch(key = KEY, install = A, digest = D1, account = "u-ada", keep = true) {
+  const assets = createActivityAssets({ place: "personal", install, access: "lease-1", digest, account, keep,
     src: `${ORIGIN}/_activity/${key}/index.html` });
   if (assets) opened.push(assets);
   return assets;
@@ -96,7 +96,7 @@ describe("which frames get a store", () => {
     instance({});
     expect(launch(KEY, A, D1, "")).toBeUndefined();
     expect(launch(KEY, A, "")).toBeUndefined();
-    expect(createActivityAssets({ place: "personal", install: A, access: "lease-1", digest: D1, account: "u-ada",
+    expect(createActivityAssets({ place: "personal", install: A, access: "lease-1", digest: D1, account: "u-ada", keep: true,
       src: `https://label.games.test/_stellarr/start/${KEY}` })).toBeUndefined();
   });
 });
@@ -122,6 +122,18 @@ describe("store and fetch", () => {
     expect(calls.filter((call) => call.url.startsWith(`${ORIGIN}/_activity/${NEXT_KEY}/`))).toEqual([]);
     const status = (await ask(next, { op: "assetStatus" }))["value"];
     expect(status).toMatchObject({ supported: true, persistent: true, cachedBytes: world.byteLength });
+  });
+
+  it("leaves nothing on the device when the owner lets it keep none", async () => {
+    instance({ [A]: { digest: D1, files } });
+    for (const key of [KEY, NEXT_KEY]) {
+      const bridge = createAssetBridge(launch(key, A, D1, "u-ada", false));
+      const reply = await ask(bridge, { op: "assetGet", path: "packs/world.bin" });
+      expect(new Uint8Array(await (reply["value"] as { blob: Blob }).blob.arrayBuffer())).toEqual(world);
+      expect((await ask(bridge, { op: "assetStatus" }))["value"]).toMatchObject({ persistent: false, cachedBytes: 0 });
+    }
+    expect(calls.filter((call) => call.url.endsWith("packs/world.bin"))).toHaveLength(2);
+    expect(keptOf(A, D1)).toEqual([]);
   });
 
   it("refuses a frame whose lease the instance no longer honours", async () => {

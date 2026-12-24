@@ -126,7 +126,7 @@ describe("AppContainer", () => {
       ui: { activityOpen: true },
       activities: { personal: {
         place: "personal", install: "board", access: "test-seat", src: "/board",
-        title: "Whiteboard", icon: null, permissions: [], embedHosts: [], digest: null,
+        title: "Whiteboard", icon: null, permissions: [], embedHosts: [], digest: null, keepFiles: true,
       } },
     });
     render(<AppContainer />);
