@@ -19,7 +19,8 @@ import { activitiesApi, type InstalledRelease } from "./api";
  *
  * Signing out deletes everything (`./assetWipe`), as does another account
  * signing in on this browser profile. The activity list says which releases
- * may stay; the rest go once it is read (Disable, Uninstall, Update).
+ * may stay; the rest go once it is read (Disable, Uninstall, Update, and an
+ * installation whose owner lets devices keep none).
  */
 
 /** The package address of a launch on this instance's own address, or null for any other frame. */
@@ -41,6 +42,8 @@ export interface LaunchedRelease {
   access: string;
   digest: string;
   src: string;
+  /** False keeps nothing on the device: every request of the frame downloads its file. */
+  keep: boolean;
   /** The signed-in account, whose store this is. */
   account: string;
 }
@@ -58,6 +61,7 @@ export function createActivityAssets(launch: LaunchedRelease): HostAssets | unde
     base,
     release: { install: launch.install, digest: launch.digest },
     account: launch.account,
+    keep: launch.keep,
     index: () => activitiesApi.files(launch.place, lease),
   });
 }

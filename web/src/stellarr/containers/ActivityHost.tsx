@@ -384,12 +384,12 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
     [realtime, selfId, place, install, access],
   );
   const lost = useCallback(() => lose(slot, access), [lose, slot, access]);
-  // The release's files, kept on this device between sessions (`session.assets`).
-  const { digest, src } = session;
+  // The release's files, kept on this device between sessions where the owner lets it (`session.assets`).
+  const { digest, src, keepFiles: keep } = session;
   const assets = useMemo(
     () => (digest === null || selfId === "" ? undefined
-      : () => createActivityAssets({ place, install, access, digest, src, account: selfId })),
-    [place, install, access, digest, src, selfId],
+      : () => createActivityAssets({ place, install, access, digest, src, keep, account: selfId })),
+    [place, install, access, digest, src, keep, selfId],
   );
 
   // Shared files, sent and fetched by this page with the launch's lease (`session.storage.files`).

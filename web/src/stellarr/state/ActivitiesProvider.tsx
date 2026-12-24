@@ -46,6 +46,8 @@ export interface ActivitySession {
   embedHosts: string[];
   /** The release it runs, which keys the copies of its files on this device; null when the server did not say. */
   digest: string | null;
+  /** Whether those copies may stay once the frame closes. */
+  keepFiles: boolean;
 }
 
 /** What the picker is asked to offer, and for whom. */
@@ -329,6 +331,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
           permissions: reply.permissions,
           embedHosts: reply.embedHosts,
           digest: reply.digest,
+          keepFiles: reply.keepFiles,
         });
         break;
       } catch (cause) {
@@ -409,6 +412,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
         permissions: reply.permissions,
         embedHosts: reply.embedHosts,
         digest: reply.digest,
+        keepFiles: reply.keepFiles,
       };
       const { selfId: me, ui: view } = latest.current;
       setPicker(null);

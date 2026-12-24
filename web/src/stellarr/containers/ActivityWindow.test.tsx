@@ -19,6 +19,7 @@ const session: ActivitySession = {
   permissions: [],
   embedHosts: [],
   digest: null,
+  keepFiles: true,
 };
 const KEPT = "stellarr.activityWindow";
 

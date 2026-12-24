@@ -336,6 +336,7 @@ it("brings back the window of what you already run on your own, instead of start
         permissions: [],
         embedHosts: [],
         digest: null,
+        keepFiles: true,
       },
     },
   });

@@ -19,7 +19,7 @@ const session: ActivitySession = {
   icon: null,
   permissions: [],
   embedHosts: [],
-  digest: null,
+  digest: null, keepFiles: true,
 };
 
 /** The places the call's bar keeps for the activity: its own column and the end of the view's controls. */

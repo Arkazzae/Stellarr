@@ -97,6 +97,8 @@ export interface ActivityLaunch {
   embedHosts: string[];
   /** The release this launch runs; null from a server that does not say. */
   digest: string | null;
+  /** Whether this device may keep the release's files after the frame closes, which the owner switches. */
+  keepFiles: boolean;
 }
 
 /** The files of a launch's release, as its file index lists them. */
@@ -282,6 +284,8 @@ function parseLaunch(value: unknown, install: string | undefined): ActivityLaunc
     host: nullableText(record["host"]),
     embedHosts: stringArray(record["embedHosts"]),
     digest: nullableText(record["digest"]),
+    // A server that does not say lets every device keep them.
+    keepFiles: record["keepFiles"] !== false,
   };
 }
 
