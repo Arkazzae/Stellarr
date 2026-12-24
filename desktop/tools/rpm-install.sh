@@ -4,7 +4,7 @@
 # cannot read and then finds packages missing, and one that never answers has
 # held a job for over 11 minutes.
 #
-#   bash tools/rpm-install.sh ./stellarr-desktop-0.1.1-1.x86_64.rpm findutils ...
+#   bash tools/rpm-install.sh ./stellarr-desktop-0.2.0-1.x86_64.rpm findutils ...
 #
 # What needs a mirror, reading the repositories and downloading, gets five
 # minutes a try and three tries. The rest runs without the network: when the

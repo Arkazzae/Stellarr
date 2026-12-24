@@ -6,7 +6,7 @@ The app opens its own window with winit and wgpu and draws its interface itself,
 
 ## Get the app
 
-The [installation guide](packaging/README.md) has the downloads for Linux x64, Windows x64 and macOS, how to check them, and what each system needs. What each release brings is in [releases/](releases/0.1.1.md).
+The [installation guide](packaging/README.md) has the downloads for Linux x64, Windows x64 and macOS, how to check them, and what each system needs. What each release brings is in [releases/](releases/0.2.0.md).
 
 To run it from this folder, use stable Rust with a C/C++ toolchain and CMake, then:
 
