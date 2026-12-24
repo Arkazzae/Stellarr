@@ -121,13 +121,6 @@ const MIGRATIONS: &[Step] = &[
         then: "",
     },
     Step::Sql(include_str!("../activities/updates.sql")),
-    // Whether players' devices may keep an activity's files between sessions.
-    Step::Column {
-        table: "ActivityInstalls",
-        column: "KeepFiles",
-        definition: "INTEGER NOT NULL DEFAULT 1",
-        then: "",
-    },
     // What marks a message an integration posted: 1 a webhook, 2 a bot; for a
     // bot's reply, the member who invoked it and the command. Null on a
     // member's message.
@@ -191,6 +184,13 @@ const MIGRATIONS: &[Step] = &[
     // The GIF provider the operator chose and what it said of itself when it
     // was saved; see `gifs::provider`.
     Step::Sql(include_str!("../gifs/schema.sql")),
+    // Whether players' devices may keep an activity's files between sessions.
+    Step::Column {
+        table: "ActivityInstalls",
+        column: "KeepFiles",
+        definition: "INTEGER NOT NULL DEFAULT 1",
+        then: "",
+    },
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an
