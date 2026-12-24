@@ -1843,12 +1843,12 @@ fn messages_stand_on_the_browsers_device_pixels() {
     }
 }
 
-/// The page sends itself to its end by `scrollHeight - clientHeight`, both in
-/// whole pixels of its own. The day's 19.1875 px and four answered lines of
-/// 24.797 make this list 0.375 px longer than that, so its last block, 72 px
-/// over the 8 under all, stands as much lower: a device pixel at 200 %.
+/// The day's 19.1875 px and four answered lines of 24.797 make this list
+/// 0.375 px longer than whole ones of the page, which count its end for the
+/// app. The browser goes on to the display's last one: at 200 % the last block
+/// stands 80 px over the view's foot, not a device pixel lower.
 #[test]
-fn a_long_list_ends_where_the_page_sends_itself() {
+fn a_long_list_goes_on_to_the_last_device_pixel() {
     let mut c = scene(1280, 800);
     let rows: Vec<_> = (0..20)
         .map(|i| {
@@ -1873,10 +1873,10 @@ fn a_long_list_ends_where_the_page_sends_itself() {
         let foot = top + f64::from(front.view.height);
         let tall = foot * px - round(top * px);
         let all = down + f64::from(front.view.height) + 0.375;
-        let sent = round(down * px).min(round(all * px) - round(tall));
+        let sent = round(all * px) - round(tall);
         let block = round(top * px) + round((all - 80.) * px - sent);
         if scale == 2. {
-            assert_eq!(block, 2. * (foot - 80.) + 1.);
+            assert_eq!(block, 2. * (foot - 80.));
         }
         let [face, _] = front.author(19).unwrap();
         let around = Rect::new(face.x - 1, face.y - 2, 42, 44);
