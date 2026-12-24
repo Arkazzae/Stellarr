@@ -793,7 +793,7 @@ impl ChatScene {
             let bar = self.unsaved_sheet();
             let state = |hit: Hit| State {
                 focus: self.keyed(focus == Some(&hit)),
-                ..target(&hit).map_or(State::default(), &bar_at)
+                ..target(&hit).map_or(State::default(), bar_at)
             };
             let states = [Hit::Reset, Hit::Save].map(state);
             let tries = sheet.nudges;

@@ -32,7 +32,7 @@ impl<K> Lit<K> {
     fn progress(&self, now: u64, ms: u64) -> Option<f32> {
         let span = ms as f32 * (self.to - self.from).abs();
         let gone = now.saturating_sub(self.since) as f32;
-        (gone < span).then(|| gone / span)
+        (gone < span).then_some(gone / span)
     }
     fn level(&self, now: u64, ms: u64) -> f32 {
         self.progress(now, ms).map_or(self.to, |p| {
