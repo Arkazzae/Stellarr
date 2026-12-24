@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use stellarr_api::values::Id;
 
 use crate::support::{Canned, FakeMedia, SECRET, until};
-use crate::voice::{NOT_ALLOWED, Peer, Rig, in_room, occupants_of, signal};
+use crate::voice::{CONNECT, NOT_ALLOWED, Peer, Rig, in_room, occupants_of, signal};
 
 const OFFER: &str = "{\"type\":\"offer\",\"sdp\":\"v=0 browser\"}";
 const ANSWER: &str = "{\"type\":\"answer\",\"sdp\":\"v=0 answer\",\"negotiationId\":7}";
@@ -486,19 +486,25 @@ async fn joining_the_room_the_connection_sits_in_keeps_its_session() {
     assert_eq!(rig.media.count("DELETE", &format!("/v1/sessions/{session}")), 0);
 }
 
+// Media goes by the seat, and asks for no right of its own: a moderator may move
+// somebody into a room they could not join. Whoever loses the right while they
+// sit loses the seat with it, which `voice_access.rs` tests.
 #[tokio::test]
-async fn a_member_removed_from_connect_still_has_the_media_of_the_seat_they_hold() {
+async fn a_member_moved_where_they_may_not_connect_has_the_media_of_the_seat_they_hold() {
     let rig = Rig::start().await;
     let jonas = rig.person("jonas").await;
+    rig.channel_override(rig.base_role(), rig.night, 0, CONNECT);
     let mut peer = rig.connect(&jonas).await;
     peer.join(rig.salon).await;
-    rig.base_role_loses(1 << 12);
+    let path = format!("/api/admin/channels/{}/members/{}", rig.salon, jonas.id);
+    let moved = rig.call(&rig.owner, Method::PATCH, &path, Some(json!({"targetChannelId": rig.night}))).await;
+    assert_eq!(moved.status, 204, "{}", moved.text());
 
-    let session = peer.open_media(rig.salon).await;
-    peer.media(rig.salon, &session, "offer", OFFER).await;
+    let session = peer.open_media(rig.night).await;
+    peer.media(rig.night, &session, "offer", OFFER).await;
     peer.leave().await;
-    peer.refused("JoinVoice", json!([rig.salon]), NOT_ALLOWED).await;
-    peer.refused("OpenMediaSession", json!([rig.salon]), NOT_SEATED).await;
+    peer.refused("JoinVoice", json!([rig.night]), NOT_ALLOWED).await;
+    peer.refused("OpenMediaSession", json!([rig.night]), NOT_SEATED).await;
 }
 
 // Receive subscriptions: the complete, ordered allowlist of what the media
@@ -1087,7 +1093,9 @@ async fn a_seat_moved_to_another_room_while_its_session_is_being_created_gets_no
 
 #[tokio::test]
 async fn a_member_whose_membership_row_is_removed_under_a_seat_may_neither_signal_nor_play() {
-    let rig = Rig::start().await;
+    // Without the watcher of sessions, which frees such a seat once it reads of
+    // the removal: what is asked here is what holds until then.
+    let rig = Rig::start_with(&[("Testing__Workers", "voice-media-events,voice-media-closer")]).await;
     let (jonas, maja) = (rig.person("jonas").await, rig.person("maja").await);
     let (mut peer, mut other) = (rig.connect(&jonas).await, rig.connect(&maja).await);
     peer.join(rig.salon).await;

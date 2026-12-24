@@ -884,21 +884,6 @@ async fn a_moderator_may_move_somebody_into_a_channel_they_could_not_join() {
 }
 
 #[tokio::test]
-async fn a_seated_member_who_loses_connect_keeps_the_seat_until_they_leave() {
-    let rig = Rig::start().await;
-    let jo = rig.person("jonas").await;
-    let mut peer = rig.connect(&jo).await;
-    peer.join(rig.salon).await;
-
-    rig.base_role_loses(CONNECT);
-
-    peer.ok("OpenMediaSession", json!([rig.salon])).await;
-    peer.join(rig.salon).await;
-    peer.leave().await;
-    peer.refused("JoinVoice", json!([rig.salon]), NOT_ALLOWED).await;
-}
-
-#[tokio::test]
 async fn connect_is_about_server_channels_and_leaves_direct_calls_alone() {
     let rig = Rig::start().await;
     let (jo, nils) = (rig.person("jonas").await, rig.person("nils").await);
