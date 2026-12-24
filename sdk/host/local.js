@@ -2,6 +2,7 @@ import { detectDevice } from "/_stellarr/sdk/v1.js";
 import { createGifFixtures } from "./gif-fixtures.js";
 import { openAssetRelease, retainAssets, wipeAssetStore } from "./assets.js";
 import { mountDevTools } from "./dev-tools.js";
+import { confirmClose, createKeyboardLock } from "./keyboard.js";
 import { createPlayer, playerToken } from "./player.js";
 import { accents, addIssue, asOfVersion, callName, createDock, deviceSizes, fitScale, hostVersions, keepSetting, readSetting, themeFor,
   thrownWhere } from "./simulator.js";
@@ -114,7 +115,7 @@ const page = {
   get fullscreen() { return document.fullscreenElement !== null; },
   toggleFullscreen() {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    else void document.documentElement.requestFullscreen().catch(() => {});
+    else void document.documentElement.requestFullscreen(lock?.options()).catch(() => {});
   },
   issues,
   network,
@@ -185,10 +186,30 @@ const touch = matchMedia("(hover: none)");
 const dock = createDock({ touch: () => touch.matches, inUse: () => tools.dockInUse(),
   onChange: state => {
     tools.drawDock(state);
-    for (const player of page.players()) player.tellDock(state);
+    tellPlayers();
   } });
 page.dock = dock;
+// The keyboard, for an activity that declares it, as on an instance: locked
+// while the page has the screen, and a confirmation before the tab closes
+// while any frame holds the keys.
+const lock = config.permissions.includes("input.keyboardLock") ? createKeyboardLock({ onChange: () => tellPlayers() }) : undefined;
+const holdingKeys = new Set();
+let endConfirm;
+const keyboard = lock && {
+  state: () => ({ locked: lock.locked }),
+  request(player, asked) {
+    if (asked === "hold") holdingKeys.add(player);
+    else holdingKeys.delete(player);
+    if (holdingKeys.size) endConfirm ??= confirmClose();
+    else {
+      endConfirm?.();
+      endConfirm = undefined;
+    }
+  },
+};
+function tellPlayers() { for (const player of page.players()) player.tellShell(); }
 document.addEventListener("fullscreenchange", () => {
+  lock?.fullscreen(document.fullscreenElement !== null);
   dock.setFullscreen(document.fullscreenElement !== null);
   tools.refresh();
 });
@@ -333,7 +354,7 @@ function addSlot(index, restoring) {
     theme: () => themeTold ? themeFor(mode(), settings.accent) : undefined,
     features: answer => asOfVersion(answer, settings.features),
     network: () => network,
-    shell: { dock: () => dock.state, request: (who, asked) => dock.request(who, asked) },
+    shell: { dock: () => dock.state, request: (who, asked) => dock.request(who, asked), keyboard },
     onAnswer: heard,
     onIssue: thrown,
     onDevices: kinds => {

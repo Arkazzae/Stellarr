@@ -42,9 +42,9 @@ export const accents = ["#6f65d1", "#3b8fd9", "#2fae74", "#d9534f"];
  * it out, and the frame offers less.
  */
 export const hostFlags = { assets: "0.6.0", storage: "0.6.1", storageFiles: "0.6.1", storageMine: "0.6.2", storageWatch: "0.6.2",
-  devIssues: "0.6.3" };
+  devIssues: "0.6.3", "shell.keyboard": "0.6.4" };
 /** The hosts the simulator can stand in for, newest first. */
-export const hostVersions = ["0.6.3", "0.6.2", "0.6.1", "0.6.0"];
+export const hostVersions = ["0.6.4", "0.6.3", "0.6.2", "0.6.1", "0.6.0"];
 
 const newer = (a, b) => {
   const [x, y] = [a, b].map(version => version.split(".").map(Number));
@@ -54,7 +54,13 @@ const newer = (a, b) => {
 
 /** Takes out of an `open` answer what a host of `version` did not send. */
 export function asOfVersion(answer, version) {
-  for (const [flag, since] of Object.entries(hostFlags)) if (newer(since, version)) delete answer[flag];
+  for (const [flag, since] of Object.entries(hostFlags)) {
+    if (!newer(since, version)) continue;
+    const path = flag.split(".");
+    const last = path.pop();
+    const owner = path.reduce((value, name) => value?.[name], answer);
+    if (owner) delete owner[last];
+  }
   return answer;
 }
 

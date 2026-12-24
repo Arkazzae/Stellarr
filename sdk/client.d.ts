@@ -62,6 +62,27 @@ export interface ShellDock extends Observable<DockState> {
   /** Shows the dock for a moment, for example after a round. Repeated calls are throttled. */
   peek(): void;
 }
+/** The keyboard of a full-screen activity, as this frame hears it. */
+export interface KeyboardState {
+  /**
+   * The browser gives the activity every key while it has the screen, Esc and
+   * the browser's own shortcuts included. One Esc is then the activity's, and
+   * the player holds Esc to leave full screen.
+   */
+  locked: boolean;
+}
+export interface ShellKeyboard extends Observable<KeyboardState> {
+  /**
+   * Keeps the keys for the game while it is played, in a window as in full
+   * screen. The browser's shortcuts (a combination with Ctrl, Alt or Cmd, and
+   * the function keys but F11 and F12) no longer act where the browser lets a
+   * page keep them, though every key still reaches the activity; in a text
+   * field typing and editing work as before. Outside full screen a browser
+   * keeps Ctrl+W for itself, so the page asks before it closes or reloads.
+   * Holds count; the last release ends it. Release it in menus.
+   */
+  hold(): { release(): void };
+}
 export interface CommandDecision<S> {
   patch?: Partial<S>;
   result?: JsonValue;
@@ -76,12 +97,17 @@ export interface CommandDecision<S> {
  * asks for a user gesture where it always does.
  */
 export type FramePermission = "input.pointerLock" | "clipboard.write" | "display.wakeLock";
-/** A manifest permission an activity may declare in `stellarr.json`. */
-export type ActivityPermission = "media.microphoneLevel" | "media.cameraTile" | "media.gifs" | "storage.shared" | FramePermission;
+/**
+ * A manifest permission an activity may declare in `stellarr.json`.
+ * `input.keyboardLock` gives the activity the keyboard in full screen and opens
+ * `session.shell.keyboard`.
+ */
+export type ActivityPermission = "media.microphoneLevel" | "media.cameraTile" | "media.gifs" | "storage.shared" | "input.keyboardLock"
+  | FramePermission;
 /** A name in `capabilities`: an SDK feature this host offers, or an `ActivityPermission` the frame was granted. */
 export type ActivityCapability =
   | "context" | "state" | "theme" | "participants" | "messages" | "clock" | "seats" | "progress" | "storage"
-  | "host" | "commands" | "assignments" | "shell.dock" | "assets" | "storage.files" | "storage.mine" | "storage.watch"
+  | "host" | "commands" | "assignments" | "shell.dock" | "shell.keyboard" | "assets" | "storage.files" | "storage.mine" | "storage.watch"
   | ActivityPermission;
 /** Why a call on `session.storage` was refused; `aborted` only ends a transfer of a file whose `signal` aborted. */
 export type StorageErrorCode =
@@ -262,8 +288,13 @@ export interface DevSession<S extends ActivityState> {
    * API has none: test `"assets" in session`.
    */
   assets: ActivityAssets;
-  /** The page around the activity. Without a host that draws a dock, it stays hidden and `hold()` does nothing. */
-  shell: { dock: ShellDock };
+  /**
+   * The page around the activity. Without a host that draws a dock, it stays
+   * hidden and `hold()` does nothing. The same goes for the keyboard without
+   * `"shell.keyboard"` in `capabilities`: it takes a host since `0.6.4` and the
+   * `input.keyboardLock` permission.
+   */
+  shell: { dock: ShellDock; keyboard: ShellKeyboard };
   participants: Observable<Participant[]>;
   send(kind: string, data: JsonValue | ArrayBuffer | ArrayBufferView, options?: { to?: string; latest?: boolean }): boolean;
   on(kind: string, listener: (data: JsonValue | Uint8Array, meta: { from: string }) => void): Unsubscribe;

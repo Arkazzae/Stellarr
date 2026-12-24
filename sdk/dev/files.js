@@ -46,9 +46,11 @@ const authorFields = new Set(["name", "url"]);
  * What a manifest may ask for, as the server accepts (`PERMISSIONS` in
  * api/crates/server/src/activities/mod.rs). The frame permissions change the
  * frame itself (see `../host/frame.js`); `storage.shared` opens
- * `session.storage`.
+ * `session.storage`, and with `input.keyboardLock` the page locks the keyboard
+ * in full screen (`../host/keyboard.js`).
  */
-export const permissionNames = ["media.microphoneLevel", "media.cameraTile", "media.gifs", "storage.shared", ...framePermissions];
+export const permissionNames = ["media.microphoneLevel", "media.cameraTile", "media.gifs", "storage.shared", "input.keyboardLock",
+  ...framePermissions];
 /** What an activity may say it is, as the server accepts and the clients name. */
 export const categories = ["games", "party", "drawing", "media", "quiz", "tools"];
 

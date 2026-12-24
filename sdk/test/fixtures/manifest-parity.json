@@ -17,6 +17,8 @@
     { "label": "distinct permissions", "fields": { "permissions": ["media.cameraTile", "media.microphoneLevel"] }, "valid": true },
     { "label": "GIF search permission", "fields": { "permissions": ["media.gifs"] }, "valid": true },
     { "label": "unknown permission", "fields": { "permissions": ["media.gifsearch"] }, "valid": false },
+    { "label": "keyboard lock permission", "fields": { "permissions": ["input.keyboardLock"] }, "valid": true },
+    { "label": "keyboard lock permission in another case", "fields": { "permissions": ["input.keyboardlock"] }, "valid": false },
     { "label": "pointer lock permission", "fields": { "permissions": ["input.pointerLock"] }, "valid": true },
     { "label": "clipboard write permission", "fields": { "permissions": ["clipboard.write"] }, "valid": true },
     { "label": "wake lock permission", "fields": { "permissions": ["display.wakeLock"] }, "valid": true },
