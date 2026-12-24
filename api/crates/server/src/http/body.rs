@@ -16,6 +16,11 @@ use super::error::ApiError;
 /// lower one of its own (see `Endpoints::json_body`).
 pub const MAX_REQUEST_BODY_BYTES: usize = 128 * 1024 * 1024;
 
+/// The most the body of this request may be, which the pipeline sets from the
+/// rules of its route.
+#[derive(Debug, Clone, Copy)]
+pub struct BodyCeiling(pub usize);
+
 /// The whole body. A request that declares more than the ceiling is refused
 /// with 413 before a byte is read; one that turns out to have more, or whose
 /// body breaks off, is a bad request.
@@ -82,8 +87,3 @@ mod tests {
         assert!(bytes.is_empty());
     }
 }
-
-/// The most the body of this request may be, which the pipeline sets from the
-/// rules of its route.
-#[derive(Debug, Clone, Copy)]
-pub struct BodyCeiling(pub usize);
