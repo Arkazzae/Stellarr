@@ -11,14 +11,19 @@ import {
   Input,
   Label,
   Spinner,
+  Switch,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from "@stellarr/ui";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { t } from "../../i18n";
 import { formatNumber, formatShortDateTime } from "../../i18n/format";
@@ -29,6 +34,7 @@ import {
   filePlace,
   formatSize,
   formatStoredSize,
+  FROM_FILE,
   permissionLabel,
   playersLabel,
   releaseTag,
@@ -39,10 +45,12 @@ import {
   type ActivityChoice,
   type ActivityRelease,
   type InstalledActivity,
+  type PackageReview,
   type StorageUsage,
   type StoredFile,
   type StoredScope,
 } from "./library";
+import { PACKAGE_LIMIT, sendPackage, type PackageProgress } from "./package-upload";
 
 /** An activity's icon, or its initial where the package ships none. */
 export function ActivityIcon({
@@ -98,8 +106,8 @@ function Failure({ message }: { message: string | null }) {
 
 const externalLink = "text-brand underline-offset-4 hover:underline";
 
-/** The address step: a repository or release link, then the activity to take when it offers several. */
-export function AddStep({ onReview, onCancel }: { onReview: (release: ActivityRelease) => void; onCancel: () => void }) {
+/** A repository or release link, then the activity to take when it offers several. */
+function RepositoryForm({ onReview, onCancel }: { onReview: (release: ActivityRelease) => void; onCancel: () => void }) {
   const [url, setUrl] = useState("");
   const [choices, setChoices] = useState<ActivityChoice[] | null>(null);
   const { pending, failure, attempt } = useAttempt();
@@ -122,59 +130,193 @@ export function AddStep({ onReview, onCancel }: { onReview: (release: ActivityRe
   }
 
   return (
+    <form className="space-y-4" onSubmit={submit}>
+      <div className="space-y-2">
+        <Label htmlFor="activity-url">{t("activities.url")}</Label>
+        <Input
+          id="activity-url"
+          required
+          type="url"
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+          placeholder="https://github.com/owner/repository"
+          autoComplete="off"
+          autoFocus
+        />
+      </div>
+      {choices ? (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium">{t("activities.choose")}</h3>
+          <ul className="divide-y rounded-md border">
+            {choices.map((choice) => (
+              <li key={choice.id}>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => void attempt(() => read(choice))}
+                  className="flex w-full items-baseline gap-3 px-3 py-2.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50"
+                >
+                  <span className="mr-auto font-medium">{choice.name}</span>
+                  <span className="tabular-nums">{choice.version}</span>
+                  <span className="w-20 text-right text-muted-foreground tabular-nums">
+                    {formatSize(choice.bytes)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <Failure message={failure} />
+      <DialogFooter>
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          {t("activities.cancel")}
+        </Button>
+        <Button type="submit" disabled={pending}>
+          {pending ? <Spinner /> : null}
+          {t("activities.find")}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/** How much of the package is on the server, then that the server is reading it. */
+function SendingPackage({ sent, total }: PackageProgress) {
+  const share = Math.round((sent / total) * 100);
+  return (
+    <div className="space-y-2" role="status">
+      <div className="h-1.5 overflow-hidden rounded-full bg-chart-track" aria-hidden="true">
+        <div className="h-full bg-chart-1 transition-[width]" style={{ width: `${share}%` }} />
+      </div>
+      <p className="text-xs text-muted-foreground tabular-nums">
+        {sent < total
+          ? t("activities.file.sending", { done: formatSize(sent), total: formatSize(total) })
+          : t("activities.file.reading")}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The ZIP `stellarr pack` writes, for an activity whose repository is private
+ * or that has none. It is sent when the owner says so; closing the dialog or
+ * leaving the form gives it up.
+ */
+function PackageForm({
+  update,
+  onReview,
+  onCancel,
+}: {
+  /** The installation it must be a version of. */
+  update?: InstalledActivity;
+  onReview: (reviewed: PackageReview) => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [file, setFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState<PackageProgress | null>(null);
+  const { pending, failure, attempt } = useAttempt();
+  const sending = useRef<AbortController | null>(null);
+  useEffect(() => () => sending.current?.abort(), []);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file) return;
+    const controller = new AbortController();
+    sending.current = controller;
+    void attempt(async () => {
+      try {
+        if (file.size > PACKAGE_LIMIT) {
+          throw new Error(t("activities.file.tooLarge"));
+        }
+        onReview(await sendPackage(file, { update: update?.install, signal: controller.signal, onProgress: setProgress }));
+      } finally {
+        setProgress(null);
+      }
+    });
+  }
+
+  return (
+    <form className="space-y-4" onSubmit={submit}>
+      <div className="space-y-2">
+        <Label htmlFor={id}>{t("activities.file")}</Label>
+        <Input
+          id={id}
+          type="file"
+          accept=".zip,application/zip"
+          disabled={pending}
+          aria-describedby={`${id}-hint`}
+          onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+        />
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {t("activities.file.hint")}
+        </p>
+      </div>
+      {progress ? <SendingPackage {...progress} /> : null}
+      <Failure message={failure} />
+      <DialogFooter>
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          {t("activities.cancel")}
+        </Button>
+        <Button type="submit" disabled={pending || !file}>
+          {pending ? <Spinner /> : null}
+          {t("activities.file.send")}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/** Where a new activity comes from: a repository on GitHub, or a file. */
+export function AddStep({
+  onReview,
+  onPackage,
+  onCancel,
+}: {
+  onReview: (release: ActivityRelease) => void;
+  onPackage: (reviewed: PackageReview) => void;
+  onCancel: () => void;
+}) {
+  return (
     <>
       <DialogHeader>
         <DialogTitle>{t("activities.add")}</DialogTitle>
         <DialogDescription>{t("activities.intro")}</DialogDescription>
       </DialogHeader>
-      <form className="space-y-4" onSubmit={submit}>
-        <div className="space-y-2">
-          <Label htmlFor="activity-url">{t("activities.url")}</Label>
-          <Input
-            id="activity-url"
-            required
-            type="url"
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://github.com/owner/repository"
-            autoComplete="off"
-            autoFocus
-          />
-        </div>
-        {choices ? (
-          <div className="space-y-2">
-            <h3 className="text-sm font-medium">{t("activities.choose")}</h3>
-            <ul className="divide-y rounded-md border">
-              {choices.map((choice) => (
-                <li key={choice.id}>
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => void attempt(() => read(choice))}
-                    className="flex w-full items-baseline gap-3 px-3 py-2.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50"
-                  >
-                    <span className="mr-auto font-medium">{choice.name}</span>
-                    <span className="tabular-nums">{choice.version}</span>
-                    <span className="w-20 text-right text-muted-foreground tabular-nums">
-                      {formatSize(choice.bytes)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        <Failure message={failure} />
-        <DialogFooter>
-          <Button type="button" variant="secondary" onClick={onCancel}>
-            {t("activities.cancel")}
-          </Button>
-          <Button type="submit" disabled={pending}>
-            {pending ? <Spinner /> : null}
-            {t("activities.find")}
-          </Button>
-        </DialogFooter>
-      </form>
+      <Tabs defaultValue="github">
+        <TabsList aria-label={t("activities.from")}>
+          <TabsTrigger value="github">{t("activities.from.github")}</TabsTrigger>
+          <TabsTrigger value="file">{t("activities.from.file")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="github">
+          <RepositoryForm onReview={onReview} onCancel={onCancel} />
+        </TabsContent>
+        <TabsContent value="file">
+          <PackageForm onReview={onPackage} onCancel={onCancel} />
+        </TabsContent>
+      </Tabs>
+    </>
+  );
+}
+
+/** A newer package for an installation that came from a file. */
+export function UpdateStep({
+  entry,
+  onPackage,
+  onCancel,
+}: {
+  entry: InstalledActivity;
+  onPackage: (reviewed: PackageReview) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{t("activities.file.updateTitle", { name: entry.manifest.name })}</DialogTitle>
+        <DialogDescription>{t("activities.file.updateIntro", { version: entry.manifest.version })}</DialogDescription>
+      </DialogHeader>
+      <PackageForm update={entry} onReview={onPackage} onCancel={onCancel} />
     </>
   );
 }
@@ -242,20 +384,35 @@ function ReleaseFacts({
           </Fact>
         )}
         <Fact label={t("activities.col.source")}>
-          <a href={release.source} target="_blank" rel="noreferrer" className={externalLink}>
-            {repositoryName(release.source)}
-          </a>
+          {release.source === FROM_FILE ? (
+            t("activities.from.file")
+          ) : (
+            <a href={release.source} target="_blank" rel="noreferrer" className={externalLink}>
+              {repositoryName(release.source)}
+            </a>
+          )}
         </Fact>
-        <Fact label={t("activities.release")}>
-          <a href={release.release} target="_blank" rel="noreferrer" className={externalLink}>
-            {releaseTag(release.release)}
-          </a>
-        </Fact>
-        <Fact label={t("activities.commit")}>
-          <span className="font-mono text-xs" title={release.revision}>
-            {release.revision.slice(0, 7)}
-          </span>
-        </Fact>
+        {release.release ? (
+          <Fact label={t("activities.release")}>
+            <a href={release.release} target="_blank" rel="noreferrer" className={externalLink}>
+              {releaseTag(release.release)}
+            </a>
+          </Fact>
+        ) : null}
+        {release.revision ? (
+          <Fact label={t("activities.commit")}>
+            <span className="font-mono text-xs" title={release.revision}>
+              {release.revision.slice(0, 7)}
+            </span>
+          </Fact>
+        ) : (
+          // The same sixteen characters `stellarr pack` puts in the file's name.
+          <Fact label="SHA-256">
+            <span className="font-mono text-xs" title={release.digest}>
+              {release.digest.slice(0, 16)}
+            </span>
+          </Fact>
+        )}
         <Fact label={t("activities.col.size")}>
           <span className="tabular-nums">{formatSize(release.bytes)}</span>
         </Fact>
@@ -592,12 +749,50 @@ function StoredData({ entry }: { entry: InstalledActivity }) {
   );
 }
 
+/** Whether players' devices may keep the activity's files between sessions. */
+function KeptFiles({ entry, onChange }: { entry: InstalledActivity; onChange: () => void }) {
+  const id = useId();
+  const [keep, setKeep] = useState(entry.keepFiles);
+  const { pending, failure, attempt } = useAttempt();
+
+  function change(next: boolean) {
+    void attempt(async () => {
+      await activityApi.manage(entry.install, next ? "keepFiles" : "dropFiles");
+      setKeep(next);
+      onChange();
+    });
+  }
+
+  return (
+    <section className="space-y-2 text-sm">
+      <div className="flex items-start justify-between gap-6">
+        <Label htmlFor={id}>{t("activities.keepFiles")}</Label>
+        <Switch id={id} checked={keep} disabled={pending} onCheckedChange={change} aria-describedby={`${id}-note`} />
+      </div>
+      <p id={`${id}-note`} className="text-muted-foreground">
+        {t("activities.keepFiles.note")}
+      </p>
+      <Failure message={failure} />
+    </section>
+  );
+}
+
 /** What is installed, in full: the table has room for a summary only. */
-export function DetailsStep({ entry, onClose }: { entry: InstalledActivity; onClose: () => void }) {
+export function DetailsStep({
+  entry,
+  onChange,
+  onClose,
+}: {
+  entry: InstalledActivity;
+  /** The installation changed, so the library is out of date. */
+  onChange: () => void;
+  onClose: () => void;
+}) {
   return (
     <>
       <ReleaseHeader release={entry} />
       <ReleaseFacts release={entry} previous={null} history={entry} />
+      <KeptFiles entry={entry} onChange={onChange} />
       <StoredData entry={entry} />
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onClose} autoFocus>

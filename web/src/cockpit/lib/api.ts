@@ -513,6 +513,7 @@ export const CLIENT_VERSION = "0.1.0";
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** Sent as JSON, or as it is when it is a Blob: a file, or a part of one. */
   body?: unknown;
 }
 
@@ -531,6 +532,7 @@ export async function cockpitRequest<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const hasBody = body !== undefined;
+  const isFile = body instanceof Blob;
   let response: Response;
   try {
     response = await fetch(path, {
@@ -540,9 +542,9 @@ export async function cockpitRequest<T>(
         Accept: "application/json",
         "X-Stellarr-Client": CLIENT_KIND,
         "X-Stellarr-Client-Version": CLIENT_VERSION,
-        ...(hasBody && { "Content-Type": "application/json" }),
+        ...(hasBody && { "Content-Type": isFile ? "application/octet-stream" : "application/json" }),
       },
-      body: hasBody ? JSON.stringify(body) : undefined,
+      body: !hasBody || isFile ? body : JSON.stringify(body),
       signal,
     });
   } catch (error) {
