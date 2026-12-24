@@ -1,5 +1,6 @@
 import type { ConnectionPort, ConnectionStatus } from "@/ports/presence";
 
+import { leavingOnPurpose } from "./closing";
 import { keepShell } from "./worker";
 
 /**
@@ -271,7 +272,10 @@ export function releaseWatcher(): ReleaseWatcher {
     fetchLatest: fetchLatestRelease,
     readReloadedFor: () => window.sessionStorage.getItem(RELOADED_FOR_KEY),
     writeReloadedFor: (id) => window.sessionStorage.setItem(RELOADED_FOR_KEY, id),
-    reload: () => window.location.reload(),
+    reload: () => {
+      leavingOnPurpose();
+      window.location.reload();
+    },
     keepShell,
   });
   return shared;

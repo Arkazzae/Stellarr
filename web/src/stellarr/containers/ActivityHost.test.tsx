@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ConfirmProvider } from "@/components/primitives/ConfirmDialog";
 import { setDockAlways } from "@/lib/activities/dockPreference";
+import { enterFullscreen } from "@/lib/activities/fullscreen";
+import { leavingOnPurpose } from "@/lib/platform/closing";
 import type { ActivitySession } from "@/state/hooks";
 import { resetStubs, setStubs, stubs } from "@/test/hookStubs";
 
@@ -62,6 +64,7 @@ afterEach(() => {
   document.body.replaceChildren();
   setDockAlways(false);
   Reflect.deleteProperty(document, "fullscreenElement");
+  Reflect.deleteProperty(navigator, "keyboard");
 });
 
 beforeEach(() => {
@@ -227,6 +230,107 @@ it("lets the player's own answer beat the activity's hold", async () => {
   expect(port.postMessage).toHaveBeenLastCalledWith({
     shell: { dock: expect.objectContaining({ fullscreen: true, visible: true, held: false }) },
   });
+});
+
+/** A browser with Chromium's keyboard lock, which answers at once. */
+function withKeyboard() {
+  const keyboard = { lock: vi.fn(() => Promise.resolve()), unlock: vi.fn() };
+  Object.defineProperty(navigator, "keyboard", { configurable: true, value: keyboard });
+  return keyboard;
+}
+
+const closing = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented ? "asks" : "closes";
+};
+
+it("gives a release that declares it the keyboard in full screen, and tells it when the lock is on", async () => {
+  const browser = withKeyboard();
+  const game = { ...session, permissions: ["input.keyboardLock"] };
+  setStubs({ activities: { personal: game } });
+  render(
+    <ConfirmProvider>
+      <ActivityPanel slot="personal" session={game} target={null} />
+    </ConfirmProvider>,
+  );
+  const panel = screen.getByRole("region", { name: "SyncTube" });
+  const requestFullscreen = vi.fn((_options?: FullscreenOptions) => Promise.resolve());
+  panel.requestFullscreen = requestFullscreen;
+  const { port } = connectFrame("SyncTube");
+
+  fireEvent.click(screen.getByRole("button", { name: "Aktywność na pełnym ekranie" }));
+  // Firefox and Safari read the lock from the request, Chromium takes it once the panel has the screen.
+  expect(requestFullscreen.mock.calls[0]?.[0]).toHaveProperty("keyboardLock", "browser");
+  expect(browser.lock).not.toHaveBeenCalled();
+  goFullscreen(panel);
+  await act(async () => {});
+  expect(browser.lock).toHaveBeenCalledOnce();
+  expect(port.postMessage).toHaveBeenLastCalledWith({
+    shell: { dock: expect.objectContaining({ fullscreen: true }), keyboard: { locked: true } },
+  });
+
+  Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => null });
+  act(() => {
+    document.dispatchEvent(new Event("fullscreenchange"));
+  });
+  expect(browser.unlock).toHaveBeenCalledOnce();
+  expect(port.postMessage).toHaveBeenLastCalledWith({
+    shell: { dock: expect.objectContaining({ fullscreen: false }), keyboard: { locked: false } },
+  });
+});
+
+it("asks before the tab closes while the activity holds the keys, and never of the app's own way out", async () => {
+  const game = { ...session, permissions: ["input.keyboardLock"] };
+  setStubs({ activities: { personal: game } });
+  const view = render(
+    <ConfirmProvider>
+      <ActivityPanel slot="personal" session={game} target={null} />
+    </ConfirmProvider>,
+  );
+  const { port } = connectFrame("SyncTube");
+  const keys = async (keyboard: string) => {
+    await act(async () => {
+      await port.onmessage?.({ data: { id: 1, input: { op: "shell", keyboard } } });
+    });
+  };
+
+  expect(closing()).toBe("closes");
+  await keys("hold");
+  expect(port.postMessage).toHaveBeenLastCalledWith({ id: 1, value: {} });
+  expect(closing()).toBe("asks");
+  await keys("release");
+  expect(closing()).toBe("closes");
+
+  await keys("hold");
+  leavingOnPurpose();
+  expect(closing()).toBe("closes");
+
+  await keys("release");
+  await keys("hold");
+  expect(closing()).toBe("asks");
+  view.unmount();
+  expect(closing()).toBe("closes");
+});
+
+it("keeps the keyboard with the browser for a release that does not declare the lock", async () => {
+  const browser = withKeyboard();
+  inside("u-maja");
+  const panel = screen.getByRole("region", { name: "SyncTube" });
+  const requestFullscreen = vi.fn((_options?: FullscreenOptions) => Promise.resolve());
+  panel.requestFullscreen = requestFullscreen;
+  const { port } = connectFrame("SyncTube");
+
+  enterFullscreen(panel);
+  expect(requestFullscreen.mock.calls).toEqual([[]]);
+  goFullscreen(panel);
+  await act(async () => {
+    await port.onmessage?.({ data: { id: 1, input: { op: "shell", keyboard: "hold" } } });
+  });
+
+  expect(browser.lock).not.toHaveBeenCalled();
+  expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, status: 400 }));
+  expect(closing()).toBe("closes");
 });
 
 it("answers an unknown request of the dock with an error, and never sends it to the session", async () => {
