@@ -27,12 +27,14 @@ test("the theme the frame hears mirrors the one connect() falls back to, with th
 
 test("an older host leaves out the flags it did not send", () => {
   const answer = () => ({ me: {}, assets: true, storage: true, storageFiles: true, storageMine: true, storageWatch: true, devIssues: true,
-    shell: { dock: "hidden" } });
-  assert.deepEqual(asOfVersion(answer(), "0.6.3"), answer());
+    shell: { dock: "hidden", keyboard: "free" } });
+  assert.deepEqual(asOfVersion(answer(), "0.6.4"), answer());
+  assert.deepEqual(asOfVersion(answer(), "0.6.3"), { ...answer(), shell: { dock: "hidden" } });
+  assert.deepEqual(asOfVersion({ me: {} }, "0.6.3"), { me: {} }, "an answer without a shell stays as it is");
   assert.deepEqual(Object.keys(asOfVersion(answer(), "0.6.2")), ["me", "assets", "storage", "storageFiles", "storageMine", "storageWatch", "shell"]);
   assert.deepEqual(Object.keys(asOfVersion(answer(), "0.6.1")), ["me", "assets", "storage", "storageFiles", "shell"]);
   assert.deepEqual(Object.keys(asOfVersion(answer(), "0.6.0")), ["me", "assets", "shell"]);
-  assert.equal(hostVersions[0], "0.6.3");
+  assert.equal(hostVersions[0], "0.6.4");
   for (const since of Object.values(hostFlags)) assert.ok(hostVersions.includes(since));
 });
 

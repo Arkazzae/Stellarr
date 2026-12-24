@@ -18,6 +18,7 @@ const parentFiles = new Map([
   ["/_stellarr/host/dev-tools.js", "dev-tools.js"], ["/_stellarr/host/simulator.js", "simulator.js"], ["/_stellarr/host/dev-tools.css", "dev-tools.css"],
   ["/_stellarr/host/media-host.js", "media-host.js"], ["/_stellarr/host/devices.js", "devices.js"],
   ["/_stellarr/host/gif-fixtures.js", "gif-fixtures.js"], ["/_stellarr/host/frame.js", "frame.js"],
+  ["/_stellarr/host/keyboard.js", "keyboard.js"],
   ["/_stellarr/host/assets.js", "assets.js"], ["/_stellarr/host/asset-store.js", "asset-store.js"],
   ["/_stellarr/host/shared-files.js", "shared-files.js"],
   ["/_stellarr/media.js", "../media.js"],

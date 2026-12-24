@@ -39,7 +39,8 @@ export function playerToken({ storage, index = 0, resume = false, uuid = () => c
  * `onIssue` each error the frame reported. `fixtures` are the files that
  * stand in for devices (see `bindMediaHost`). `shell` is the page's dock:
  * `dock()` says its state, and `request(player, asked)` hears what the frame
- * asks of it.
+ * asks of it. `shell.keyboard` is the page's keyboard lock, for an activity
+ * that declares `input.keyboardLock`: `state()` and `request` in the same way.
  */
 export function createPlayer({ config, token, frame, volume, controls, fixtures = true, gifs, assets, device, language, theme, features, network,
   shell, onAnswer, onIssue, onDevices, onChange, window: page = globalThis.window, fetch: fetching = globalThis.fetch, bind = bindMediaHost,
@@ -49,6 +50,12 @@ export function createPlayer({ config, token, frame, volume, controls, fixtures 
   let current;
   // The room as this player's answers show it.
   let watch = createRoomWatch(now);
+  const pageState = () => ({ dock: shell.dock(), ...(shell.keyboard ? { keyboard: shell.keyboard.state() } : {}) });
+  /** The page's last frame is gone, and what it held goes with it. */
+  function resetShell() {
+    shell?.request(player, "reset");
+    shell?.keyboard?.request(player, "reset");
+  }
 
   async function call(route, action, keepalive = false) {
     const response = await fetching("/_stellarr/dev/" + route, { method: "POST", keepalive,
@@ -97,8 +104,8 @@ export function createPlayer({ config, token, frame, volume, controls, fixtures 
     const id = launch.id = uuid();
     const port = launch.port = event.ports[0];
     port.onmessage = ({ data }) => answer(launch, id, port, data);
-    // A frame that connects again starts without the hold its last page had.
-    shell?.request(player, "reset");
+    // A frame that connects again starts without what its last page held.
+    resetShell();
     onChange?.(player);
   }
 
@@ -116,9 +123,9 @@ export function createPlayer({ config, token, frame, volume, controls, fixtures 
       return;
     }
     if (input.op === "shell") {
-      if (!shell || !["hold", "release", "peek"].includes(input.dock))
-        return port.postMessage({ id: data.id, error: "Unknown session operation.", status: 400 });
-      shell.request(player, input.dock);
+      if (shell?.keyboard && ["hold", "release"].includes(input.keyboard)) shell.keyboard.request(player, input.keyboard);
+      else if (shell && ["hold", "release", "peek"].includes(input.dock)) shell.request(player, input.dock);
+      else return port.postMessage({ id: data.id, error: "Unknown session operation.", status: 400 });
       return port.postMessage({ id: data.id, value: {} });
     }
     try {
@@ -138,7 +145,7 @@ export function createPlayer({ config, token, frame, volume, controls, fixtures 
       }
       if (input.op === "open") {
         Object.assign(result, { standalone: true, volume: Number(volume.value) / 100, hostedEmbeds: Boolean(launch.nonce), devIssues: true });
-        if (shell) result.shell = { dock: shell.dock() };
+        if (shell) result.shell = pageState();
         if (launch.store) result.assets = true;
         if (files && result.storage === true) result.storageFiles = true;
         if (launch.nonce && result.embedHosts) result.embedHosts = result.embedHosts.filter(host => "https://" + host !== page.location?.origin);
@@ -195,7 +202,7 @@ export function createPlayer({ config, token, frame, volume, controls, fixtures 
     finally {
       // A disposed media host reports nothing more, so its devices end here.
       if (launch.media) onDevices?.([]);
-      shell?.request(player, "reset");
+      resetShell();
       onChange?.(player);
     }
   }
@@ -253,8 +260,8 @@ export function createPlayer({ config, token, frame, volume, controls, fixtures 
     },
     /** Ends a device the activity has open; `reason` is `device-changed` when its file changed. */
     stop(kind, reason) { current?.media?.stop(kind, reason); },
-    /** Tells the frame the dock's state, as the web client does when it changes. */
-    tellDock(dock) { current?.port?.postMessage({ shell: { dock } }); },
+    /** Tells the frame the state of the dock and the keyboard, as the web client does when either changes. */
+    tellShell() { current?.port?.postMessage({ shell: pageState() }); },
     dispose() {
       teardown();
       page.removeEventListener("message", connect);

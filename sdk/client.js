@@ -146,6 +146,44 @@ function dockState(value) {
     height: Number.isFinite(height) && height > 0 ? Math.round(height) : 0 };
 }
 
+/** The keyboard in full screen as the frame hears it. */
+const keyboardState = value => ({ locked: value?.locked === true });
+
+/** What a page asks of its host while anyone in the frame holds it: `ask` hears the first hold and the last release. */
+function counted(ask) {
+  let holds = 0;
+  return () => {
+    let holding = true;
+    if (++holds === 1) ask("hold");
+    return {
+      release() {
+        if (!holding) return;
+        holding = false;
+        if (--holds === 0) ask("release");
+      },
+    };
+  };
+}
+
+// What editing text needs, in a field the player types in.
+const editingKeys = new Set(["a", "b", "c", "i", "u", "v", "x", "y", "z", "arrowleft", "arrowright", "arrowup", "arrowdown",
+  "backspace", "delete", "end", "enter", "home", "insert"]);
+const typesText = target => target?.isContentEditable === true || /^(?:input|select|textarea)$/i.test(target?.tagName ?? "");
+/**
+ * Whether a key is a browser shortcut a page may keep: a combination with
+ * Ctrl, Alt or Cmd, or a function key. Full screen (F11) and the developer
+ * tools (F12) stay the browser's. In a text field so does everything that
+ * edits or types: AltGr is Ctrl+Alt on Windows, and Option writes letters on a Mac.
+ * Ctrl and Cmd alone do nothing in a browser; Alt alone opens Firefox's menu.
+ */
+function browserShortcut({ key = "", ctrlKey, altKey, metaKey, target }) {
+  if (key === "Control" || key === "Meta") return false;
+  if (/^F\d{1,2}$/.test(key)) return key !== "F11" && key !== "F12";
+  if (!typesText(target)) return ctrlKey || altKey || metaKey;
+  return (ctrlKey || metaKey) && !altKey && !editingKeys.has(key.toLowerCase());
+}
+function keepShortcut(event) { if (browserShortcut(event)) event.preventDefault(); }
+
 function deviceTheme(dark) {
   return { mode: dark ? "dark" : "light", colors: dark
     ? { background: "#17191d", surface: "#24272d", text: "#f2f3f5", muted: "#b1b7c2", accent: "#90b8ff", border: "#474c55" }
@@ -260,7 +298,9 @@ export async function connect({ initialState = {} } = {}) {
   // dock stays hidden and holding it does nothing.
   const shellHost = opened.shell?.dock !== undefined;
   const dock = observable(dockState(opened.shell?.dock));
-  let dockHolds = 0;
+  // The same for the keyboard, which the page offers a release that declares `input.keyboardLock`.
+  const keyboardHost = opened.shell?.keyboard !== undefined;
+  const keyboard = observable(keyboardState(opened.shell?.keyboard));
   const scheme = window.matchMedia?.("(prefers-color-scheme: dark)");
   let explicitTheme = opened.theme;
   const theme = observable(explicitTheme ?? deviceTheme(scheme?.matches));
@@ -309,6 +349,7 @@ export async function connect({ initialState = {} } = {}) {
     clearTimeout(timer);
     for (const notify of settlements) notify();
     window.removeEventListener("pagehide", onHide);
+    window.removeEventListener("keydown", keepShortcut, true);
     scheme?.removeEventListener("change", onScheme);
     media?.dispose?.();
     connection.update("closed");
@@ -378,22 +419,19 @@ export async function connect({ initialState = {} } = {}) {
     clearTimeout(timer);
     timer = setTimeout(poll, 0);
   }
-  transport.onShell = shell => { if (!closed && shellHost) dock.update(dockState(shell.dock)); };
-  function askDock(change) {
-    if (!closed && shellHost) void request({ op: "shell", dock: change }).catch(() => {});
-  }
-  function holdDock() {
-    if (closed || !shellHost) return { release() {} };
-    let holding = true;
-    if (++dockHolds === 1) askDock("hold");
-    return {
-      release() {
-        if (!holding) return;
-        holding = false;
-        if (--dockHolds === 0) askDock("release");
-      },
-    };
-  }
+  transport.onShell = shell => {
+    if (closed) return;
+    if (shellHost) dock.update(dockState(shell.dock));
+    if (keyboardHost) keyboard.update(keyboardState(shell.keyboard));
+  };
+  const askShell = asked => { if (!closed) void request({ op: "shell", ...asked }).catch(() => {}); };
+  const held = (offered, hold) => () => closed || !offered ? { release() {} } : hold();
+  const holdDock = held(shellHost, counted(asked => askShell({ dock: asked })));
+  const holdKeyboard = held(keyboardHost, counted(asked => {
+    if (asked === "hold") window.addEventListener("keydown", keepShortcut, true);
+    else window.removeEventListener("keydown", keepShortcut, true);
+    askShell({ keyboard: asked });
+  }));
 
   transport.onUpdate = update => {
     if (closed || !opened.roomEvents) return;
@@ -694,7 +732,7 @@ export async function connect({ initialState = {} } = {}) {
       ...(storageGranted && storageHost && filesHost ? ["storage.files"] : []),
       ...(storageGranted && mineHost ? ["storage.mine"] : []), ...(storageGranted && watchHost ? ["storage.watch"] : []),
       ...(hosted ? ["host", "commands", "assignments"] : []),
-      ...(shellHost ? ["shell.dock"] : []), ...(opened.assets === true ? ["assets"] : []), ...permissions],
+      ...(shellHost ? ["shell.dock"] : []), ...(keyboardHost ? ["shell.keyboard"] : []), ...(opened.assets === true ? ["assets"] : []), ...permissions],
     locale: locale.api, device: device.api,
     progress: {
       load() { return retry({ op: "loadProgress" }); },
@@ -711,7 +749,8 @@ export async function connect({ initialState = {} } = {}) {
     storage: { ...scoped("instance"), channel: context.place === null ? null : scoped("channel"),
       mine: { records: records("mine"), files: files("mine") } },
     now: () => performance.now() + clockOffset, send, on,
-    shell: { dock: { ...dock.api, hold: holdDock, peek: () => askDock("peek") } },
+    shell: { dock: { ...dock.api, hold: holdDock, peek: () => { if (shellHost) askShell({ dock: "peek" }); } },
+      keyboard: { ...keyboard.api, hold: holdKeyboard } },
     close: () => depart("close"), connection: connection.api, theme: theme.api, participants: participants.api,
     seats: { ...seats.api, claim: () => updateSeat(true), release: () => updateSeat(false) },
     assignments: { ...assignment.api, checkpoint() { assertOpen(); return request({ op: "checkpoint", epoch }); } },

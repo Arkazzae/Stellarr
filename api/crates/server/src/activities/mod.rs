@@ -66,12 +66,15 @@ fn default_launch_modes() -> Vec<LaunchMode> {
 }
 /// What a manifest may ask for; `sdk/dev/files.js` accepts the same. The last
 /// three change the frame itself (`frame.rs`) once the owner installs the
-/// release; `storage.shared` opens shared storage (`shared_store.rs`).
-const PERMISSIONS: [&str; 7] = [
+/// release; `storage.shared` opens shared storage (`shared_store.rs`), and
+/// with `input.keyboardLock` the client locks the keyboard while the activity
+/// has the screen, which no frame may do itself.
+const PERMISSIONS: [&str; 8] = [
     "media.microphoneLevel",
     "media.cameraTile",
     "media.gifs",
     "storage.shared",
+    "input.keyboardLock",
     "input.pointerLock",
     "clipboard.write",
     "display.wakeLock",

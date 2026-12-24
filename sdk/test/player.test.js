@@ -289,11 +289,37 @@ test("the page answers an error report and the dock itself, before the network a
 
   const told = new Promise(resolve => { port.onmessage = ({ data }) => resolve(data); });
   dock = { fullscreen: true, visible: true, held: false, height: 58 };
-  player.tellDock(dock);
+  player.tellShell();
   assert.deepEqual(await told, { shell: { dock } });
 
   player.dispose();
   assert.deepEqual(asked.at(-1), [player, "reset"], "a frame that goes lets go of the edge");
+});
+
+test("the page's keyboard goes with its dock, and a frame that goes lets go of it", async t => {
+  const dock = { fullscreen: false, visible: false, held: false, height: 0 };
+  const edge = [], keys = [];
+  let locked = false;
+  const { player, first, connect, ask } = page(t, opaque, { options: { shell: { dock: () => dock, request: (who, asked) => edge.push(asked),
+    keyboard: { state: () => ({ locked }), request: (who, asked) => keys.push([who, asked]) } } } });
+  await player.launch();
+  const [nonce] = /[0-9a-f-]{36}$/.exec(first.src);
+  const port = connect(first, { type: "stellarr:dev-connect:v1", nonce });
+  assert.deepEqual(keys, [[player, "reset"]], "a frame that connects starts without a hold");
+  assert.deepEqual((await ask(port, 1, { op: "open" })).value.shell, { dock, keyboard: { locked: false } });
+
+  assert.deepEqual(await ask(port, 2, { op: "shell", keyboard: "hold" }), { id: 2, value: {} });
+  assert.deepEqual(keys.at(-1), [player, "hold"]);
+  assert.equal((await ask(port, 3, { op: "shell", keyboard: "peek" })).status, 400);
+  assert.deepEqual(edge, ["reset"], "the dock heard none of it");
+
+  const told = new Promise(resolve => { port.onmessage = ({ data }) => resolve(data); });
+  locked = true;
+  player.tellShell();
+  assert.deepEqual(await told, { shell: { dock, keyboard: { locked: true } } });
+
+  player.dispose();
+  assert.deepEqual(keys.at(-1), [player, "reset"]);
 });
 
 test("a page without a dock refuses shell requests, as a host without one does", async t => {
@@ -304,4 +330,5 @@ test("a page without a dock refuses shell requests, as a host without one does",
   const opened = await ask(port, 1, { op: "open" });
   assert.equal(opened.value.shell, undefined);
   assert.equal((await ask(port, 2, { op: "shell", dock: "peek" })).status, 400);
+  assert.equal((await ask(port, 3, { op: "shell", keyboard: "hold" })).status, 400);
 });
