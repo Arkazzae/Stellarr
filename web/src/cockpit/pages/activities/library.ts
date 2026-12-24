@@ -25,15 +25,16 @@ export interface ActivityArtwork {
   cover: string | null;
 }
 
-/** One published version of an activity, as the server read it from its release. */
+/** One version of an activity, as the server read it from its release or from the owner's file. */
 export interface ActivityRelease {
   artwork?: ActivityArtwork;
-  /** The repository, such as https://github.com/owner/name. */
+  /** The repository, such as https://github.com/owner/name, or `FROM_FILE`. */
   source: string;
-  /** The page of the release this version came from. */
-  release: string;
-  /** The commit the release was built from. */
-  revision: string;
+  /** The page of the release this version came from; null for a package from a file. */
+  release: string | null;
+  /** The commit the release was built from; null for a package from a file. */
+  revision: string | null;
+  /** The SHA-256 of the package. */
   digest: string;
   bytes: number;
   manifest: ActivityManifest;
@@ -55,8 +56,21 @@ export interface InstalledActivity extends ActivityRelease {
   /** When the activity was first installed, and when its current version was; null for older installations. */
   installedAt: string | null;
   updatedAt: string | null;
-  /** Null until the server has looked at the current version. */
+  /** Null until the server has looked at the current version, and always for a package from a file. */
   check: UpdateCheck | null;
+  /** Whether players' devices may keep its files between sessions. */
+  keepFiles: boolean;
+}
+
+/** The source of every package that came from a file, which has no repository. */
+export const FROM_FILE = "file";
+
+/** A package from a file, read and waiting on the server for the owner's decision. */
+export interface PackageReview extends ActivityRelease {
+  /** Its name among the uploads of this account. */
+  upload: string;
+  /** The installation it updates; null when it is a new one. */
+  update: string | null;
 }
 
 /** An activity a repository offers, before its package is read. */
@@ -138,13 +152,13 @@ export const activityApi = {
   /** Installs exactly the reviewed package; the server refuses when the release changed since. */
   install: (reviewed: ActivityRelease, update?: string) =>
     post<ActivityRelease>("install", {
-      url: reviewed.release,
+      url: reviewed.release ?? reviewed.source,
       id: reviewed.manifest.id,
       digest: reviewed.digest,
       revision: reviewed.revision,
       update,
     }),
-  manage: (install: string, action: "enable" | "disable" | "uninstall") =>
+  manage: (install: string, action: "enable" | "disable" | "uninstall" | "keepFiles" | "dropFiles") =>
     post<{ ok: true }>(`${encodeURIComponent(install)}/manage`, { action }),
   /**
    * Looks for a newer release now and keeps what it found, as the server does

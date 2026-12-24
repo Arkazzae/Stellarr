@@ -42,15 +42,21 @@ function release({ id, name, version, permissions = [], connects = [] }: Version
   };
 }
 
+/** The same from a file: no repository, no release page and no commit. */
+function packaged(version: Version) {
+  return { ...release(version), source: "file", release: null, revision: null };
+}
+
 interface Kept {
   installedAt?: string | null;
   updatedAt?: string | null;
   check?: { checkedAt: string; version: string | null; release: string | null; error: string | null } | null;
+  keepFiles?: boolean;
 }
 
 /** An installation as the library lists it. */
-function installed(version: ReturnType<typeof release>, install: string, enabled = true, kept: Kept = {}) {
-  return { ...version, install, enabled, installedAt: null, updatedAt: null, check: null, ...kept };
+function installed(version: ReturnType<typeof release> | ReturnType<typeof packaged>, install: string, enabled = true, kept: Kept = {}) {
+  return { ...version, install, enabled, installedAt: null, updatedAt: null, check: null, keepFiles: true, ...kept };
 }
 
 /** A look the server made at noon on 14 March 2025, a day that is never today. */
@@ -65,6 +71,7 @@ const looked = (found: Partial<NonNullable<Kept["check"]>> = {}) => ({
 // A block body: Vitest would run a returned mock as the test's teardown.
 beforeEach(() => {
   api.mockReset();
+  sessionStorage.clear();
 });
 
 describe("ActivitiesPage", () => {
@@ -445,6 +452,151 @@ describe("ActivitiesPage", () => {
     await waitFor(() => expect(within(dialog).queryByRole("row", { name: /mapa\.png/ })).toBeNull());
     expect(sent("/board-install/storage/files/f1/delete")).toHaveLength(1);
     expect(within(dialog).getByRole("row", { name: /kanal\.png/ })).toBeTruthy();
+  });
+
+  describe("a package from a file", () => {
+    const uploads = `${base}/uploads`;
+    const zip = (size: number, name = "board.zip") => new File([new Uint8Array(size)], name, { type: "application/zip" });
+    const board = (version: string, permissions: string[] = []) => packaged({ id: "board", name: "Board", version, permissions });
+
+    /** An instance that takes packages: `offered` is what each one turns out to be, in turn. */
+    function instance(library: ReturnType<typeof installed>[], offered: ReturnType<typeof board>[]) {
+      const waiting = new Map<string, { offer: ReturnType<typeof board>; bytes: number; received: number }>();
+      let count = 0;
+      api.mockImplementation(async (path, { method, body } = {}) => {
+        if (path === base) return { activities: structuredClone(library), hosting: true, checkHours: 12 };
+        if (path === uploads) {
+          const upload = `up-${++count}`;
+          waiting.set(upload, { offer: offered[count - 1]!, bytes: (body as { bytes: number }).bytes, received: 0 });
+          return { upload, partBytes: 8 * 1024 * 1024 };
+        }
+        const [, upload = "", rest] = /^\/api\/cockpit\/activities\/uploads\/([^/]+)(?:\/(.+))?$/.exec(path) ?? [];
+        const held = waiting.get(upload);
+        if (!held) throw new CockpitApiError(404, "The backend responded with status 404.");
+        if (method === "DELETE") {
+          waiting.delete(upload);
+          return undefined;
+        }
+        if (method === "PUT") {
+          expect(Number(rest)).toBe(held.received);
+          held.received += (body as Blob).size;
+          return { received: held.received };
+        }
+        expect(held.received).toBe(held.bytes);
+        const current = library.find((entry) => entry.source === "file" && entry.manifest.id === held.offer.manifest.id);
+        if (rest === "review") return { ...held.offer, update: current?.install ?? null };
+        expect([rest, body]).toEqual(["install", { digest: held.offer.digest, update: current?.install ?? null }]);
+        waiting.delete(upload);
+        if (current) library[library.indexOf(current)] = installed(held.offer, current.install, true, { keepFiles: false });
+        else library.push(installed(held.offer, "board-install", true, { keepFiles: false }));
+        return held.offer;
+      });
+      return waiting;
+    }
+
+    it("is sent in parts, reviewed and installed, then updated by a newer one", async () => {
+      const library: ReturnType<typeof installed>[] = [];
+      const waiting = instance(library, [board("1.0.0"), board("1.1.0", ["media.gifs"])]);
+      const user = userEvent.setup();
+      render(<ActivitiesPage />);
+      await screen.findByText(/Nie zainstalowano jeszcze/);
+
+      await user.click(screen.getByRole("button", { name: "Dodaj aktywność" }));
+      const dialog = screen.getByRole("dialog");
+      await user.click(within(dialog).getByRole("tab", { name: "Plik" }));
+      const send = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Wyślij i przejrzyj" }) as HTMLButtonElement;
+      expect(send().disabled).toBe(true);
+      await user.upload(within(dialog).getByLabelText("Paczka aktywności (.zip)"), zip(2.5 * 1024 * 1024));
+      await user.click(send());
+
+      // No link to a repository or a release: there is none. The digest says which file it is.
+      const install = await within(dialog).findByRole("button", { name: "Zainstaluj i włącz" });
+      expect(within(dialog).queryByRole("link")).toBeNull();
+      expect(within(dialog).getByText("SHA-256").nextElementSibling?.textContent).toBe(board("1.0.0").digest.slice(0, 16));
+      expect(api.mock.calls.filter(([, options]) => options?.method === "PUT").map(([path]) => path)).toEqual([
+        `${uploads}/up-1/0`, `${uploads}/up-1/1048576`, `${uploads}/up-1/2097152`,
+      ]);
+      await user.click(install);
+      const added = await screen.findByRole("row", { name: /Board/ });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(within(added).getByText("Plik")).toBeTruthy();
+      expect(within(added).getByText("Tylko z pliku")).toBeTruthy();
+      expect(waiting.size).toBe(0);
+      // Nothing here has a repository to look at.
+      expect((screen.getByRole("button", { name: "Sprawdź aktualizacje" }) as HTMLButtonElement).disabled).toBe(true);
+
+      await user.click(within(added).getByRole("button", { name: "Akcje dla aktywności Board" }));
+      expect(screen.queryByRole("menuitem", { name: "Sprawdź aktualizację" })).toBeNull();
+      await user.click(screen.getByRole("menuitem", { name: "Aktualizuj z pliku" }));
+      const update = screen.getByRole("dialog", { name: "Aktualizacja aktywności Board z pliku" });
+      await user.upload(within(update).getByLabelText("Paczka aktywności (.zip)"), zip(10));
+      await user.click(send());
+      expect(await within(update).findByText("1.0.0 → 1.1.0")).toBeTruthy();
+      expect(within(update).getByText("Dodano")).toBeTruthy();
+      expect(sent("/uploads/up-2/review")).toEqual([{ update: "board-install" }]);
+      await user.click(within(update).getByRole("button", { name: "Aktualizuj" }));
+      await waitFor(() => expect(within(row("Board")).getByText("1.1.0")).toBeTruthy());
+      expect(screen.getByRole("alert").textContent).toBe("Zaktualizowano aktywność Board do wersji 1.1.0.");
+      expect(sessionStorage).toHaveLength(0);
+    });
+
+    it("is given up with the dialog that asked about it", async () => {
+      const waiting = instance([], [board("1.0.0")]);
+      const user = userEvent.setup();
+      render(<ActivitiesPage />);
+      await user.click(await screen.findByRole("button", { name: "Dodaj aktywność" }));
+      await user.click(screen.getByRole("tab", { name: "Plik" }));
+      await user.upload(screen.getByLabelText("Paczka aktywności (.zip)"), zip(10));
+      await user.click(screen.getByRole("button", { name: "Wyślij i przejrzyj" }));
+      await screen.findByRole("button", { name: "Zainstaluj i włącz" });
+      expect(waiting.size).toBe(1);
+
+      await user.click(screen.getByRole("button", { name: "Anuluj" }));
+      await waitFor(() => expect(waiting.size).toBe(0));
+      expect(sessionStorage).toHaveLength(0);
+    });
+
+    it("still waits when the owner comes back from confirming a second step", async () => {
+      const waiting = instance([installed(board("1.0.0"), "board-install")], [board("2.0.0")]);
+      const user = userEvent.setup();
+      const first = render(<ActivitiesPage />);
+      await user.click(await screen.findByRole("button", { name: "Dodaj aktywność" }));
+      await user.click(screen.getByRole("tab", { name: "Plik" }));
+      await user.upload(screen.getByLabelText("Paczka aktywności (.zip)"), zip(10));
+      await user.click(screen.getByRole("button", { name: "Wyślij i przejrzyj" }));
+      await screen.findByText("1.0.0 → 2.0.0");
+      // The page goes away for the sign-in page, and comes back loaded anew.
+      first.unmount();
+      expect(waiting.size).toBe(1);
+
+      render(<ActivitiesPage />);
+      const dialog = await screen.findByRole("dialog", { name: "Board" });
+      expect(within(dialog).getByText("1.0.0 → 2.0.0")).toBeTruthy();
+      await user.click(within(dialog).getByRole("button", { name: "Aktualizuj" }));
+      expect(await within(await screen.findByRole("row", { name: /Board/ })).findByText("2.0.0")).toBeTruthy();
+    });
+
+    it("leaves no copies on players' devices until the owner says so", async () => {
+      const library = [installed(board("1.0.0"), "board-install", true, { keepFiles: false })];
+      api.mockImplementation(async (path, options = {}) => {
+        if (path === base) return { activities: structuredClone(library), hosting: true, checkHours: 12 };
+        if (path === base + "/board-install/manage") {
+          library[0]!.keepFiles = (options.body as { action: string }).action === "keepFiles";
+          return { ok: true };
+        }
+        throw new CockpitApiError(500, "Unread");
+      });
+      const user = userEvent.setup();
+      render(<ActivitiesPage />);
+      await screen.findByRole("row", { name: /Board/ });
+      await user.click(screen.getByRole("button", { name: "Akcje dla aktywności Board" }));
+      await user.click(screen.getByRole("menuitem", { name: "Szczegóły" }));
+      const keep = within(screen.getByRole("dialog")).getByRole("switch", { name: "Zostawiaj pliki na urządzeniach graczy" });
+      expect(keep.getAttribute("aria-checked")).toBe("false");
+      await user.click(keep);
+      await waitFor(() => expect(keep.getAttribute("aria-checked")).toBe("true"));
+      expect(sent("/board-install/manage")).toEqual([{ action: "keepFiles" }]);
+    });
   });
 
   it("uninstalls from the row's menu only after the dialog confirms it", async () => {

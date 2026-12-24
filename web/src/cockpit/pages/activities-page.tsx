@@ -20,7 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "@stellarr/ui";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { CardTitleRow } from "../components/card-title-row";
 import { Icon } from "../components/icons/icon";
@@ -28,22 +28,32 @@ import { PageHeader } from "../components/page-header";
 import { t } from "../i18n";
 import { formatDayTime, formatMediumDate, formatShortDateTime, formatTime } from "../i18n/format";
 import { useCockpitResource } from "../lib/use-cockpit-resource";
-import { ActivityIcon, AddStep, DetailsStep, ReviewStep, UninstallStep } from "./activities/activity-dialog";
+import { ActivityIcon, AddStep, DetailsStep, ReviewStep, UninstallStep, UpdateStep } from "./activities/activity-dialog";
 import {
   activityApi,
   explain,
+  FROM_FILE,
   permissionShort,
   repositoryName,
   versionSince,
   type ActivityRelease,
   type InstalledActivity,
+  type PackageReview,
   type UpdateCheck,
 } from "./activities/library";
+import {
+  discardPackage,
+  installPackage,
+  rememberPackage,
+  reviewPackage,
+  takeWaitingPackage,
+} from "./activities/package-upload";
 
 /** What the dialog shows. Its content stays while the dialog fades out, so the step is kept apart from `open`. */
 type Flow =
   | { step: "add" }
-  | { step: "review"; release: ActivityRelease; current: InstalledActivity | null }
+  | { step: "update"; entry: InstalledActivity }
+  | { step: "review"; release: ActivityRelease | PackageReview; current: InstalledActivity | null }
   | { step: "details"; entry: InstalledActivity }
   | { step: "uninstall"; entry: InstalledActivity };
 
@@ -51,6 +61,13 @@ interface Notice {
   message: string;
   error: boolean;
 }
+
+/** The review of a package from a file, beside the installation it updates. */
+const packageFlow = (release: PackageReview, installed: readonly InstalledActivity[]): Flow => ({
+  step: "review",
+  release,
+  current: installed.find((entry) => entry.install === release.update) ?? null,
+});
 
 /**
  * How long a cell's text may run before it is cut, with the whole of it in its
@@ -75,6 +92,8 @@ function CheckedAt({ at }: { at: string }) {
 }
 
 interface UpdateCellProps {
+  /** It came from a file, so the server looks for nothing. */
+  fromFile: boolean;
   check: UpdateCheck | null;
   /** A look started from this page is under way. */
   checking: boolean;
@@ -84,7 +103,8 @@ interface UpdateCellProps {
 }
 
 /** What the server's last look at the repository found, kept since, or the look under way. */
-function UpdateCell({ check, checking, opening, onReview }: UpdateCellProps) {
+function UpdateCell({ fromFile, check, checking, opening, onReview }: UpdateCellProps) {
+  if (fromFile) return <span className="text-muted-foreground">{t("activities.update.byFile")}</span>;
   if (checking) {
     return (
       <span role="status" className="flex items-center gap-2 text-muted-foreground">
@@ -185,13 +205,15 @@ interface ActivityRowProps {
   onToggle: (enabled: boolean) => void;
   onCheck: () => void;
   onReview: () => void;
+  onUpdate: () => void;
   onDetails: () => void;
   onUninstall: () => void;
 }
 
 function ActivityRow(props: ActivityRowProps) {
-  const { entry, checking, opening, toggling, onToggle, onCheck, onReview, onDetails, onUninstall } = props;
+  const { entry, checking, opening, toggling, onToggle, onCheck, onReview, onUpdate, onDetails, onUninstall } = props;
   const { manifest } = entry;
+  const fromFile = entry.source === FROM_FILE;
   return (
     <TableRow>
       <TableCell>
@@ -216,18 +238,28 @@ function ActivityRow(props: ActivityRowProps) {
         <VersionCell entry={entry} />
       </TableCell>
       <TableCell>
-        <UpdateCell check={entry.check} checking={checking} opening={opening} onReview={onReview} />
+        <UpdateCell
+          fromFile={fromFile}
+          check={entry.check}
+          checking={checking}
+          opening={opening}
+          onReview={onReview}
+        />
       </TableCell>
       <TableCell>
-        <a
-          href={entry.source}
-          target="_blank"
-          rel="noreferrer"
-          title={entry.source}
-          className={cx(fit.narrow, "block truncate text-brand underline-offset-4 hover:underline")}
-        >
-          {repositoryName(entry.source)}
-        </a>
+        {fromFile ? (
+          <span className="text-muted-foreground">{t("activities.from.file")}</span>
+        ) : (
+          <a
+            href={entry.source}
+            target="_blank"
+            rel="noreferrer"
+            title={entry.source}
+            className={cx(fit.narrow, "block truncate text-brand underline-offset-4 hover:underline")}
+          >
+            {repositoryName(entry.source)}
+          </a>
+        )}
       </TableCell>
       <TableCell>
         <AccessCell entry={entry} />
@@ -254,9 +286,13 @@ function ActivityRow(props: ActivityRowProps) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={onDetails}>{t("activities.details")}</DropdownMenuItem>
-            <DropdownMenuItem disabled={checking} onSelect={onCheck}>
-              {t("activities.check")}
-            </DropdownMenuItem>
+            {fromFile ? (
+              <DropdownMenuItem onSelect={onUpdate}>{t("activities.file.update")}</DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem disabled={checking} onSelect={onCheck}>
+                {t("activities.check")}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem variant="destructive" onSelect={onUninstall}>
               {t("activities.uninstall")}
             </DropdownMenuItem>
@@ -276,10 +312,41 @@ export function ActivitiesPage() {
   const [toggling, setToggling] = useState<string | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
   const activities = data?.activities ?? [];
+  const checkable = activities.filter((entry) => entry.source !== FROM_FILE);
   const { open, flow } = dialog;
 
+  // A package may still wait from before the owner left to confirm a second step.
+  const returned = useRef(false);
+  useEffect(() => {
+    if (!data || returned.current) return;
+    returned.current = true;
+    const upload = takeWaitingPackage();
+    if (upload === null) return;
+    reviewPackage(upload).then(
+      (reviewed) => {
+        rememberPackage(upload);
+        setDialog({ open: true, flow: packageFlow(reviewed, data.activities) });
+      },
+      (cause: unknown) => setNotice({ message: explain(cause), error: true }),
+    );
+  }, [data]);
+
   const show = (next: Flow) => setDialog({ open: true, flow: next });
-  const close = () => setDialog((current) => ({ ...current, open: false }));
+  /** Closes the dialog; a package it was asking about is given up. */
+  const close = () => {
+    if (open && flow.step === "review" && "upload" in flow.release) {
+      takeWaitingPackage();
+      void discardPackage(flow.release.upload);
+    }
+    setDialog((current) => ({ ...current, open: false }));
+  };
+  /** The dialog goes on from `asked` to `next`, unless it was closed or opened anew since. */
+  const goOn = (asked: Flow, next: Flow) =>
+    setDialog((current) => (current.open && current.flow === asked ? { open: true, flow: next } : current));
+  const goOnWithPackage = (asked: Flow, reviewed: PackageReview) => {
+    rememberPackage(reviewed.upload);
+    goOn(asked, packageFlow(reviewed, activities));
+  };
   /** Closes the dialog a finished request belongs to, and no other opened since. */
   const closeAfter = (done: Flow) =>
     setDialog((current) => (current.flow === done ? { ...current, open: false } : current));
@@ -334,7 +401,7 @@ export function ActivitiesPage() {
   async function checkAll() {
     setNotice(null);
     setCheckingAll(true);
-    for (const entry of activities) {
+    for (const entry of checkable) {
       if (!(await check(entry))) break;
     }
     setCheckingAll(false);
@@ -355,7 +422,12 @@ export function ActivitiesPage() {
 
   async function install(reviewing: Extract<Flow, { step: "review" }>) {
     const { release, current } = reviewing;
-    await activityApi.install(release, current?.install);
+    if ("upload" in release) {
+      await installPackage(release);
+      takeWaitingPackage();
+    } else {
+      await activityApi.install(release, current?.install);
+    }
     const names = { name: release.manifest.name, version: release.manifest.version };
     setNotice({ message: current ? t("activities.updated", names) : t("activities.installed", names), error: false });
     closeAfter(reviewing);
@@ -376,7 +448,7 @@ export function ActivitiesPage() {
         description={t("activities.intro")}
         actions={
           <>
-            <Button variant="secondary" disabled={checkingAll || activities.length === 0} onClick={() => void checkAll()}>
+            <Button variant="secondary" disabled={checkingAll || checkable.length === 0} onClick={() => void checkAll()}>
               {checkingAll ? <Spinner /> : null}
               {t("activities.checkAll")}
             </Button>
@@ -444,6 +516,7 @@ export function ActivitiesPage() {
                       void check(entry);
                     }}
                     onReview={() => void review(entry)}
+                    onUpdate={() => show({ step: "update", entry })}
                     onDetails={() => show({ step: "details", entry })}
                     onUninstall={() => show({ step: "uninstall", entry })}
                   />
@@ -468,16 +541,12 @@ export function ActivitiesPage() {
         >
           {flow.step === "add" ? (
             <AddStep
-              // The review a closed dialog was waiting for must not open it again.
-              onReview={(release) =>
-                setDialog((current) =>
-                  current.open && current.flow === flow
-                    ? { open: true, flow: { step: "review", release, current: null } }
-                    : current,
-                )
-              }
+              onReview={(release) => goOn(flow, { step: "review", release, current: null })}
+              onPackage={(reviewed) => goOnWithPackage(flow, reviewed)}
               onCancel={close}
             />
+          ) : flow.step === "update" ? (
+            <UpdateStep entry={flow.entry} onPackage={(reviewed) => goOnWithPackage(flow, reviewed)} onCancel={close} />
           ) : flow.step === "review" ? (
             <ReviewStep
               release={flow.release}
@@ -486,7 +555,7 @@ export function ActivitiesPage() {
               onCancel={close}
             />
           ) : flow.step === "details" ? (
-            <DetailsStep entry={flow.entry} onClose={close} />
+            <DetailsStep entry={flow.entry} onChange={() => void refresh()} onClose={close} />
           ) : (
             <UninstallStep entry={flow.entry} onConfirm={() => uninstall(flow)} onCancel={close} />
           )}
