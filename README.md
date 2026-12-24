@@ -20,6 +20,7 @@
 
 <p>
   <a href="#try-it"><b>Try it</b></a> &nbsp;·&nbsp;
+  <a href="#install-the-client"><b>Download the app</b></a> &nbsp;·&nbsp;
   <a href="#built-for-game-night">Features</a> &nbsp;·&nbsp;
   <a href="#activities--bots-sdk">SDK</a> &nbsp;·&nbsp;
   <a href="#hosting-options">Hosting</a> &nbsp;·&nbsp;
@@ -51,12 +52,13 @@ Hop into voice, stream your game in 4K 60 fps without paying for Nitro, spam the
 
 ## Built for game night
 
-- Stream games and screens up to 4K 60 fps with stereo audio and mid-stream quality switching, talk in Opus up to 256 kb/s, and clean up noisy mics right in the browser with Speex, RNNoise, or GTCRN.
+- Stream games and screens up to 4K 60 fps with stereo audio and mid-stream quality switching, talk in Opus up to 256 kb/s, and clean up noisy mics on your own device with Speex, RNNoise, or GTCRN.
+- Join from the browser or from the [desktop app](#install-the-client) for Windows, macOS, and Linux, where push to talk can work while your game is in front.
 - Play activities together in a voice channel or open one solo, or build your own with the [Activity SDK](docs/sdk/getting-started.md). Add slash-command [bots](docs/admin/bots.md) and [incoming webhooks](docs/admin/webhooks.md) without giving them read access to your channels.
 - Run public and private channels with roles, threads, polls, and voice messages. Bring your own emojis, hit the server soundboard, or set a walk-on clip for when you join voice.
 - [Import from Discord](docs/admin/servers-and-features.md#import-from-discord) to copy selected public channels and message history into a new private Stellarr server. Copy attachments from the import report.
 - Make the app yours with dark and light themes, custom colors, and wallpapers. Share themes with friends as a file, or import a BetterDiscord theme.
-- Use the chat client and Cockpit in English, Polish, or German, and translate messages right inside the browser, offline and without character limits, starting with English and Polish.
+- Use the chat client and Cockpit in English, Polish, or German, and translate messages on your own device, offline and without character limits, starting with English and Polish.
 
 <br />
 
@@ -92,8 +94,8 @@ The built-in simulator runs a local multi-tab room so you can test multiplayer s
 
 ## Private by design
 
-- Your server stays on your machine with no cloud accounts, ads, quests, or subscriptions. Noise suppression and message translation run locally in your browser, and link previews are fetched by your server so friends' browsers never ping external sites (you can turn previews off too).
-- Flip on optional 1:1 end-to-end encryption for private DMs, file uploads, and voice or video calls, with a browser-generated recovery code for your key backup and safety codes for verifying contacts.
+- Your server stays on your machine with no cloud accounts, ads, quests, or subscriptions. Noise suppression and message translation run on your own device, and link previews are fetched by your server, so a preview never makes a friend's device ping the site (you can turn previews off too).
+- Flip on optional 1:1 end-to-end encryption for private DMs, file uploads, and voice or video calls, with a recovery code made on your device for your key backup and safety codes for verifying contacts.
 - Lock down accounts with passkeys, TOTP, email codes, or your own OIDC provider, and schedule automatic daily backups to disk or Cloudflare R2.
 
 ---
@@ -118,8 +120,8 @@ For a live backup, download a full archive from **Cockpit → Backups**. To copy
 
 ### Coming next
 
-- Dedicated desktop and mobile clients alongside the web app.
-- More languages for offline in-browser translation beyond English and Polish.
+- Dedicated mobile clients alongside the web and desktop apps.
+- More languages for offline translation beyond English and Polish.
 
 ---
 
@@ -169,7 +171,32 @@ The [quick start](docs/install/quick-start.md) also covers the installer's optio
 
 ## Install the client
 
-Open your instance over trusted HTTPS. After joining, choose **Install Stellarr** from the menu beneath the server list. Chrome and Edge offer an install dialog when available. In Safari on iPhone or iPad, choose **Share → Add to Home Screen**. On macOS, choose **File → Add to Dock**. The icon opens all your servers on that instance. For mentions and direct messages on a closed app, enable [Web Push](docs/admin/notifications.md).
+### Desktop app
+
+<div align="center">
+  <img src="website/src/images/readme/desktop-app.webp" alt="Stellarr Desktop with the general channel of a server called Friday Co-op open, where Jonas, Maya, Ola and Claire plan a game night." width="100%" />
+</div>
+
+<br />
+
+| System | Download |
+| --- | --- |
+| **Windows** 10 or later, 64-bit Intel or AMD | [Installer](https://stellarr.online/desktop-downloads/windows) or [portable ZIP](https://stellarr.online/desktop-downloads/windows-portable) |
+| **macOS** 13 or later, Apple silicon | [Disk image](https://stellarr.online/desktop-downloads/macos) |
+| **Linux**, 64-bit Intel or AMD, from Ubuntu 22.04 or Debian 12 on | [deb](https://stellarr.online/desktop-downloads/deb) for Debian and Ubuntu, [rpm](https://stellarr.online/desktop-downloads/rpm) for Fedora and openSUSE, [Arch package](https://stellarr.online/desktop-downloads/arch), or [AppImage](https://stellarr.online/desktop-downloads/appimage) |
+
+At the first start, enter your server's address, then sign in or use your invite. The server needs Stellarr 0.7.0 or later and an `https://` address. If its certificate is self-signed, the app first shows the fingerprint for you to compare.
+
+The files are not signed by a known publisher, so the system may stop the first start. Compare the file with `SHA256SUMS` from [its release](https://github.com/Arkazzae/Stellarr/releases?q=desktop-v), then:
+
+- **Windows:** when SmartScreen says **Windows protected your PC**, choose **More info**, then **Run anyway**.
+- **macOS:** choose **Done**, then **Open Anyway** in **System Settings → Privacy & Security**.
+
+From 0.2.0 on, the app updates itself; the deb, the rpm, and the Arch package ask for your administrator's password first. The [installation guide](desktop/packaging/README.md#install-a-release) has the commands for each Linux package, and the [comparison with the web client](desktop/docs/parity.md) lists what still differs.
+
+### In the browser
+
+On a phone, or if you prefer the browser, open your instance over trusted HTTPS. After joining, choose **Install Stellarr** from the menu beneath the server list. Chrome and Edge offer an install dialog when available. In Safari on iPhone or iPad, choose **Share → Add to Home Screen**. On macOS, choose **File → Add to Dock**. The icon opens all your servers on that instance. For mentions and direct messages on a closed app, enable [Web Push](docs/admin/notifications.md).
 
 ---
 
