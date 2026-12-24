@@ -73,6 +73,11 @@ impl Mode {
     }
 }
 
+/// How long the window is left before [Probe] counts: the first frames and
+/// the stage's start are not idle. macOS wakes every app that starts about a
+/// hundred times a second for up to 11 s, one with an empty window as well.
+const SETTLED: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 15 } else { 3 });
+
 /// What a window costs while nobody touches it: unfocused, then focused,
 /// then hidden, each for `STELLARR_IDLE_SECONDS` (20 by default).
 struct Probe {
@@ -894,7 +899,7 @@ impl State {
             pacing,
             traffic: stage_bench::traffic()
                 .filter(|_| mode == Mode::Idle && stage_bench)
-                .map(|every| (every, Instant::now() + Duration::from_secs(3), 0)),
+                .map(|every| (every, Instant::now() + SETTLED, 0)),
             recovery: None,
             focused: None,
             holding: None,
@@ -2247,8 +2252,7 @@ impl State {
             events.set_control_flow(ControlFlow::WaitUntil(at));
         }
         let (frames, stage) = (self.main.frames, self.popout.as_ref().map(|w| w.frames));
-        // The first frames and the stage's start are not idle.
-        let settled = self.start + Duration::from_secs(3);
+        let settled = self.start + SETTLED;
         if self.probe.is_none() && Instant::now() < settled {
             let at = match events.control_flow() {
                 ControlFlow::WaitUntil(at) => at.min(settled),
