@@ -230,14 +230,16 @@ export function ChannelsPane({
         </div>
         <div className="sec-row ss-foot">
           <span className="ss-foot-note">{supported ? t("srv.channels.note") : null}</span>
-          <Button type="button" variant="secondary" size="sm" disabled={!sectionsSupported} onClick={onAddSection}>
-            <Icon name="plus" size={15} />
-            {t("srv.channels.newSection")}
-          </Button>
-          <Button type="button" variant="secondary" size="sm" disabled={!supported} onClick={onAdd}>
-            <Icon name="plus" size={15} />
-            {t("srv.channels.newChannel")}
-          </Button>
+          <span className="ss-foot-acts">
+            <Button type="button" variant="secondary" size="sm" disabled={!sectionsSupported} onClick={onAddSection}>
+              <Icon name="plus" size={15} />
+              {t("srv.channels.newSection")}
+            </Button>
+            <Button type="button" variant="secondary" size="sm" disabled={!supported} onClick={onAdd}>
+              <Icon name="plus" size={15} />
+              {t("srv.channels.newChannel")}
+            </Button>
+          </span>
         </div>
       </SettingsSection>
     </>

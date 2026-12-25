@@ -17,7 +17,7 @@ export function ChannelPicker({ label, channels, selected, onChange, disabled = 
   if (channels.length === 0) return <p className="set-note">{t("srv.bots.noChannels")}</p>;
 
   return (
-    <div role="group" aria-label={label}>
+    <div className="ss-picks" role="group" aria-label={label}>
       {channels.map((channel) => (
         <label className="sec-row" key={channel.id}>
           <input

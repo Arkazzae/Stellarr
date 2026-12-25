@@ -45,27 +45,36 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
   const chosen = (selected: ReadonlySet<string>) =>
     channels.filter((channel) => selected.has(channel.id)).map((channel) => channel.id);
   const same = sameParty(app.author, app.operator);
-  // It closes the last list of channels, whichever that is.
+  // It closes the last list of channels, whichever that is. With two lists the
+  // first is out of sight by then, so it says how many were chosen in each.
   const foot = (
     <div className="sec-row ss-foot">
-      <span className="ss-foot-note">{none ? t("srv.bots.review.needsChannel") : null}</span>
-      <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onCancel}>
-        {t("common.cancel")}
-      </Button>
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        disabled={busy || none}
-        onClick={() =>
-          onInstall({
-            ...(answers ? { channelIds: chosen(answering) } : {}),
-            ...(posts ? { messageChannelIds: chosen(posting) } : {}),
-          })
-        }
-      >
-        {t("srv.bots.install")}
-      </Button>
+      <span className="ss-foot-note">
+        {none
+          ? t("srv.bots.review.needsChannel")
+          : answers && posts
+            ? t("srv.bots.review.chosen", { commands: chosen(answering).length, messages: chosen(posting).length })
+            : null}
+      </span>
+      <span className="ss-foot-acts">
+        <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onCancel}>
+          {t("common.cancel")}
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={busy || none}
+          onClick={() =>
+            onInstall({
+              ...(answers ? { channelIds: chosen(answering) } : {}),
+              ...(posts ? { messageChannelIds: chosen(posting) } : {}),
+            })
+          }
+        >
+          {t("srv.bots.install")}
+        </Button>
+      </span>
     </div>
   );
 
