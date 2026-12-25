@@ -321,7 +321,11 @@ impl ChatScene {
     }
     /// The second line of the row, and whether it says that nobody hears you.
     fn account_state(&self) -> (&str, bool) {
-        if self.voice.as_ref().is_some_and(|v| v.connected && v.muted) {
+        if self
+            .voice
+            .as_ref()
+            .is_some_and(|v| v.connected && v.silent())
+        {
             return (web!("shell.micOff"), true);
         }
         // The web says nothing here of the connection.

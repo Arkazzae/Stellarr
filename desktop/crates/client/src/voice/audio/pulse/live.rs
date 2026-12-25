@@ -207,7 +207,7 @@ impl Call {
     }
     fn turn(&mut self) {
         let muted = self.routes.selected[0].is_none();
-        self.devices.update(muted, false, true).unwrap();
+        self.devices.update(muted, false, true);
         self.changes.extend(self.devices.changes());
         let now = Instant::now();
         if let Some(speaker) = self.devices.speaker() {
@@ -498,6 +498,35 @@ fn a_device_that_goes_in_a_call_gives_way_to_the_systems() {
         assert!(told.contains(&line), "{line}");
     }
     assert!(!told.to_lowercase().contains("planted"));
+}
+
+#[test]
+#[ignore = "needs a sound server: tools/sound-server-test.sh"]
+fn a_call_with_no_microphone_plays_and_takes_the_one_plugged_in() {
+    if !plugged().unwrap().names[0].is_empty() {
+        return println!("this machine has a microphone of its own");
+    }
+    let _speaker = Made::speaker("plays", "Plays");
+    make_default("plays");
+    let told = |change| (DeviceKind::Microphone, change);
+    // The chosen one is not there, and then no other is either.
+    let mut call = Call::on(Some("elsewhere"), None);
+    call.goes_on("the word of it", |call| call.devices.speechless());
+    let without = [Fallback::Switched, Fallback::Unavailable].map(told);
+    assert_eq!(call.changes, without);
+    assert!(call.heard_at(["plays"])[0] > LOUD);
+    // However long there is none, that is said once.
+    call.during(|| std::thread::sleep(Duration::from_secs(4)));
+    assert_eq!(call.changes, without);
+    let _microphone = call.during(|| {
+        let made = Made::microphone("plugged_in", "Plugged in", "plays");
+        pactl(&["set-default-source", "plugged_in"]);
+        made
+    });
+    call.goes_on("the microphone", |call| !call.devices.speechless());
+    assert!(call.hears() > LOUD);
+    println!("without, then with one: {:?}", call.changes);
+    assert_eq!(call.changes[2..], [told(Fallback::Back)]);
 }
 
 #[test]

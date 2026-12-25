@@ -1,6 +1,6 @@
 //! The microphone a call begins with, against a hub on loopback.
 use super::{
-    reseat::{against, answer, away, no_keys, quiet, repaired, room, say, settled},
+    reseat::{Ws, against, answer, away, no_keys, quiet, repaired, room, say, settled},
     *,
 };
 use audio::stand_in::{self, held, lacks, opened};
@@ -34,12 +34,40 @@ async fn the_microphone_opens_before_the_seat_and_goes_nowhere_without_one() {
     .await
 }
 
+/// Gives a call that begins its seat, and returns how it says it stands.
+async fn seated(ws: &mut Ws, direct: bool) -> Value {
+    say(ws, json!({"type":"ready"})).await;
+    if !direct {
+        answer(ws, "GetRtcClock", json!(board::now_ms())).await;
+    }
+    let seat = answer(ws, "JoinVoice", Value::Null).await;
+    assert_eq!(seat, if direct { "dm" } else { "room" });
+    let session = json!({"sessionId":"sid"});
+    answer(ws, "OpenMediaSession", session).await;
+    let state = stands(ws).await;
+    let offer = answer(ws, "SendMediaSignal", Value::Null).await;
+    assert_eq!(offer["kind"], "offer");
+    state
+}
+async fn stands(ws: &mut Ws) -> Value {
+    let state = answer(ws, "SendVoiceSignal", Value::Null).await;
+    serde_json::from_str(state["payload"].as_str().unwrap()).unwrap()
+}
+fn microphone(change: Fallback) -> impl Fn(&Update) -> bool {
+    move |u| matches!(u, Update::Device(1, DeviceKind::Microphone, now) if *now == change)
+}
+
+/// None plugged in, one the system keeps to itself, and one that is asked for
+/// and not answered, as while the system asks the person.
 #[tokio::test]
-async fn without_a_microphone_a_call_takes_no_seat_and_says_why() {
-    use problem::Kind;
+async fn without_a_microphone_a_call_takes_its_seat_and_is_heard_once_there_is_one() {
     type Joins = fn(&mut Controller);
     for join in [room as Joins, dial] {
-        for (why, said) in [(Failure::Unavailable, DEVICE), (Failure::Denied, DENIED)] {
+        for (why, told) in [
+            (Failure::Unavailable, Fallback::Unavailable),
+            (Failure::Denied, Fallback::Denied),
+            (Failure::Late, Fallback::Late),
+        ] {
             let start = |ui: &mut Controller| {
                 lacks(Some(why));
                 join(ui)
@@ -47,30 +75,52 @@ async fn without_a_microphone_a_call_takes_no_seat_and_says_why() {
             against(start, no_keys, |mut call, _ends, _| async move {
                 let direct = call.ui.direct().is_some();
                 let mut ws = call.greet().await;
-                say(&mut ws, json!({"type":"ready"})).await;
-                assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
-                assert_eq!(call.ended().await, said);
-                call.stays_away().await;
-                call.ui.update(Update::Failed(1, said));
+                // The others are told that nobody is heard here.
+                assert_eq!(seated(&mut ws, direct).await["muted"], true);
+                call.until(microphone(told)).await;
                 let problem = call.ui.problem.clone().unwrap();
-                assert!(problem.kind == Kind::Mic && problem.seat.is_some());
+                assert!(problem.lacking() && problem.seat.is_none(), "{why:?}");
                 assert_eq!(problem.denied(), why == Failure::Denied);
-                assert!(call.ui.current.is_none() && call.ui.lost().is_some());
-                // Tried again once there is one, it is the same call.
+                assert!(call.ui.current.is_some() && !call.ui.muted && call.ui.silent());
+                // Plugged in, allowed or answered, it is this call's, and only
+                // then do the others hear that somebody speaks.
                 lacks(None);
-                call.ui.rejoin();
-                let mut ws = call.greet().await;
-                say(&mut ws, json!({"type":"ready"})).await;
-                if !direct {
-                    answer(&mut ws, "GetRtcClock", json!(board::now_ms())).await;
-                }
-                let seat = answer(&mut ws, "JoinVoice", Value::Null).await;
-                assert_eq!(seat, if direct { "dm" } else { "room" });
+                assert_eq!(stands(&mut ws).await["muted"], false);
                 assert_eq!((opened(), held()), (1, 1));
+                call.until(microphone(Fallback::Back)).await;
+                assert!(call.ui.problem.is_none() && !call.ui.silent());
             })
             .await
         }
     }
+}
+
+#[tokio::test]
+async fn a_microphone_plugged_in_opens_for_nobody_who_is_muted() {
+    let start = |ui: &mut Controller| {
+        lacks(Some(Failure::Unavailable));
+        room(ui)
+    };
+    against(start, no_keys, |mut call, _ends, _| async move {
+        let mut ws = call.greet().await;
+        assert_eq!(seated(&mut ws, false).await["muted"], true);
+        call.until(microphone(Fallback::Unavailable)).await;
+        call.ui.mute();
+        assert!(call.ui.problem.is_none());
+        // A session's first change also says which pictures it wants.
+        let wants = answer(&mut ws, "SendMediaSignal", Value::Null).await;
+        assert_eq!(wants["kind"], "subscriptions");
+        assert_eq!(stands(&mut ws).await["muted"], true);
+        lacks(None);
+        // Longer than the call waits before it tries again by itself.
+        let next = timeout(Duration::from_millis(1_500), ws.next()).await;
+        assert!(next.is_err(), "{next:?}");
+        assert_eq!(opened(), 0);
+        call.ui.mute();
+        assert_eq!(stands(&mut ws).await["muted"], false);
+        assert_eq!(held(), 1);
+    })
+    .await
 }
 
 #[tokio::test]
@@ -83,13 +133,7 @@ async fn a_microphone_lost_in_a_call_costs_no_seat_however_it_is_repaired() {
         lacks(Some(Failure::Unavailable));
         call.ui.mute();
         call.ui.mute();
-        let gone = |u: &Update| {
-            matches!(
-                u,
-                Update::Device(1, DeviceKind::Microphone, Fallback::Unavailable)
-            )
-        };
-        call.until(gone).await;
+        call.until(microphone(Fallback::Unavailable)).await;
         assert_eq!(held(), 0);
         // A new connection to the hub takes the seat again without one.
         drop(ws);
@@ -98,7 +142,7 @@ async fn a_microphone_lost_in_a_call_costs_no_seat_however_it_is_repaired() {
         say(&mut ws, json!({"type":"ready"})).await;
         answer(&mut ws, "GetRtcClock", json!(board::now_ms())).await;
         assert_eq!(answer(&mut ws, "JoinVoice", Value::Null).await, "room");
-        assert_eq!(settled(&mut ws, "room").await["muted"], false);
+        assert_eq!(settled(&mut ws, "room").await["muted"], true);
         call.until(away(false)).await;
         // So does the notice's Reconnect, which leaves the mute alone too.
         call.ui.mute();
@@ -113,18 +157,8 @@ async fn a_microphone_lost_in_a_call_costs_no_seat_however_it_is_repaired() {
         // Plugged in again, it opens for whoever unmutes.
         lacks(None);
         call.ui.mute();
-        let state = answer(&mut ws, "SendVoiceSignal", Value::Null).await;
-        assert!(
-            state["payload"]
-                .as_str()
-                .unwrap()
-                .contains(r#""muted":false"#)
-        );
-        let end = Instant::now() + Duration::from_secs(5);
-        while held() == 0 {
-            assert!(Instant::now() < end);
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        assert_eq!(stands(&mut ws).await["muted"], false);
+        assert_eq!(held(), 1);
     })
     .await
 }

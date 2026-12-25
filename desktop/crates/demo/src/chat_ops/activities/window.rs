@@ -816,7 +816,7 @@ impl ChatScene {
         match t {
             Target::Mic => {
                 if let Some(v) = &mut self.voice {
-                    v.mute()
+                    v.press_microphone()
                 }
             }
             Target::Headphones => {
@@ -988,7 +988,7 @@ impl ChatScene {
         bar: bool,
     ) {
         let call = self.voice.as_ref();
-        let muted = call.is_some_and(|v| v.muted);
+        let muted = call.is_some_and(|v| v.silent());
         let deaf = call.is_some_and(|v| v.deaf);
         let (name, size) = match t {
             Target::Minimize => ("minimize", 16),

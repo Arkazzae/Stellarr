@@ -21,12 +21,12 @@ mod source;
 mod strip;
 pub mod tap;
 use super::{
-    DENIED, DEVICE, ResultWire,
+    DEVICE, ResultWire,
     devices::{DeviceKind, Fallback},
     link::Quality,
     media::{
         jitter::{Jitter, Stereo},
-        route::{Failure, Route},
+        route::Route,
     },
 };
 use opener::{Answer, Ask, Opened, Request};
@@ -64,9 +64,6 @@ pub(super) struct Devices {
     /// call's own switch, which the choices catch up with after.
     chosen: [Option<String>; 2],
     input_epoch: u64,
-    /// Whether the call has asked for its devices yet: only the first
-    /// microphone it opens is the join's, which no microphone at all ends.
-    started: bool,
     changes: Vec<(DeviceKind, Fallback)>,
     /// Where the device thread answers the opens asked of it.
     answer: Sender<Answer<Opened>>,
@@ -87,7 +84,6 @@ impl Default for Devices {
             microphone: side::Side::new(Route::microphone(None).exclusive(port::one_at_a_time)),
             chosen: Default::default(),
             input_epoch: 0,
-            started: false,
             changes: vec![],
             answer,
             answers,
@@ -110,24 +106,79 @@ fn asking(answer: &Sender<Answer<Opened>>, input: bool) -> impl FnMut(Request) +
     }
 }
 /// Stands in for the devices of the calls on a test's own thread: the test
-/// speaks into every microphone they open, or lets none open, and no speaker
-/// opens, neither theirs nor the one beside them.
+/// speaks into every microphone they open, or lets none open, and hears the
+/// speaker it gives them. Without one they go on waiting for it, and the one
+/// beside them never opens.
 #[cfg(test)]
 pub(super) mod stand_in {
     use super::*;
+    use crate::voice::media::route::Failure;
     use std::cell::{Cell, RefCell};
+    /// An open that waits, and where its answer goes.
+    type Waits = (u64, opener::Signs, Sender<Answer<Opened>>);
+    /// The speaker a test gives the calls.
+    enum Speaker {
+        Missing,
+        /// What the open one is given to play, once it is, and until when
+        /// that was taken.
+        There(Option<(ring::Reader, Instant)>),
+    }
     thread_local! {
         static MICROPHONES: RefCell<Option<Vec<ring::Writer>>> = const { RefCell::new(None) };
         static LACKS: Cell<Option<Failure>> = const { Cell::new(None) };
+        static WAITS: RefCell<Vec<Waits>> = const { RefCell::new(vec![]) };
+        static SPEAKER: RefCell<Option<Speaker>> = const { RefCell::new(None) };
     }
     /// Takes the devices' place from here on, with no microphone open.
     pub fn install() {
         MICROPHONES.set(Some(vec![]));
-        LACKS.set(None)
+        LACKS.set(None);
+        WAITS.take();
+        SPEAKER.set(None)
     }
-    /// From here on no microphone opens, for this reason, or each does again.
+    /// From here on no microphone opens, for this reason, or each does again,
+    /// the ones still waited for with them.
     pub fn lacks(why: Option<Failure>) {
-        LACKS.set(why)
+        LACKS.set(why);
+        if why != Some(Failure::Late) {
+            for waits in WAITS.take() {
+                settle(waits, why)
+            }
+        }
+    }
+    fn settle((ticket, signs, answer): Waits, why: Option<Failure>) {
+        let denied = why == Some(Failure::Denied);
+        signs.denied.store(denied, Ordering::Release);
+        let opened = why.is_none().then(|| {
+            let (into, ring) = ring::ring(48_000);
+            MICROPHONES.with_borrow_mut(|open| open.get_or_insert_default().push(into));
+            Opened::Microphone(source::Source::spoken(ring))
+        });
+        let _ = answer.send(Answer::Opened {
+            input: true,
+            ticket,
+            opened,
+        });
+    }
+    /// From here on a speaker opens, or none does.
+    pub fn speaker(there: bool) {
+        SPEAKER.set(Some(match there {
+            true => Speaker::There(None),
+            false => Speaker::Missing,
+        }))
+    }
+    /// What the open speaker played since last asked, left and right in turn,
+    /// at the pace a device would.
+    pub fn played() -> Vec<f32> {
+        let mut out = vec![];
+        SPEAKER.with_borrow_mut(|speaker| {
+            if let Some(Speaker::There(Some((ring, until)))) = speaker {
+                let ms = until.elapsed().as_millis() as usize;
+                *until += Duration::from_millis(ms as u64);
+                ring.read(ms * 48 * 2, |sample| out.push(sample));
+            }
+        });
+        out
     }
     pub(super) fn installed() -> bool {
         MICROPHONES.with_borrow(Option::is_some)
@@ -159,20 +210,30 @@ pub(super) mod stand_in {
         })
     }
     pub(super) fn open(ask: &Ask, answer: &Sender<Answer<Opened>>) {
-        let lacks = LACKS.get();
-        if lacks == Some(Failure::Denied) {
-            ask.request.signs.denied.store(true, Ordering::Release);
+        let ticket = ask.request.ticket;
+        if ask.input {
+            let waits = (ticket, ask.request.signs.clone(), answer.clone());
+            return match LACKS.get() {
+                Some(Failure::Late) => WAITS.with_borrow_mut(|all| all.push(waits)),
+                why => settle(waits, why),
+            };
         }
-        let opened = (ask.input && lacks.is_none()).then(|| {
-            let (into, ring) = ring::ring(48_000);
-            MICROPHONES.with_borrow_mut(|open| open.get_or_insert_default().push(into));
-            Opened::Microphone(source::Source::spoken(ring))
-        });
-        let _ = answer.send(Answer::Opened {
-            input: ask.input,
-            ticket: ask.request.ticket,
-            opened,
-        });
+        SPEAKER.with_borrow_mut(|speaker| {
+            let opened = match speaker {
+                None => return,
+                Some(Speaker::Missing) => None,
+                Some(Speaker::There(played)) => {
+                    let (sink, from) = sink::Sink::testing();
+                    *played = Some((from, Instant::now()));
+                    Some(Opened::Speaker(sink))
+                }
+            };
+            let _ = answer.send(Answer::Opened {
+                input: false,
+                ticket,
+                opened,
+            });
+        })
     }
 }
 /// Moves a side to the person's choice. A choice the call has already made
@@ -223,15 +284,11 @@ impl Devices {
     /// unless `closed`, whether or not the seat hears. A deafened one keeps
     /// the speaker only while a call sound plays, as the web's sounds ignore
     /// deafening. A device that fails gives way or is retried while the call
-    /// goes on; only a join with no microphone at all, or with one the system
-    /// refuses, ends there, as on the web.
-    /// Opens are made on the device thread, and what it answered since is
-    /// taken first.
-    pub fn update(&mut self, closed: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
+    /// goes on, with none if need be. Opens are made on the device thread, and
+    /// what it answered since is taken first.
+    pub fn update(&mut self, closed: bool, deaf: bool, sounding: bool) {
         let now = Instant::now();
-        let joining = !std::mem::replace(&mut self.started, true);
         let (mut changes, mut speaker_changes) = (vec![], vec![]);
-        let mut ended = None;
         let answer = &self.answer;
         while let Ok(told) = self.answers.try_recv() {
             match told {
@@ -242,10 +299,8 @@ impl Devices {
                 } => {
                     let source = opened.and_then(Opened::microphone);
                     let mut ask = asking(answer, true);
-                    let failure =
-                        self.microphone
-                            .opened(ticket, source, now, &mut ask, &mut changes);
-                    ended = ended.or(failure);
+                    self.microphone
+                        .opened(ticket, source, now, &mut ask, &mut changes);
                 }
                 Answer::Opened { ticket, opened, .. } => {
                     let sink = opened.and_then(Opened::speaker);
@@ -288,21 +343,15 @@ impl Devices {
             }
         } else {
             self.speaker
-                .keep(false, now, &mut asking(answer, false), &mut changes);
+                .keep(now, &mut asking(answer, false), &mut changes);
             self.changes
                 .extend(changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
         }
         if !closed {
             let mut ask = asking(answer, true);
-            let failure = self.microphone.keep(joining, now, &mut ask, &mut changes);
-            ended = ended.or(failure);
+            self.microphone.keep(now, &mut ask, &mut changes);
             self.changes
                 .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
-        }
-        match ended {
-            None => Ok(()),
-            Some(Failure::Unavailable) => Err(DEVICE),
-            Some(Failure::Denied) => Err(DENIED),
         }
     }
     /// What the call did about its devices since last asked.
@@ -317,6 +366,11 @@ impl Devices {
     /// The open speaker, which the mixer keeps fed.
     pub fn speaker(&mut self) -> Option<&mut sink::Sink> {
         self.speaker.stream.as_mut()
+    }
+    /// Whether the call was told that it has no microphone, and none has
+    /// opened since: nobody hears this side.
+    pub fn speechless(&self) -> bool {
+        self.microphone.route.problem().is_some()
     }
     /// What the open microphone has recorded, for the encoder.
     pub fn microphone(&mut self) -> Option<&mut ring::Reader> {
@@ -1022,6 +1076,21 @@ fn packet(seq: u64, arrival: Instant, payload: Vec<u8>) -> Packet {
         time: seq * N as u64,
         arrival,
         payload,
+    }
+}
+#[test]
+fn only_a_refusal_by_the_system_counts_as_one() {
+    // What Windows, then ALSA say of a microphone they keep from the app.
+    for (why, refusal) in [
+        ("Access is denied. (0x80070005)", true),
+        ("snd_pcm_open: Permission denied (13)", true),
+        ("there is none", false),
+        ("The requested device is no longer available.", false),
+        ("Device or resource busy (16)", false),
+    ] {
+        let denied = Flag::default();
+        assert_eq!(failing(&denied)(why), why);
+        assert_eq!(denied.load(Ordering::Acquire), refusal, "{why}");
     }
 }
 #[test]

@@ -233,8 +233,8 @@ pub struct Controller {
     chime: Option<audio::memo::Playback>,
     /// What last went wrong, until the next join or a retry clears it.
     pub problem: Option<problem::Problem>,
-    /// Why no microphone opens for the call, for as long as none does.
-    silent: Option<&'static str>,
+    /// The microphone and the speaker, where the call goes without.
+    lacks: [Option<devices::Lack>; 2],
     /// The current seat's media link.
     link: link::Link,
     /// What the log gets of the calls.
@@ -335,7 +335,7 @@ fn fresh_controller(
             fx_seq: 0,
             chime: None,
             problem: None,
-            silent: None,
+            lacks: [None; 2],
             link: Default::default(),
             told: Default::default(),
             unsteady: false,
@@ -600,7 +600,7 @@ impl Controller {
     }
     fn reset(&mut self, room: Option<usize>) {
         self.end_checks();
-        (self.problem, self.silent) = (None, None);
+        (self.problem, self.lacks) = (None, [None; 2]);
         for permit in [self.capture.take(), self.sharing.take()]
             .into_iter()
             .flatten()
@@ -660,7 +660,7 @@ impl Controller {
     }
     /// Push to talk lets the microphone through: its key is down.
     pub fn talking(&self) -> bool {
-        self.routes.ptt && self.held && !self.muted
+        self.routes.ptt && self.held && !self.silent()
     }
     /// The talk key as a seat or a mode starts with it.
     fn release_key(&mut self) {
@@ -684,15 +684,20 @@ impl Controller {
             self.send();
         }
     }
-    /// The microphone's button. In push to talk it is the mute as well, and
-    /// the key opens nothing while it is on. Like the sound's it answers
-    /// from the moment you join, as on the web, and the call comes up with
-    /// what was chosen.
+    /// The microphone's mute, in push to talk as well, where the key opens
+    /// nothing while it is on. Like the sound's it answers from the moment you
+    /// join, as on the web, and the call comes up with what was chosen.
     pub fn mute(&mut self) {
         if self.current.is_some() {
             self.routes.input_epoch += 1;
             self.muted = !self.muted;
-            self.sound(if self.muted { Fx::Mute } else { Fx::Unmute });
+            if self.muted {
+                self.hush(DeviceKind::Microphone);
+                self.sound(Fx::Mute);
+            } else if self.without_mic().is_none() {
+                // Without one you are heard, and it sounds, once one opens.
+                self.sound(Fx::Unmute);
+            }
             self.send();
         }
     }
@@ -702,6 +707,9 @@ impl Controller {
         if self.current.is_some() {
             self.deaf = !self.deaf;
             self.playing.clear();
+            if self.deaf {
+                self.hush(DeviceKind::Speaker);
+            }
             self.sound(if self.deaf { Fx::Mute } else { Fx::Unmute });
             self.send();
         }
@@ -1511,26 +1519,26 @@ fn newest(target: &Target, settings: &Receiver) -> Target {
         .unwrap_or_else(|| target.clone())
 }
 /// Opens the microphone of a call that is about to begin, before anybody
-/// sees it, as the web does (webrtc.ts `openMicrophone`): without one there is
-/// no seat. A call muted meanwhile begins without it.
-async fn microphone(target: &Target, settings: &Receiver) -> ResultWire<audio::Devices> {
+/// sees it, as the web does (webrtc.ts `openMicrophone`). A call muted
+/// meanwhile begins without it, and so does one whose microphone does not
+/// open, or not soon: the person is told, hears the others, and is heard once
+/// it does.
+async fn microphone(
+    target: &Target,
+    settings: &Receiver,
+    out: &outbox::Outbox,
+) -> ResultWire<audio::Devices> {
     let mut devices = audio::Devices::default();
-    let open = async {
-        loop {
-            let now = newest(target, settings);
-            devices.route(&now.routes);
-            devices.update(now.muted, true, false)?;
-            if now.muted || devices.microphone().is_some() {
-                return Ok::<_, &str>(());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+    loop {
+        let now = newest(target, settings);
+        devices.route(&now.routes);
+        peer::keep_devices(&mut devices, &now, false, false, out).await;
+        if now.muted || devices.microphone().is_some() || devices.speechless() {
+            return Ok(devices);
         }
-    };
-    timeout(OPENING, open).await.map_err(|_| DEVICE)??;
-    Ok(devices)
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
-/// How long the system has to open a microphone.
-const OPENING: Duration = Duration::from_secs(10);
 async fn join(
     api: &Api,
     target: &Target,
@@ -1590,7 +1598,7 @@ async fn join(
         }
         let opening = |waits| out.emit(Event::Voice(Update::Opening(target.generation, waits)));
         opening(true).await;
-        let devices = link.decided(microphone(target, settings)).await?;
+        let devices = link.decided(microphone(target, settings, out)).await?;
         opening(false).await;
         if !target.direct {
             link.board.apply(&target.board, target.deaf);
@@ -1636,9 +1644,9 @@ async fn join(
         link.simulcast = opened["cameraSimulcast"] == true;
         link.directory.joined = false;
         let ready = Ready {
+            muted: newest(target, settings).muted || devices.speechless(),
             devices,
             crypto,
-            muted: newest(target, settings).muted,
         };
         link.state(ready.muted, [None; 2], None).await?;
         link.seated();

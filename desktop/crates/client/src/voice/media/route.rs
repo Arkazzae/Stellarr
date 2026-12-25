@@ -1,10 +1,11 @@
 //! Which microphone or speaker a call uses, and what happens when one fails,
-//! as the web decides it. A saved device that is not there at join is tried
-//! once more on the system's route and forgotten; a refusal is not, since
-//! asking again cannot undo it. A device lost during the call gives way to the
-//! system's and the call goes on; when nothing opens, the call carries on
-//! without it and keeps trying. Plugging devices in or out reopens the system's
-//! route, whose endpoint may have moved under the same name.
+//! as the web decides it. A saved device that is not there is tried once more
+//! on the system's route and forgotten, as the call begins as well as during
+//! it. When nothing opens, or the system refuses, the call carries on without
+//! it and keeps trying: that never ends a call nor keeps anybody out of one. A
+//! refusal is no word on the device, so the choice stands. Plugging devices in
+//! or out reopens the system's route, whose endpoint may have moved under the
+//! same name.
 //!
 //! What a call is on goes on until what replaces it is open, and a microphone
 //! that will not open leaves the call on the one before it. Where one stream
@@ -33,6 +34,8 @@ pub(in crate::voice) enum Failure {
     Unavailable,
     /// The system refused access.
     Denied,
+    /// Not open yet: the system takes its time, or asks the person first.
+    Late,
 }
 
 /// What the person is told.
@@ -43,10 +46,8 @@ pub(in crate::voice) enum Notice {
     /// The named device went away during the call; the system's took its place.
     Lost(String),
     /// Nothing opens; the call goes on without it and keeps trying.
-    Unavailable,
-    /// The system refused access; nothing is tried until the person chooses.
-    Denied,
-    /// A device opens again after `Unavailable` or `Denied`.
+    Trouble(Failure),
+    /// A device opens after `Trouble`.
     Back,
     /// The device `tried` would not open: the call is on `device` as before,
     /// which is the choice again.
@@ -73,8 +74,6 @@ pub(in crate::voice) struct Step {
     /// The saved choice is gone: save the system's route instead.
     pub forget: bool,
     pub notice: Option<Notice>,
-    /// The join cannot go on.
-    pub abort: Option<Failure>,
 }
 
 /// An open device.
@@ -98,14 +97,12 @@ enum State {
     Idle,
     Opening {
         device: Option<String>,
-        joining: bool,
         before: Before,
     },
     Open(Held),
     Waiting {
         until: Instant,
     },
-    Refused,
 }
 /// Whether two names may stand for one device that a single stream has to
 /// itself, none being the system's.
@@ -113,8 +110,8 @@ pub(in crate::voice) type Clash = fn(Option<&str>, Option<&str>) -> bool;
 
 #[derive(Debug)]
 pub(in crate::voice) struct Route {
-    /// A call cannot be joined without it: the microphone, not the speaker.
-    required: bool,
+    /// The microphone, not the speaker.
+    input: bool,
     clash: Clash,
     chosen: Option<String>,
     known: Option<Vec<String>>,
@@ -123,6 +120,8 @@ pub(in crate::voice) struct Route {
     /// Failures in a row, for the pause before the next attempt.
     tries: usize,
     problem: Option<Failure>,
+    /// Whether that was told since the person last had a hand in it.
+    told: bool,
 }
 
 impl Route {
@@ -132,9 +131,9 @@ impl Route {
     pub fn speaker(chosen: Option<String>) -> Self {
         Self::new(chosen, false)
     }
-    fn new(chosen: Option<String>, required: bool) -> Self {
+    fn new(chosen: Option<String>, input: bool) -> Self {
         Self {
-            required,
+            input,
             clash: |_, _| false,
             chosen,
             known: None,
@@ -142,6 +141,7 @@ impl Route {
             ticket: 0,
             tries: 0,
             problem: None,
+            told: false,
         }
     }
     /// Where a device may be only one stream's: which two names may be one.
@@ -153,13 +153,9 @@ impl Route {
     pub fn chosen(&self) -> Option<&str> {
         self.chosen.as_deref()
     }
-    /// Whether it is the microphone, which a call cannot begin without.
-    pub fn required(&self) -> bool {
-        self.required
-    }
-    /// Whether what is being opened is the microphone a call begins with.
-    pub fn joining(&self) -> bool {
-        matches!(self.state, State::Opening { joining: true, .. })
+    /// Whether it is the microphone.
+    pub fn input(&self) -> bool {
+        self.input
     }
     /// What is wrong now, for as long as it lasts.
     pub fn problem(&self) -> Option<Failure> {
@@ -174,24 +170,44 @@ impl Route {
     }
 
     /// The call wants the device: opens it unless it is open or being
-    /// retried. Only a join's first open may end the call.
-    pub fn want(&mut self, joining: bool) -> Step {
+    /// retried.
+    pub fn want(&mut self) -> Step {
         if self.state != State::Idle {
             return Step::default();
         }
         self.tries = 0;
-        self.open(self.chosen.clone(), joining, Before::Nothing)
+        self.open(self.chosen.clone(), Before::Nothing)
     }
     /// The call no longer wants it: muted, deafened or left. A trouble
-    /// stands until a device opens again, which then says so.
+    /// stands until a device opens again, which then says so; one that is
+    /// still there the next time is told once more.
     pub fn close(&mut self) {
         self.state = State::Idle;
         self.ticket += 1;
+        self.told = false;
+    }
+    /// The open takes long, and the call has none meanwhile.
+    pub fn late(&mut self) -> Step {
+        if self.told {
+            return Step::default();
+        }
+        self.trouble(Failure::Late)
+    }
+    /// What is wrong: told once, however often it is tried again, until it is
+    /// another trouble or the person has a hand in it.
+    fn trouble(&mut self, why: Failure) -> Step {
+        let same = self.problem.replace(why) == Some(why);
+        let told = std::mem::replace(&mut self.told, true);
+        Step {
+            notice: (!same || !told).then_some(Notice::Trouble(why)),
+            ..Step::default()
+        }
     }
     /// The person's own choice: opened at once in a call, and not announced.
     /// Back on the device that is still open, nothing is.
     pub fn choose(&mut self, device: Option<String>) -> Step {
         self.chosen = device;
+        self.told = false;
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Opening {
                 before: Before::Open(held),
@@ -213,21 +229,17 @@ impl Route {
             State::Idle => return Step::default(),
             State::Open(held) => Before::Open(held),
             State::Opening { before, .. } => before,
-            State::Waiting { .. } | State::Refused => Before::Nothing,
+            State::Waiting { .. } => Before::Nothing,
         };
         self.tries = 0;
-        self.open(self.chosen.clone(), false, before)
+        self.open(self.chosen.clone(), before)
     }
 
     pub fn opened(&mut self, ticket: u64, result: Result<(), Failure>, now: Instant) -> Step {
         if ticket != self.ticket {
             return Step::default();
         }
-        let State::Opening {
-            device,
-            joining,
-            before,
-        } = std::mem::replace(&mut self.state, State::Idle)
+        let State::Opening { device, before } = std::mem::replace(&mut self.state, State::Idle)
         else {
             return Step::default();
         };
@@ -237,6 +249,7 @@ impl Route {
                 ticket,
                 since: now,
             });
+            self.told = false;
             return Step {
                 notice: self.problem.take().map(|_| Notice::Back),
                 ..Step::default()
@@ -245,12 +258,12 @@ impl Route {
         // A speaker that will not open gives way to the system's, as on the
         // web, and only then to the one before it.
         let denied = failure == Failure::Denied;
-        let returns = self.required || denied || device.is_none();
+        let returns = self.input || denied || device.is_none();
         match before {
             Before::Open(held)
                 if !denied && (self.clash)(held.device.as_deref(), device.as_deref()) =>
             {
-                self.open(device, false, Before::Closed(held.device))
+                self.open(device, Before::Closed(held.device))
             }
             Before::Open(held) if returns => {
                 let notice = Some(self.keep(device, held.device.clone()));
@@ -262,12 +275,12 @@ impl Route {
             }
             Before::Closed(was) if returns && was != device => Step {
                 notice: Some(self.keep(device, was.clone())),
-                ..self.open(was, false, Before::Nothing)
+                ..self.open(was, Before::Nothing)
             },
             before => {
                 let same = matches!(&before, Before::Closed(was) if *was == device);
                 let before = if same { Before::Nothing } else { before };
-                self.failed(device, joining, before, failure, now, Notice::Missing)
+                self.failed(device, before, failure, now, Notice::Missing)
             }
         }
     }
@@ -299,10 +312,10 @@ impl Route {
         // once, and only a device that will not open again gives way. One
         // that has just failed the same way gives way, or waits, at once.
         if steady {
-            self.open(device, false, Before::Nothing)
+            self.open(device, Before::Nothing)
         } else {
             let failure = Failure::Unavailable;
-            self.failed(device, false, Before::Nothing, failure, now, Notice::Lost)
+            self.failed(device, Before::Nothing, failure, now, Notice::Lost)
         }
     }
 
@@ -325,7 +338,7 @@ impl Route {
                 Step {
                     forget: true,
                     notice: Some(Notice::Lost(name)),
-                    ..self.open(None, false, Before::Nothing)
+                    ..self.open(None, Before::Nothing)
                 }
             }
             // The call goes back to what it is still on once the open fails.
@@ -362,17 +375,18 @@ impl Route {
     /// Tries again once a pause is over.
     pub fn tick(&mut self, now: Instant) -> Step {
         match self.state {
-            State::Waiting { until } if now >= until => self.open(None, false, Before::Nothing),
+            State::Waiting { until } if now >= until => {
+                self.open(self.chosen.clone(), Before::Nothing)
+            }
             _ => Step::default(),
         }
     }
 
-    fn open(&mut self, device: Option<String>, joining: bool, before: Before) -> Step {
+    fn open(&mut self, device: Option<String>, before: Before) -> Step {
         self.ticket += 1;
         let beside = matches!(before, Before::Open(_));
         self.state = State::Opening {
             device: device.clone(),
-            joining,
             before,
         };
         Step {
@@ -388,60 +402,37 @@ impl Route {
     fn failed(
         &mut self,
         device: Option<String>,
-        joining: bool,
         before: Before,
         failure: Failure,
         now: Instant,
         said: fn(String) -> Notice,
     ) -> Step {
-        // Joining, only a named device that is not there is tried again.
-        if joining && self.required && (failure == Failure::Denied || device.is_none()) {
-            self.state = State::Idle;
-            self.problem = Some(failure);
+        // A refusal is the app's, whichever device was asked for.
+        if let Some(name) = device.filter(|_| failure != Failure::Denied) {
+            let forget = self.chosen.as_ref() == Some(&name);
+            if forget {
+                self.chosen = None;
+            }
             return Step {
-                abort: Some(failure),
-                ..Step::default()
+                forget,
+                notice: Some(said(name)),
+                ..self.open(None, before)
             };
         }
-        match (device, failure) {
-            (_, Failure::Denied) => {
-                self.state = State::Refused;
-                self.problem = Some(Failure::Denied);
-                Step {
-                    notice: Some(Notice::Denied),
-                    ..Step::default()
-                }
-            }
-            (Some(name), Failure::Unavailable) => {
-                let forget = self.chosen.as_ref() == Some(&name);
-                if forget {
-                    self.chosen = None;
-                }
-                Step {
-                    forget,
-                    notice: Some(said(name)),
-                    ..self.open(None, joining, before)
-                }
-            }
-            (None, Failure::Unavailable) => {
-                let pause = PAUSES[self.tries.min(PAUSES.len() - 1)];
-                self.tries += 1;
-                self.state = State::Waiting {
-                    until: now + Duration::from_secs(pause),
-                };
-                let first = self.problem.replace(Failure::Unavailable).is_none();
-                Step {
-                    notice: first.then_some(Notice::Unavailable),
-                    ..Step::default()
-                }
-            }
-        }
+        let pause = PAUSES[self.tries.min(PAUSES.len() - 1)];
+        self.tries += 1;
+        self.state = State::Waiting {
+            until: now + Duration::from_secs(pause),
+        };
+        self.trouble(failure)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TROUBLE: Option<Notice> = Some(Notice::Trouble(Failure::Unavailable));
 
     fn opens(step: &Step) -> Option<Option<&str>> {
         step.open.as_ref().map(|o| o.device.as_deref())
@@ -457,48 +448,89 @@ mod tests {
     fn a_saved_device_opens_and_a_missing_one_gives_way_to_the_systems_once() {
         let t = Instant::now();
         let mut mic = Route::microphone(Some("Headset".into()));
-        let step = mic.want(true);
+        let step = mic.want();
         assert_eq!(opens(&step), Some(Some("Headset")));
         assert_eq!(mic.opened(ticket(&step), Ok(()), t), Step::default());
         assert_eq!(mic.problem(), None);
 
         let mut mic = Route::microphone(Some("Headset".into()));
-        let step = mic.want(true);
+        let step = mic.want();
         let step = mic.opened(ticket(&step), Err(Failure::Unavailable), t);
         assert_eq!(opens(&step), Some(None));
-        assert!(step.forget && step.abort.is_none());
+        assert!(step.forget);
         assert_eq!(step.notice, Some(Notice::Missing("Headset".into())));
         assert_eq!(mic.chosen(), None);
-        // The system's route failing too ends the join, as on the web.
-        let step = mic.opened(ticket(&step), Err(Failure::Unavailable), t);
-        assert_eq!(step.abort, Some(Failure::Unavailable));
-        assert_eq!(opens(&step), None);
+        // The system's route failing too leaves the call without one, and
+        // it is tried again. So it does without a choice, and for a speaker.
+        let mut out = Route::speaker(None);
+        let first = out.want();
+        for (route, open) in [(&mut mic, step), (&mut out, first)] {
+            let step = route.opened(ticket(&open), Err(Failure::Unavailable), t);
+            assert_eq!(step.notice, TROUBLE);
+            assert_eq!(opens(&step), None);
+            assert_eq!(route.due(), Some(t + Duration::from_secs(1)));
+        }
     }
 
     #[test]
-    fn a_refusal_ends_the_join_and_is_never_retried_elsewhere() {
+    fn a_refusal_is_asked_about_again_and_keeps_the_choice() {
         let t = Instant::now();
-        for chosen in [Some("Headset".to_string()), None] {
-            let mut mic = Route::microphone(chosen.clone());
-            let step = mic.want(true);
+        for chosen in [Some("Headset"), None] {
+            let mut mic = Route::microphone(chosen.map(str::to_owned));
+            let step = mic.want();
             let step = mic.opened(ticket(&step), Err(Failure::Denied), t);
-            assert_eq!(step.abort, Some(Failure::Denied));
+            assert_eq!(step.notice, Some(Notice::Trouble(Failure::Denied)));
             assert_eq!((opens(&step), step.forget), (None, false));
-            assert_eq!(mic.chosen(), chosen.as_deref());
+            // The system's would be refused as well, so it is the chosen one
+            // that is asked for, and told no more.
+            let again = mic.tick(mic.due().unwrap());
+            assert_eq!(opens(&again), Some(chosen));
+            let step = mic.opened(ticket(&again), Err(Failure::Denied), t);
+            assert_eq!(step, Step::default());
+            // Allowed since, it opens.
+            let again = mic.tick(mic.due().unwrap());
+            let step = mic.opened(ticket(&again), Ok(()), t);
+            assert_eq!((step.notice, mic.problem()), (Some(Notice::Back), None));
+            assert_eq!(mic.chosen(), chosen);
         }
-        // A speaker is not needed to join: the call goes on without one.
-        let mut out = Route::speaker(None);
-        let step = out.want(true);
-        let step = out.opened(ticket(&step), Err(Failure::Unavailable), t);
-        assert_eq!((step.abort, step.notice), (None, Some(Notice::Unavailable)));
-        assert_eq!(out.due(), Some(t + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_trouble_is_told_again_only_if_it_changes_or_the_person_tried() {
+        let t = Instant::now();
+        let mut mic = Route::microphone(None);
+        let step = mic.want();
+        // The system asks the person first: nobody hears them meanwhile.
+        assert_eq!(mic.late().notice, Some(Notice::Trouble(Failure::Late)));
+        assert_eq!(mic.late(), Step::default());
+        assert_eq!(mic.problem(), Some(Failure::Late));
+        // They say no, which is another trouble.
+        let step = mic.opened(ticket(&step), Err(Failure::Denied), t);
+        assert_eq!(step.notice, Some(Notice::Trouble(Failure::Denied)));
+        // Tried again by itself, it says nothing, slow as it may be.
+        let step = mic.tick(mic.due().unwrap());
+        assert_eq!(mic.late(), Step::default());
+        assert_eq!(
+            mic.opened(ticket(&step), Err(Failure::Denied), t),
+            Step::default()
+        );
+        // Muted and unmuted, or another one chosen, it answers the person.
+        mic.close();
+        assert_eq!(mic.problem(), Some(Failure::Denied));
+        let step = mic.want();
+        let step = mic.opened(ticket(&step), Err(Failure::Denied), t);
+        assert_eq!(step.notice, Some(Notice::Trouble(Failure::Denied)));
+        let step = mic.choose(Some("USB".into()));
+        let step = mic.opened(ticket(&step), Err(Failure::Denied), t);
+        assert_eq!(step.notice, Some(Notice::Trouble(Failure::Denied)));
+        assert_eq!(mic.chosen(), Some("USB"));
     }
 
     #[test]
     fn a_device_lost_in_a_call_gives_way_and_the_call_goes_on() {
         let t = Instant::now();
         let mut mic = Route::microphone(Some("Headset".into()));
-        let step = mic.want(true);
+        let step = mic.want();
         mic.opened(ticket(&step), Ok(()), t);
         // Its stream failing is first tried on the same device, without a word.
         let step = mic.lost(ticket(&step), t + Duration::from_secs(30));
@@ -506,11 +538,11 @@ mod tests {
         // Gone, it gives way to the system's, and the call is told.
         let step = mic.opened(ticket(&step), Err(Failure::Unavailable), t);
         assert_eq!(opens(&step), Some(None));
-        assert!(step.forget && step.abort.is_none());
+        assert!(step.forget);
         assert_eq!(step.notice, Some(Notice::Missing("Headset".into())));
         // The system's route failing mid-call does not end it either.
         let step = mic.opened(ticket(&step), Err(Failure::Unavailable), t);
-        assert_eq!((step.abort, step.notice), (None, Some(Notice::Unavailable)));
+        assert_eq!(step.notice, TROUBLE);
         assert_eq!(mic.problem(), Some(Failure::Unavailable));
     }
 
@@ -518,14 +550,14 @@ mod tests {
     fn nothing_opening_is_retried_with_growing_pauses_and_told_once() {
         let t = Instant::now();
         let mut mic = Route::microphone(None);
-        let step = mic.want(true);
+        let step = mic.want();
         mic.opened(ticket(&step), Ok(()), t);
         // Lost after working a while: reopened at once, without a word.
         let at = t + Duration::from_secs(60);
         let step = mic.lost(ticket(&step), at);
         assert_eq!((opens(&step), &step.notice), (Some(None), &None));
         let mut step = mic.opened(ticket(&step), Err(Failure::Unavailable), at);
-        assert_eq!(step.notice, Some(Notice::Unavailable));
+        assert_eq!(step.notice, TROUBLE);
         let mut now = at;
         let mut pauses = vec![];
         for _ in 0..5 {
@@ -552,7 +584,7 @@ mod tests {
     fn a_device_that_keeps_failing_as_it_opens_is_not_reopened_in_a_loop() {
         let t = Instant::now();
         let mut mic = Route::microphone(None);
-        let step = mic.want(true);
+        let step = mic.want();
         mic.opened(ticket(&step), Ok(()), t);
         let step = mic.lost(ticket(&step), t + Duration::from_secs(60));
         let now = t + Duration::from_secs(60);
@@ -560,7 +592,7 @@ mod tests {
         // Lost again straight after opening: wait before the next try.
         let step = mic.lost(ticket(&step), now + Duration::from_millis(50));
         assert_eq!(opens(&step), None);
-        assert_eq!(step.notice, Some(Notice::Unavailable));
+        assert_eq!(step.notice, TROUBLE);
         assert!(mic.due().is_some());
     }
 
@@ -568,7 +600,7 @@ mod tests {
     fn answers_from_an_older_open_are_ignored() {
         let t = Instant::now();
         let mut mic = Route::microphone(Some("Headset".into()));
-        let first = mic.want(true);
+        let first = mic.want();
         let second = mic.choose(Some("USB".into()));
         assert_eq!(
             mic.opened(ticket(&first), Err(Failure::Unavailable), t),
@@ -591,7 +623,7 @@ mod tests {
             Some(Notice::Kept { tried, device })
         };
         let mut mic = Route::microphone(None);
-        let first = mic.want(true);
+        let first = mic.want();
         assert_eq!(beside(&first), Some(false));
         mic.opened(ticket(&first), Ok(()), t);
         let step = mic.choose(Some("Headset".into()));
@@ -636,7 +668,7 @@ mod tests {
     fn a_speaker_that_will_not_open_gives_way_to_the_systems_as_on_the_web() {
         let t = Instant::now();
         let mut out = Route::speaker(Some("Headset".into()));
-        let step = out.want(true);
+        let step = out.want();
         out.opened(ticket(&step), Ok(()), t);
         let step = out.choose(Some("USB".into()));
         let step = out.opened(ticket(&step), Err(Failure::Unavailable), t);
@@ -654,7 +686,7 @@ mod tests {
         let clash: Clash = |a, b| a.zip(b).is_none_or(|(a, b)| a[..3] == b[..3]);
         let open = |device: &str| {
             let mut mic = Route::microphone(Some(device.into())).exclusive(clash);
-            let step = mic.want(true);
+            let step = mic.want();
             mic.opened(ticket(&step), Ok(()), t);
             mic
         };
@@ -713,7 +745,7 @@ mod tests {
 
         let mut mic = Route::microphone(Some("Headset".into()));
         mic.inventory(names(&["Built-in", "Headset"]));
-        let step = mic.want(true);
+        let step = mic.want();
         let held = ticket(&step);
         mic.opened(held, Ok(()), t);
         // Another device coming leaves a named choice alone.
@@ -734,32 +766,19 @@ mod tests {
     }
 
     #[test]
-    fn the_persons_own_choice_is_not_announced_and_lifts_a_refusal() {
+    fn the_persons_own_choice_is_not_announced() {
         let t = Instant::now();
         let mut mic = Route::microphone(None);
         assert_eq!(mic.choose(Some("USB".into())), Step::default());
-        let step = mic.want(true);
+        let step = mic.want();
         assert_eq!(opens(&step), Some(Some("USB")));
         mic.opened(ticket(&step), Ok(()), t);
         let step = mic.choose(Some("Headset".into()));
         assert_eq!((opens(&step), &step.notice), (Some(Some("Headset")), &None));
-        // Refused mid-call with nothing to go back to: told, and nothing is
-        // tried until the person chooses again.
-        mic.close();
-        let step = mic.want(false);
-        let step = mic.opened(ticket(&step), Err(Failure::Denied), t);
-        assert_eq!((step.notice, step.abort), (Some(Notice::Denied), None));
-        assert_eq!(mic.due(), None);
-        assert_eq!(mic.inventory(names(&["Built-in"])), Step::default());
-        assert_eq!(mic.inventory(names(&["Built-in", "USB"])), Step::default());
-        let step = mic.choose(None);
-        assert_eq!(opens(&step), Some(None));
-        let step = mic.opened(ticket(&step), Ok(()), t);
-        assert_eq!((step.notice, mic.problem()), (Some(Notice::Back), None));
         // One that will not open after a mute is told as missing.
         mic.choose(Some("USB".into()));
         mic.close();
-        let step = mic.want(false);
+        let step = mic.want();
         let step = mic.opened(ticket(&step), Err(Failure::Unavailable), t);
         assert_eq!(step.notice, Some(Notice::Missing("USB".into())));
         assert_eq!((opens(&step), step.forget), (Some(None), true));

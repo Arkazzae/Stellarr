@@ -681,19 +681,18 @@ fn runs(target: &Target, captures: &[Option<video::Capture>; 2], starts: [u64; 2
 /// Keeps the call's devices as `t` has them, and tells the controller what
 /// that took. The microphone is open from before the call has its seat; the
 /// speaker waits until the call is `up` and has something to play.
-async fn keep_devices(
+pub(super) async fn keep_devices(
     devices: &mut audio::Devices,
     t: &Target,
     up: bool,
     sounding: bool,
     out: &outbox::Outbox,
-) -> ResultWire<()> {
-    devices.update(t.muted, t.deaf || !up, up && sounding)?;
+) {
+    devices.update(t.muted, t.deaf || !up, up && sounding);
     for (kind, change) in devices.changes() {
         out.emit(Event::Voice(Update::Device(t.generation, kind, change)))
             .await;
     }
-    Ok(())
 }
 
 // How long senders wait before they move to an epoch the call was just
@@ -1048,7 +1047,7 @@ pub(super) async fn run(
                     {
                         sounds.play(sound)
                     }
-                    keep_devices(&mut devices, &current, true, sounds.active(), out).await?;
+                    keep_devices(&mut devices, &current, true, sounds.active(), out).await;
                     // A replacement's receivers start from a whole picture.
                     if active {
                         for capture in captures.iter_mut().flatten() {
@@ -1236,8 +1235,7 @@ pub(super) async fn run(
                 shown.order(&current.cameras);
                 devices.route(&current.routes);
                 peer.mixer.configure(&current.routes)?;
-                let mut changed=muted!=current.muted;
-                let unmuted=muted && changed;
+                let mut changed=false;
                 for (i,next) in [current.capture.as_ref(),current.sharing.as_ref()].into_iter().enumerate(){
                     if old[i].as_ref().is_some_and(|p|next.is_none_or(|q|!Arc::ptr_eq(p,q))){
                         captures[i]=None;published[i]=None;changed=true;
@@ -1260,7 +1258,6 @@ pub(super) async fn run(
                     changed=true;
                 }
                 talk.follow(was_held,&current,Instant::now());
-                muted=current.muted;
                 deaf=current.deaf;
                 link.deaf=deaf;
                 if !target.direct && let Some(id)=link.board.apply(&current.board,deaf){
@@ -1274,11 +1271,13 @@ pub(super) async fn run(
                 for (n,sound) in &current.fx{
                     if *n>sounds_seen{sounds_seen= *n;sounds.play(*sound);}
                 }
-                keep_devices(&mut devices,&current,active,sounds.active(),out).await?;
+                keep_devices(&mut devices,&current,active,sounds.active(),out).await;
+                let was_muted=std::mem::replace(&mut muted,current.muted || devices.speechless());
+                changed|=was_muted!=muted;
                 if deaf{peer.mixer.clear()}
                 // The first packet goes before the word that the seat is
                 // unmuted, after which the others expect one.
-                if session_up && unmuted && (!target.direct || link.directory.ready()){peer.keep(Instant::now())?;}
+                if session_up && was_muted && !muted && (!target.direct || link.directory.ready()){peer.keep(Instant::now())?;}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
             call=shown.next_call(), if !link.away()=>{
@@ -1472,7 +1471,7 @@ pub(super) async fn run(
                 // sessions that replace one have a time of their own.
                 if !active && !link.away() && !replacements.renewing() && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
                 if active && let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
-                keep_devices(&mut devices,&current,active,sounds.active(),out).await?;
+                keep_devices(&mut devices,&current,active,sounds.active(),out).await;
                 // The microphone and its chain run from the join on, and in
                 // push to talk between presses, where the key holds the gate.
                 // What they hear before anybody can be sent it goes nowhere.
@@ -1489,6 +1488,16 @@ pub(super) async fn run(
                     _ if changed=>{}
                     Some(frames)=>if peer.say(&current,&talk,(frames,recorded),session_up,now)?{active_voices.insert(String::new(),now);},
                     None=>peer.mixer.unfed(),
+                }
+                // The others expect a sound from a microphone that opened, and
+                // none from one that did not. As with an unmute, the first
+                // packet goes before the word of it.
+                if !changed{
+                    let was_muted=std::mem::replace(&mut muted,current.muted || devices.speechless());
+                    if was_muted!=muted{
+                        if session_up && !muted{peer.keep(now)?;}
+                        link.state(muted,published,peer.watching.as_ref()).await?;
+                    }
                 }
                 if active{
                     if session_up && !muted && !changed{peer.keep(now)?;}

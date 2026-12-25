@@ -417,7 +417,7 @@ impl ChatScene {
                 }
                 Bar::Sound | Bar::Mute => node.set_toggled(Toggled::from(s.muted)),
                 Bar::Mic | Bar::Headphones => {
-                    let off = |v: &Controller| if t == Bar::Mic { v.muted } else { v.deaf };
+                    let off = |v: &Controller| if t == Bar::Mic { v.silent() } else { v.deaf };
                     node.set_toggled(Toggled::from(self.voice.as_ref().is_some_and(off)));
                 }
                 Bar::Volume | Bar::CallVolume => {

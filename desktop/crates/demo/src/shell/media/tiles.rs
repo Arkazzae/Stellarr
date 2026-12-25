@@ -1512,7 +1512,7 @@ impl ChatScene {
         let member = v.participants().iter().find(|m| m.user_id == t.user);
         let name = self.tile_name(v, t);
         let muted = if me {
-            v.muted
+            v.silent()
         } else {
             member.is_none_or(|m| m.muted)
         };

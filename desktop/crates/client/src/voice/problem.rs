@@ -12,6 +12,16 @@ pub(super) const SWITCHED: &str =
 /// one before it (voiceClient.micSwapFailed).
 pub(super) const KEPT: &str =
     "Nie udało się przełączyć mikrofonu. Poprzedni mikrofon nadal działa.";
+/// No microphone opens: there is none, or something else holds it. The call
+/// goes on, as below.
+pub(super) const NO_MICROPHONE: &str =
+    "Nie znaleziono mikrofonu albo używa go inna aplikacja. Podłącz go lub wybierz inny.";
+/// The microphone has not opened yet: the system may be asking the person.
+pub(super) const LATE: &str =
+    "Mikrofon jeszcze się nie otworzył. Jeśli system pyta o dostęp do niego, zezwól.";
+/// No speaker opens.
+pub(super) const NO_SPEAKER: &str =
+    "Nie znaleziono głośnika albo używa go inna aplikacja. Podłącz go lub wybierz inny.";
 /// The call could not replace its lost media session, and keeps its seat
 /// (voiceClient.mediaServerLost).
 pub(super) const MEDIA_LOST: &str = "Utracono połączenie z serwerem mediów. Połącz się ponownie.";
@@ -28,8 +38,10 @@ const UNHEARD: &str = "Połączenie z serwerem mediów działa, ale dźwięk od 
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// The microphone or speaker could not be opened.
+    /// The microphone could not be opened.
     Mic,
+    /// The same of the speaker.
+    Speaker,
     /// The call could not be set up or the server stopped answering.
     Signaling,
     /// The media link dropped.
@@ -73,7 +85,7 @@ impl Problem {
     /// A call that stopped with the worker's `message`.
     pub(super) fn ended(message: &'static str, seat: Option<Seat>) -> Self {
         let kind = match message {
-            DEVICE | DENIED => Kind::Mic,
+            DEVICE => Kind::Mic,
             LOST => Kind::Transport,
             REPLACED => Kind::Replaced,
             KICKED => Kind::Kicked,
@@ -147,10 +159,14 @@ impl Problem {
             seat,
         }
     }
-    /// A microphone trouble the call goes on through.
+    /// A microphone's or a speaker's trouble the call goes on through.
     pub(super) fn device(message: &'static str) -> Self {
         Self {
-            kind: Kind::Mic,
+            kind: if message == NO_SPEAKER {
+                Kind::Speaker
+            } else {
+                Kind::Mic
+            },
             message,
             seat: None,
         }
@@ -170,17 +186,21 @@ impl Problem {
     pub(super) fn recovered(&self) -> bool {
         [SWITCHED, KEPT].contains(&self.message)
     }
+    /// The call goes without a device, and is told so until one opens.
+    pub fn lacking(&self) -> bool {
+        [NO_MICROPHONE, DENIED, LATE, NO_SPEAKER].contains(&self.message)
+    }
     /// The system keeps the microphone from the app, as the web's
     /// `mic-denied`.
     pub fn denied(&self) -> bool {
         self.message == DENIED
     }
     /// Whether the worker's sentence says more than the kind's own: a failed
-    /// camera or share, encryption, a refused microphone, or a cause the
+    /// camera or share, encryption, a device the call lacks, or a cause the
     /// kinds do not name.
     pub fn specific(&self) -> bool {
         matches!(self.kind, Kind::Camera | Kind::Screen | Kind::Encryption)
-            || self.denied()
+            || self.lacking()
             || self.recovered()
             || self.message == MEDIA_LOST
             || self.kind == Kind::Signaling
@@ -193,9 +213,19 @@ fn failures_read_as_the_web_kinds() {
     let room = || Some(Seat::Room("r".into()));
     let kind = |m| Problem::ended(m, room()).kind;
     assert_eq!(kind(DEVICE), Kind::Mic);
-    let denied = Problem::ended(DENIED, room());
-    assert!(denied.kind == Kind::Mic && denied.denied() && denied.specific());
     assert!(!Problem::ended(DEVICE, room()).specific());
+    // What a call goes on without is told until it is there.
+    for (message, kind) in [
+        (NO_MICROPHONE, Kind::Mic),
+        (DENIED, Kind::Mic),
+        (LATE, Kind::Mic),
+        (NO_SPEAKER, Kind::Speaker),
+    ] {
+        let lacks = Problem::device(message);
+        assert!(lacks.kind == kind && lacks.lacking() && lacks.specific());
+        assert!(!lacks.passing() && lacks.seat.is_none());
+        assert_eq!(lacks.denied(), message == DENIED);
+    }
     assert_eq!(kind(LOST), Kind::Transport);
     assert_eq!(kind(CONNECT), Kind::Signaling);
     assert_eq!(kind(crate::NETWORK), Kind::Signaling);
@@ -225,9 +255,9 @@ fn failures_read_as_the_web_kinds() {
     assert!(camera.passing());
     for message in [SWITCHED, KEPT] {
         let over = Problem::device(message);
-        assert!(over.passing() && over.specific());
+        assert!(over.passing() && over.specific() && !over.lacking());
     }
-    assert!(!Problem::device(DEVICE).passing() && !Problem::unheard(room()).passing());
+    assert!(!Problem::unheard(room()).passing());
     // A media server lost for good says so, and offers the seat back.
     let lost = Problem::media_lost(room());
     assert!(lost.kind == Kind::Transport && lost.specific() && !lost.server_ended());

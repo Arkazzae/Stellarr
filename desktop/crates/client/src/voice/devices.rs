@@ -28,12 +28,22 @@ pub enum Fallback {
     Unavailable,
     /// The same, as the system keeps it from the app.
     Denied,
+    /// It has not opened yet, as where the system asks the person first: the
+    /// call goes on and still waits for it.
+    Late,
     /// It works again.
     Back,
     /// The chosen device went away while the call was not using it, as
     /// while muted: the choice is forgotten without a word, as the web
     /// forgets it.
     Forgotten,
+}
+/// A device the call goes without, as none opens.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Lack {
+    why: &'static str,
+    /// It is not to be told: put away, or about what you silenced yourself.
+    quiet: bool,
 }
 /// The microphones, speakers and cameras plugged in, by name, the system's
 /// own microphone and speaker, and what else is known of them.
@@ -178,9 +188,25 @@ impl Controller {
         let before = std::mem::replace(kept, label);
         *kept != before
     }
-    /// Why no microphone opens for the call, so that nobody hears you.
+    /// Why no microphone opens for the call, so that nobody hears you,
+    /// muted or not. Muted, none is asked for.
     pub fn without_mic(&self) -> Option<&'static str> {
-        self.silent
+        let lacks = self.lacks[DeviceKind::Microphone as usize].as_ref();
+        lacks.filter(|_| !self.muted).map(|lacks| lacks.why)
+    }
+    /// Whether nobody hears you: you are muted, or no microphone opens.
+    pub fn silent(&self) -> bool {
+        self.muted || self.without_mic().is_some()
+    }
+    /// The microphone's button. While none opens there is nothing to unmute,
+    /// and a press tries again.
+    pub fn press_microphone(&mut self) {
+        if self.without_mic().is_some() {
+            self.routes.input_epoch += 1;
+            self.send();
+        } else {
+            self.mute()
+        }
     }
     /// Takes a device by name, or the system's for none, in a call as well
     /// as outside one. Another microphone carries the mute as it was, as on
@@ -242,7 +268,8 @@ impl Controller {
         }
     }
     /// The call's own switch of a device. The microphone's is told on the
-    /// call's notice; the speaker's is only remembered, as on the web.
+    /// call's notice; the speaker's is only remembered, as on the web. A call
+    /// that has none at all says so of both.
     pub(super) fn fell_back(&mut self, kind: DeviceKind, change: Fallback) {
         let mic = kind == DeviceKind::Microphone;
         match change {
@@ -250,7 +277,7 @@ impl Controller {
                 self.routes.selected[kind as usize] = None;
                 self.labels[kind as usize] = None;
                 // Where no microphone opens, the system's has yet to.
-                if mic && change == Fallback::Switched && self.silent.is_none() {
+                if mic && change == Fallback::Switched && self.lacks[0].is_none() {
                     self.problem = Some(problem::Problem::device(problem::SWITCHED));
                 }
                 self.send();
@@ -265,36 +292,77 @@ impl Controller {
                 }
                 self.send();
             }
-            Fallback::Unavailable | Fallback::Denied if mic => {
-                if let Some(meter) = &self.meter {
-                    meter.lose()
-                }
-                let denied = change == Fallback::Denied;
-                let why = if denied { DENIED } else { DEVICE };
-                self.silent = Some(why);
-                self.problem = Some(problem::Problem::device(why));
+            Fallback::Unavailable if mic => self.goes_without(kind, problem::NO_MICROPHONE),
+            Fallback::Denied if mic => self.goes_without(kind, DENIED),
+            Fallback::Late if mic => self.goes_without(kind, problem::LATE),
+            Fallback::Unavailable if kind == DeviceKind::Speaker => {
+                self.goes_without(kind, problem::NO_SPEAKER)
             }
-            Fallback::Back if mic => {
-                self.silent = None;
-                if (self.problem.as_ref())
-                    .is_some_and(|p| p.kind == problem::Kind::Mic && p.seat.is_none())
-                {
-                    self.problem = None;
+            Fallback::Back if kind != DeviceKind::Camera => {
+                let lacked = self.lacks[kind as usize].take().is_some();
+                let of = if mic {
+                    problem::Kind::Mic
+                } else {
+                    problem::Kind::Speaker
+                };
+                if (self.problem.as_ref()).is_some_and(|p| p.kind == of && p.seat.is_none()) {
+                    self.settled()
+                }
+                // From here on you are heard, though you pressed nothing.
+                if mic && lacked && !self.muted && !self.routes.ptt {
+                    self.sound(Fx::Unmute);
+                    self.send();
                 }
             }
             _ => {}
         }
     }
-    /// Another trouble's notice is over, whatever it was. While no microphone
-    /// opens nobody hears you, so that is said again: the call tells it only
-    /// as it begins.
+    /// The call has no such device, for as long as none opens.
+    fn goes_without(&mut self, kind: DeviceKind, why: &'static str) {
+        let (mic, late) = (kind == DeviceKind::Microphone, why == problem::LATE);
+        if let Some(meter) = self.meter.as_ref().filter(|_| mic && !late) {
+            meter.lose()
+        }
+        // Told just before you muted it, it is no news any more.
+        let quiet = if mic { self.muted } else { self.deaf };
+        self.lacks[kind as usize] = Some(Lack { why, quiet });
+        if !quiet {
+            self.settled()
+        }
+    }
+    /// Says no more that the call goes without a device, until it has a new
+    /// reason to: the person tries again, or loses one that opened.
+    pub(super) fn hush(&mut self, kind: DeviceKind) {
+        if let Some(lack) = &mut self.lacks[kind as usize] {
+            lack.quiet = true;
+            if self.problem.as_ref().is_some_and(|p| p.message == lack.why) {
+                self.settled()
+            }
+        }
+    }
+    /// The person read that the call goes without a device, and puts the
+    /// notice away.
+    pub fn put_away(&mut self) {
+        let told = self.problem.as_ref().map(|p| p.message);
+        for kind in [DeviceKind::Microphone, DeviceKind::Speaker] {
+            if self.lacks[kind as usize].is_some_and(|lack| Some(lack.why) == told) {
+                self.hush(kind)
+            }
+        }
+    }
+    /// Another trouble's notice is over, whatever it was. That the call goes
+    /// without a device is said again, unless it was put away: the call tells
+    /// it only as it begins.
     pub(super) fn settled(&mut self) {
-        self.problem = self.silent.map(problem::Problem::device);
+        let mut lasting = self.lacks.iter().flatten().filter(|lack| !lack.quiet);
+        self.problem = lasting
+            .next()
+            .map(|lack| problem::Problem::device(lack.why));
     }
     /// The notice of something that is over was there to be read. One that
     /// lasts takes its place.
     pub fn passed(&mut self) {
-        if self.silent.is_some() {
+        if self.lacks.iter().flatten().any(|lack| !lack.quiet) {
             self.settled()
         }
     }

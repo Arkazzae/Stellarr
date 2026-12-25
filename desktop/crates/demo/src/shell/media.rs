@@ -13,7 +13,7 @@ mod stage;
 mod tiles;
 use crate::view::label;
 pub(crate) use activity_slot::{ActivityBar, SlotInput, SlotKey};
-pub(crate) use dock::{Call, Clock, ellipsize, ellipsize_face, link_words};
+pub(crate) use dock::{Call, Clock, ellipsize, ellipsize_face, link_words, mic_action};
 pub(crate) use menus::{
     Hung, Menu, POP_RISE, Pop, noise_hint, noise_label, opus_ceiling, opus_hint, opus_label,
 };
@@ -196,7 +196,7 @@ impl ChatScene {
             Tile(i) => v.focus_tile(i),
             StopScreen | ShareStop => v.stop(Source::Screen),
             SharePreview => v.hide_share_preview(!v.share_preview_hidden()),
-            MicToggle => v.mute(),
+            MicToggle => v.press_microphone(),
             SoundToggle => v.deafen(),
             _ => {}
         }

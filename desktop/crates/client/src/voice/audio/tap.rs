@@ -473,8 +473,7 @@ impl Speaker {
         }
         // Nothing to tell anyone outside a call: a missing choice gives way
         // to the system's speaker and stays saved.
-        self.side
-            .keep(false, now, &mut |r| asked = Some(r), &mut vec![]);
+        self.side.keep(now, &mut |r| asked = Some(r), &mut vec![]);
         loop {
             if let Some(request) = asked.take() {
                 self.coming = Some((request.ticket, (self.taps.device)(request)));

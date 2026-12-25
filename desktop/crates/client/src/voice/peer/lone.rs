@@ -1,7 +1,11 @@
 //! A private call while the other person is away: a hub on loopback says who
 //! is there, and a real media server would pass on whatever the call sends.
 use super::*;
-use crate::voice::tests::reseat::{Call, Ws, against, answer, no_keys, say};
+use crate::voice::{
+    audio::stand_in,
+    media::route::Failure,
+    tests::reseat::{Call, Ws, against, answer, no_keys, say},
+};
 use stellarr_media::{
     config::Config,
     server::{self, Server},
@@ -93,6 +97,10 @@ struct Pair {
     directory: Directory,
     udp: UdpSocket,
     heard: usize,
+    /// How this side last said it stands.
+    stands: Value,
+    /// Since when the other person says a tone, and how much of it they did.
+    speaks: Option<(Instant, u32)>,
 }
 impl Pair {
     async fn begin(call: Call) -> Self {
@@ -106,7 +114,7 @@ impl Pair {
         assert_eq!(answer(&mut ws, "JoinVoice", Value::Null).await, channel);
         let mine = media.session(ME).await;
         answer(&mut ws, "OpenMediaSession", json!({"sessionId":mine})).await;
-        answer(&mut ws, "SendVoiceSignal", Value::Null).await;
+        let stands = state(&answer(&mut ws, "SendVoiceSignal", Value::Null).await);
         let theirs = media.session(THEM).await;
         let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let local = udp.local_addr().unwrap();
@@ -128,6 +136,8 @@ impl Pair {
             directory,
             udp,
             heard: 0,
+            stands,
+            speaks: None,
         }
     }
     async fn say(&mut self, frame: Value) {
@@ -154,6 +164,9 @@ impl Pair {
             self.media
                 .post(&format!("/{}/{kind}", self.mine), &body)
                 .await;
+        }
+        if asked["method"] == "SendVoiceSignal" {
+            self.stands = state(&asked["args"][0]);
         }
         let mut value = Value::Null;
         if asked["method"] == "OpenMediaSession" {
@@ -208,6 +221,23 @@ impl Pair {
             }
         }
     }
+    /// The other person's voice up to now, as their own client sends it.
+    fn speak(&mut self) {
+        let Some((began, said)) = &mut self.speaks else {
+            return;
+        };
+        while *began + Duration::from_millis(20) * *said <= Instant::now() {
+            let at = *said as usize * audio::N;
+            let mut tone = std::array::from_fn(|i| ((at + i) as f32 * 0.05).sin() * 0.5);
+            let now = Instant::now();
+            // The gate's lookahead keeps the first of it back.
+            if let Some(packet) = self.peer.mixer.encode_frame(&mut tone, Some(true), now) {
+                let ms = u64::from(*said) * 20;
+                self.peer.send(ms, now, packet, false).unwrap();
+            }
+            *said += 1;
+        }
+    }
     /// Lets everything run until `done`, for `most` at the longest; whether
     /// it came to that. The call may not end meanwhile.
     async fn run(&mut self, most: u64, done: impl Fn(&Self) -> bool) -> bool {
@@ -228,6 +258,7 @@ impl Pair {
                 }
                 _ = tokio::time::sleep(Duration::from_millis(5)) => {}
             }
+            self.speak();
             self.listen().await;
             if polled.elapsed() > Duration::from_millis(30) {
                 polled = Instant::now();
@@ -278,6 +309,10 @@ async fn a_private_call_waits_for_the_other_person_and_sends_nothing_meanwhile()
     .await
 }
 
+/// How a side stands, as it told the hub.
+fn state(signal: &Value) -> Value {
+    serde_json::from_str(signal["payload"].as_str().unwrap()).unwrap()
+}
 fn dial(ui: &mut Controller) {
     ui.call("dm", "Mira", THEM, false)
 }
@@ -417,6 +452,86 @@ async fn a_goodbye_and_no_session_after_it_is_told_and_not_tried_for_ever() {
         let problem = pair.call.ui.problem.clone().unwrap();
         assert_eq!(problem.message, crate::voice::problem::MEDIA_LOST);
         assert_eq!(pair.call.ui.current, Some(0));
+    })
+    .await
+}
+
+/// What the call's speaker plays is the other person's voice, decoded: half a
+/// second of it, in pieces of 10 ms.
+async fn hears_them(pair: &mut Pair) -> bool {
+    let loud = std::cell::Cell::new(0);
+    pair.run(10_000, |_| {
+        let played = stand_in::played();
+        let pieces = played.chunks(960);
+        loud.set(loud.get() + pieces.filter(|p| p.iter().any(|x| x.abs() > 0.05)).count());
+        loud.get() >= 50
+    })
+    .await
+}
+
+/// Nobody hears you without a microphone, and you hear everybody. Then one is
+/// plugged in, and the same call is heard.
+#[tokio::test]
+async fn a_call_without_a_microphone_hears_the_others_and_is_heard_once_it_has_one() {
+    type Joins = fn(&mut Controller);
+    for join in [room as Joins, dial] {
+        let start = |ui: &mut Controller| {
+            stand_in::lacks(Some(Failure::Unavailable));
+            stand_in::speaker(true);
+            join(ui)
+        };
+        against(start, no_keys, |call, _ends, _| async move {
+            let mut pair = Pair::begin(call).await;
+            assert_eq!(pair.stands["muted"], true);
+            for mut word in [seated(1, &[ME, THEM]), plain_state(THEM)] {
+                word["data"]["channelId"] = pair.channel.into();
+                pair.say(word).await;
+            }
+            let up = |pair: &Pair| pair.call.ui.connected && pair.peer.rtc.is_connected();
+            assert!(pair.run(4_000, up).await);
+            pair.peer.mixer = audio::talking(true);
+            pair.speaks = Some((Instant::now(), 0));
+            assert!(hears_them(&mut pair).await);
+            assert!(pair.call.ui.speaking(THEM));
+            assert!(pair.call.ui.problem.as_ref().is_some_and(|p| p.lacking()));
+            // Not even silence goes out, which would read as a fault.
+            assert!(!pair.hears().await);
+            stand_in::lacks(None);
+            assert!(pair.run(6_000, |pair| pair.stands["muted"] == false).await);
+            assert!(pair.hears().await);
+            assert!(hears_them(&mut pair).await);
+            assert!(pair.call.ui.problem.is_none() && !pair.call.ui.silent());
+            assert!(!pair.asked.iter().any(|name| name == "JoinVoice"));
+        })
+        .await
+    }
+}
+
+/// The same the other way round: a call that cannot be heard here goes on for
+/// the others, says so, and plays as soon as there is a speaker.
+#[tokio::test]
+async fn a_call_without_a_speaker_says_so_and_plays_once_it_has_one() {
+    let start = |ui: &mut Controller| {
+        stand_in::speaker(false);
+        room(ui)
+    };
+    against(start, no_keys, |call, _ends, _| async move {
+        let mut pair = Pair::begin(call).await;
+        let mut seats = seated(1, &[ME, THEM]);
+        seats["data"]["channelId"] = pair.channel.into();
+        pair.say(seats).await;
+        let said = |pair: &Pair| {
+            let problem = pair.call.ui.problem.as_ref();
+            problem.is_some_and(|p| p.kind == problem::Kind::Speaker && p.lacking())
+        };
+        assert!(pair.run(4_000, said).await);
+        assert!(pair.run(4_000, |pair| pair.peer.rtc.is_connected()).await);
+        assert!(pair.hears().await);
+        pair.peer.mixer = audio::talking(true);
+        pair.speaks = Some((Instant::now(), 0));
+        stand_in::speaker(true);
+        assert!(hears_them(&mut pair).await);
+        assert!(pair.call.ui.problem.is_none() && pair.call.ui.connected);
     })
     .await
 }

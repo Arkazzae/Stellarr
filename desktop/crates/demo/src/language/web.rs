@@ -1308,6 +1308,7 @@ macro_rules! web {
     ("room.expandThread") => { tr!("Rozszerz wątek na cały środek", "Expand thread across the room", "Thread in voller Breite öffnen") };
     ("room.files") => { tr!("Pliki", "Files", "Dateien") };
     ("room.goToMessage") => { tr!("Przejdź do wiadomości", "Go to message", "Zur Nachricht gehen") };
+    ("room.hideProblem") => { tr!("Ukryj", "Hide", "Ausblenden") };
     ("room.joinAgain") => { tr!("Spróbuj dołączyć", "Try joining", "Beitritt versuchen") };
     ("room.loadOlderIndex") => { tr!("Pokaż starsze wyniki", "Show older results", "Ältere Ergebnisse anzeigen") };
     ("room.loadingPins") => { tr!("Wczytywanie przypiętych wiadomości…", "Loading pinned messages…", "Angeheftete Nachrichten werden geladen…") };
@@ -2302,6 +2303,7 @@ macro_rules! web {
     ("voiceBar.leaveFullscreen") => { tr!("Opuść pełny ekran", "Leave fullscreen", "Vollbild beenden") };
     ("voiceBar.lessOften") => { tr!("Rzadziej używane podczas połączenia", "Used less often during a call", "Weniger häufig während eines Anrufs verwendet") };
     ("voiceBar.micDrawerTitle") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
+    ("voiceBar.micMissing") => { tr!("Brak mikrofonu, spróbuj ponownie", "No microphone, try again", "Kein Mikrofon, erneut versuchen") };
     ("voiceBar.micQualityMenu") => { tr!("Jakość i ustawienia mikrofonu", "Microphone quality and settings", "Mikrofonqualität und Einstellungen") };
     ("voiceBar.more") => { tr!("Więcej", "More", "Mehr") };
     ("voiceBar.moreCallOptions") => { tr!("Więcej opcji rozmowy", "More call options", "Mehr Anrufoptionen") };
