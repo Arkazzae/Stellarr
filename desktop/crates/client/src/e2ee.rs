@@ -156,9 +156,12 @@ fn backup_keys(code: &str, params: &Value) -> ResultWire<(Bytes, Bytes)> {
         input.as_bytes(),
         master.as_mut(),
     );
+    // No salt here, as in the web's pin.ts: the backup's own went into the
+    // master key above, and the labels keep the two keys apart. With any
+    // other salt no backup made so far would open.
     Ok((
-        expand(&*master, b"", b"stellarr/e2ee/pin/auth/v1")?,
-        expand(&*master, b"", b"stellarr/e2ee/pin/enc/v1")?,
+        expand(&*master, &[], b"stellarr/e2ee/pin/auth/v1")?,
+        expand(&*master, &[], b"stellarr/e2ee/pin/enc/v1")?,
     ))
 }
 
