@@ -1,19 +1,21 @@
 //! The real engine behind a page, through the app's own session code:
 //! Orbita on a call's stage, in the room column and in full screen, a
-//! reload, the microphone's level a page asks for, and what the picture
-//! path costs. Needs the helper built in the target folder (or
-//! `STELLARR_ENGINE_HELPER`), the engine pack in `STELLARR_ENGINE_DIR`,
-//! `STELLARR_API_BIN` and `sqlite3`; Linux and macOS only, where it can ask
-//! about processes.
+//! reload, the microphone's level a page asks for, a game's canvas through
+//! full screen and back, and what the picture path costs. Needs the helper
+//! built in the target folder (or `STELLARR_ENGINE_HELPER`), the engine pack
+//! in `STELLARR_ENGINE_DIR`, `STELLARR_API_BIN` and `sqlite3`; Linux and
+//! macOS only, where it can ask about processes.
 //! Shots go to `STELLARR_ACTIVITY_PPM`; numbers go to stderr as `REPORT`.
 #[path = "../../../../../engine-helper/tests/support/instance.rs"]
 mod instance;
 #[cfg(target_os = "macos")]
 mod macos;
+#[path = "../../../../../engine-helper/tests/support/provider.rs"]
+mod provider;
 
 use super::tests::{
-    CALL, click, content, deliver, folder, in_call, own, playing, profiles, scene, session, setup,
-    shared, shot, shot_at, target, until_for,
+    CALL, click, content, deliver, folder, in_call, own, pixel, playing, profiles, scene, session,
+    setup, shared, shot, shot_at, target, until_for,
 };
 use super::*;
 use instance::{Instance, Launch, ORIGIN};
@@ -28,10 +30,8 @@ const OPTION: [u8; 3] = [0x39, 0x31, 0x5b];
 const START: Duration = Duration::from_secs(45);
 
 /// A setup for the helper in the target folder and the engine pack, with
-/// the app's engine switches and those for the instance's front. The
-/// front's certificate is self-signed: the engine takes it as it takes one
-/// the person pinned, by the key the app reads from the certificate itself.
-fn engine(dir: &Path, instance: &Instance) -> Setup {
+/// the app's engine switches and these.
+fn helper(dir: &Path, more: impl IntoIterator<Item = String>) -> Setup {
     let helper = std::env::var_os("STELLARR_ENGINE_HELPER")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -46,23 +46,27 @@ fn engine(dir: &Path, instance: &Instance) -> Setup {
     // helper's own tests take them: `STELLARR_ENGINE_SWITCHES`, separated
     // by `;`.
     let mut switches = setup::engine_switches();
-    let more = std::env::var("STELLARR_ENGINE_SWITCHES").unwrap_or_default();
-    switches.extend(more.split(';').filter(|s| !s.is_empty()).map(String::from));
-    let accept = "ignore-certificate-errors-spki-list=";
-    switches.extend(
-        instance
-            .switches()
-            .into_iter()
-            .filter(|s| !s.starts_with(accept)),
-    );
+    let here = std::env::var("STELLARR_ENGINE_SWITCHES").unwrap_or_default();
+    switches.extend(here.split(';').filter(|s| !s.is_empty()).map(String::from));
+    switches.extend(more);
     setup.switches(switches);
     if setup::sandbox() {
         setup.sandbox = stellarr_engine::Sandbox::On;
     }
+    setup.log = Some(dir.join("helper.log"));
+    setup
+}
+
+/// [helper] with the switches for the instance's front. The front's
+/// certificate is self-signed: the engine takes it as it takes one the
+/// person pinned, by the key the app reads from the certificate itself.
+fn engine(dir: &Path, instance: &Instance) -> Setup {
+    let accept = "ignore-certificate-errors-spki-list=";
+    let front = instance.switches().into_iter();
+    let mut setup = helper(dir, front.filter(|s| !s.starts_with(accept)));
     let key = stellarr_client::trust::engine_key(&instance.front.certificate);
     assert_eq!(key.as_deref(), Some(instance.front.spki.as_str()));
     setup.pinned = Arc::new(move |origin: &str| key.clone().filter(|_| origin == ORIGIN));
-    setup.log = Some(dir.join("helper.log"));
     setup
 }
 
@@ -270,6 +274,70 @@ fn orbita_runs_as_a_page_on_the_stage_in_the_room_and_in_full_screen() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The canvas of the helper's own test (`tests/screen`) in the app's scene:
+/// into full screen and back again and again, on displays of three sizes.
+#[test]
+#[ignore = "needs the helper and the engine pack"]
+fn a_games_canvas_fills_the_scene_in_full_screen_and_the_room() {
+    let page = include_str!("../../../../../engine-helper/tests/screen/index.html");
+    let provider = provider::Provider::start(page);
+    // Only macOS is sure to have what WebGPU draws with.
+    let kinds: &[&str] = if cfg!(target_os = "macos") {
+        &["webgpu", "webgl2"]
+    } else {
+        &["webgl2"]
+    };
+    for (kind, (w, h, scale)) in kinds.iter().flat_map(|kind| {
+        let screens = [(1920, 1080, 1), (2560, 1440, 1), (1512, 982, 2)];
+        screens.map(|screen| (kind, screen))
+    }) {
+        let dir = folder("canvas");
+        let (mut c, _) = scene(w, h, Some(helper(&dir, provider.names())));
+        c.rescale(scale as f32);
+        let (handle, _rx, _calls) = Handle::page_fixture("room-1", "canvas", "Gra");
+        let game = Page {
+            src: format!("https://chat.test/embed/film?{kind}"),
+            cookie: None,
+            origin: provider::ORIGIN.into(),
+            permissions: vec![],
+            embed_hosts: vec![],
+            load: 0,
+            files: false,
+            gifs: false,
+            giphy: false,
+        };
+        own(&mut c, handle, game);
+        let fills = |c: &mut ChatScene, what: &str| {
+            let what = format!("{kind} at {w}x{h}, {what}");
+            until_for(c, &what, START, |c| {
+                assert!(session(c).body.trouble().is_none(), "{}", helper_log(&dir));
+                let r = content(c);
+                let s = shot_at(c, "canvas", scale);
+                let quarter = |x: u32, y: u32| {
+                    let x = r.x + (r.width * x / 4) as i32;
+                    let y = r.y + (r.height * y / 4) as i32;
+                    let k = scale as i32;
+                    pixel(&s, w * scale, (x * k, y * k))
+                };
+                let quarters = [quarter(1, 1), quarter(3, 1), quarter(1, 3), quarter(3, 3)];
+                quarters == [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]]
+            });
+        };
+        fills(&mut c, "the room");
+        for _ in 0..3 {
+            let full = target(&c, window::Target::Full).unwrap();
+            click(&mut c, full);
+            assert_eq!(c.activity_mode(), Some(Mode::Full));
+            fills(&mut c, "full screen");
+            c.event(Event::Key(Key::Escape), 0);
+            assert_eq!(c.activity_mode(), Some(Mode::Room));
+            fills(&mut c, "the room again");
+        }
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]

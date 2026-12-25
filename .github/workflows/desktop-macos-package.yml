@@ -95,15 +95,16 @@ jobs:
       - name: Check the disk image as a download
         timeout-minutes: 15
         run: bash packaging/macos/check.sh
-      # The system's own word on every process of the engine as packaged, and
-      # that none of them outlives the app.
-      - name: Check the activity engine's processes
-        timeout-minutes: 15
+      # The system's own word on every process of the engine as packaged,
+      # that none of them outlives the app, and that a game's canvas is drawn
+      # in full screen, WebGPU's too, which only this runner has.
+      - name: Check the activity engine
+        timeout-minutes: 20
         run: |
           engine="$PWD/target/ship/Stellarr Engine.app/Contents"
           export STELLARR_ENGINE_HELPER="$engine/MacOS/stellarr-engine-helper"
           export STELLARR_ENGINE_DIR="$engine/Frameworks/Chromium Embedded Framework.framework"
-          cargo test --locked -p stellarr-engine-helper --test macos --test boot --test killed_app -- --ignored --nocapture --test-threads=1
+          cargo test --locked -p stellarr-engine-helper --test macos --test boot --test killed_app --test screen -- --ignored --nocapture --test-threads=1
       # Version 0.0.1 of the app, which looks for its updates on this machine
       # and trusts a key made here (tools/update-rehearsal.mjs), brings the
       # disk image above and becomes the new one, and comes back after a

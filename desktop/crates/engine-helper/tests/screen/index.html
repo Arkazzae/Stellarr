@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screen</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #303030 }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block }
+</style>
+</head>
+<body>
+<script>
+  // Fills the view with a canvas as a game does and paints it anew every
+  // frame: the four corners red, green, blue and white, and in the middle a
+  // block that turns yellow and cyan by turns, so that a picture that stopped
+  // is told from one that goes on. `?webgl2`, `?webgpu` or `?2d` says what
+  // draws it.
+  const kind = location.search.slice(1).split("&")[0] || "2d";
+  const log = (what, value) => console.log("probe " + what + " " + JSON.stringify(value));
+  addEventListener("error", e => log("error", e.message));
+  addEventListener("unhandledrejection", e => log("error", String(e.reason?.message ?? e.reason)));
+
+  const canvas = document.createElement("canvas");
+  document.body.append(canvas);
+  let size = null, shown = [0, 0];
+  new ResizeObserver(entries => {
+    const box = entries.at(-1).devicePixelContentBoxSize[0];
+    size = [box.inlineSize, box.blockSize];
+  }).observe(canvas, { box: "device-pixel-content-box" });
+
+  async function webgl2() {
+    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+    if (!gl) throw new Error("no WebGL 2");
+    canvas.addEventListener("webglcontextlost", () => log("lost", "webgl2"));
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    log("renderer", info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    const fill = (x, y, w, h, r, g, b) => {
+      gl.scissor(x, y, w, h);
+      gl.clearColor(r, g, b, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    };
+    gl.enable(gl.SCISSOR_TEST);
+    return (w, h, odd) => {
+      const [x, y] = [w >> 1, h >> 1];
+      fill(0, y, x, h - y, 1, 0, 0);
+      fill(x, y, w - x, h - y, 0, 1, 0);
+      fill(0, 0, x, y, 0, 0, 1);
+      fill(x, 0, w - x, y, 1, 1, 1);
+      fill(x - 40, y - 40, 80, 80, odd ? 0 : 1, 1, odd ? 1 : 0);
+    };
+  }
+
+  async function webgpu() {
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
+    if (!adapter) throw new Error("no WebGPU adapter");
+    const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+    log("renderer", { vendor, architecture, description, isFallbackAdapter });
+    const device = await adapter.requestDevice({ requiredLimits: { maxTextureDimension2D: adapter.limits.maxTextureDimension2D } });
+    device.lost.then(({ reason, message }) => log("lost", [reason, message]));
+    device.addEventListener("uncapturederror", e => log("error", e.error.message));
+    const context = canvas.getContext("webgpu");
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({ device, format, alphaMode: "opaque", viewFormats: [format + "-srgb"] });
+    log("format", format);
+    const module = device.createShaderModule({ code: `
+      @group(0) @binding(0) var<uniform> odd: vec4f;
+      @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+        return vec4f(f32((i << 1) & 2) * 2 - 1, f32(i & 2) * 2 - 1, 0, 1);
+      }
+      @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+        let half = floor(odd.yz / 2);
+        if (all(abs(at.xy - half) < vec2f(40))) { return vec4f(1 - odd.x, 1, odd.x, 1); }
+        let right = at.x >= half.x;
+        if (at.y < half.y) { return select(vec4f(1, 0, 0, 1), vec4f(0, 1, 0, 1), right); }
+        return select(vec4f(0, 0, 1, 1), vec4f(1, 1, 1, 1), right);
+      }` });
+    const pipeline = device.createRenderPipeline({ layout: "auto", vertex: { module }, fragment: { module, targets: [{ format }] } });
+    const uniform = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniform } }] });
+    return (w, h, odd) => {
+      device.queue.writeBuffer(uniform, 0, new Float32Array([odd ? 1 : 0, w, h, 0]));
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }] });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, group);
+      pass.draw(3);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+    };
+  }
+
+  async function flat() {
+    const g = canvas.getContext("2d");
+    log("renderer", "2d");
+    return (w, h, odd) => {
+      const [x, y] = [w >> 1, h >> 1];
+      for (const [colour, ...box] of [["#f00", 0, 0, x, y], ["#0f0", x, 0, w - x, y], ["#00f", 0, y, x, h - y],
+        ["#fff", x, y, w - x, h - y], [odd ? "#0ff" : "#ff0", x - 40, y - 40, 80, 80]]) {
+        g.fillStyle = colour;
+        g.fillRect(...box);
+      }
+    };
+  }
+
+  addEventListener("resize", () => log("resize", [innerWidth, innerHeight, devicePixelRatio]));
+
+  let frames = 0;
+  ({ webgl2, webgpu, "2d": flat })[kind]().then(draw => {
+    log("ready", kind);
+    const tick = () => {
+      requestAnimationFrame(tick);
+      if (!size) return;
+      if (shown[0] !== size[0] || shown[1] !== size[1]) {
+        shown = size;
+        [canvas.width, canvas.height] = size;
+        log("canvas", size);
+      }
+      draw(canvas.width, canvas.height, ++frames >> 3 & 1);
+    };
+    requestAnimationFrame(tick);
+  }, error => log("failed", String(error?.message ?? error)));
+</script>
+</body>
+</html>

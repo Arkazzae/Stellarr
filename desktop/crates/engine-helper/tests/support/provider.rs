@@ -151,19 +151,27 @@ impl Provider {
         }
     }
 
-    /// The engine's switches: the app's own for a player, the names sent to
-    /// the two servers and, unless the provider is to be `near` too, its
-    /// address counted as public.
-    pub fn switches(&self, near: bool) -> Vec<String> {
-        let mut switches = vec![
-            "autoplay-policy=no-user-gesture-required".into(),
-            "enable-features=LocalNetworkAccessChecksWebRTC".into(),
+    /// The switches that send the names to the two servers and trust them.
+    pub fn names(&self) -> Vec<String> {
+        vec![
             format!(
                 "host-resolver-rules=MAP near.test 127.0.0.1:{},MAP *.test 127.0.0.1:{},EXCLUDE 127.0.0.1,MAP * ~NOTFOUND",
                 self.near_port, self.port
             ),
             format!("ignore-certificate-errors-spki-list={}", self.spki),
-        ];
+        ]
+    }
+
+    /// The engine's switches: the app's own for a player, the names sent to
+    /// the two servers and, unless the provider is to be `near` too, its
+    /// address counted as public.
+    pub fn switches(&self, near: bool) -> Vec<String> {
+        let mut switches = self.names();
+        switches.extend([
+            "autoplay-policy=no-user-gesture-required".into(),
+            "disable-gpu-compositing".into(),
+            "enable-features=LocalNetworkAccessChecksWebRTC".into(),
+        ]);
         if !near {
             switches.push(format!(
                 "ip-address-space-overrides=127.0.0.1:{}=public",
