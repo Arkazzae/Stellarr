@@ -114,7 +114,8 @@
   addEventListener("keydown", e => log("key", [e.key, e.code]));
 
   let frames = 0;
-  ({ webgl2, webgpu, "2d": flat })[kind]().then(draw => {
+  const start = kind === "webgpu" ? webgpu : kind === "webgl2" ? webgl2 : flat;
+  start().then(draw => {
     log("ready", kind);
     const tick = () => {
       requestAnimationFrame(tick);
