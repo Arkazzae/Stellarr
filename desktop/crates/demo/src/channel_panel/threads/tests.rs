@@ -134,15 +134,14 @@ pub(super) fn load(c: &mut ChatScene, expanded: bool, count: usize) {
     c.lookup_result(0, token, ResultView::Thread(id, rows(count)));
     c.thread_field_focus()
 }
-/// Goes on with Tab until the keyboard is on `stop`.
-fn tab_to(c: &mut ChatScene, reverse: bool, stop: Hit) {
-    for _ in 0..99 {
-        c.event(Event::Tab { reverse }, 0);
-        if c.panel.stop == Some(stop) {
-            return;
-        }
-    }
-    panic!("Tab does not come to {stop:?}")
+/// A reader moves the keyboard to `stop`.
+pub(super) fn read_to(c: &mut ChatScene, stop: Hit) {
+    use crate::accessibility::{Snapshot, Target};
+    let items = Snapshot::new(1., None, Some(c)).items;
+    let own = |t: &Target| matches!(t, Target::Thread(_) | Target::ThreadEntry(_));
+    let mut own = items.iter().filter(|i| own(i.target()));
+    let there = own.any(|i| i.focus(None, Some(c)) && c.panel.stop == Some(stop));
+    assert!(there, "no {stop:?}");
 }
 #[test]
 fn replies_stay_on_root_and_leave_channel_draft_alone() {
@@ -159,9 +158,7 @@ fn replies_stay_on_root_and_leave_channel_draft_alone() {
         c.finish_send(0, None);
         assert_eq!(c.room().draft.body, "channel");
     }
-    // Shift+Tab goes from the field through the plus and the messages to
-    // expand.
-    tab_to(&mut c, true, Hit::Expand);
+    read_to(&mut c, Hit::Expand);
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.panel_rect().width > PANEL_WIDTH);
     c.event(Event::Text("retry".into()), 0);
@@ -503,7 +500,7 @@ fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
     let why = read(&c, accesskit::Role::Alert);
     assert_eq!(why.label(), Some("Brak dostępu do kanału."));
     // The keyboard throws the draft away as a click does, once it is asked.
-    tab_to(&mut c, false, Hit::Discard);
+    read_to(&mut c, Hit::Discard);
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.has_drafts());
     c.event(Event::Key(Key::Enter), 0);
@@ -527,7 +524,7 @@ fn a_connection_that_comes_back_reads_the_open_thread_again() {
 /// Chooses what the sheet behind the plus finds first by `name`.
 fn find(c: &mut ChatScene, name: &str) {
     c.event(Event::Text(name.into()), 0);
-    c.event(Event::Tab { reverse: false }, 0);
+    assert!(c.focus_command_sheet(crate::suggestions::Stop::Entry(0)));
     c.event(Event::Key(Key::Enter), 0);
 }
 fn select(c: &mut ChatScene, n: usize) {
@@ -637,10 +634,7 @@ fn poll_form_and_scheduled_files_keep_root() {
         c.event(Event::Text(value.into()), 0);
         c.event(Event::Key(Key::Enter), 0);
     }
-    // Past the new third answer, its buttons and the choices to "send".
-    for _ in 0..7 {
-        c.event(Event::Tab { reverse: false }, 0);
-    }
+    crate::accessibility::read_to(&mut c, web!("composer.poll.send"));
     c.event(Event::Key(Key::Enter), 0);
     let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
         panic!()
@@ -1225,7 +1219,7 @@ fn the_heads_buttons_spread_and_close_the_thread_where_the_web_has_them() {
     }
 }
 #[test]
-fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
+fn a_reader_has_the_threads_buttons_in_the_web_order_and_keys_press_them() {
     use crate::accessibility::{Snapshot, Target};
     let names = |c: &ChatScene| -> Vec<String> {
         Snapshot::new(1., None, Some(c))
@@ -1237,11 +1231,6 @@ fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
     };
     let mut c = scene(1440, 900);
     load(&mut c, false, 3);
-    // Tab from the page enters the reader at its first button.
-    c.panel.focused = false;
-    assert!(c.tab_into_panel(false));
-    assert_eq!(c.panel.stop, Some(Hit::Expand));
-    c.panel.stop = None;
     assert_eq!(
         names(&c)[..4],
         [
@@ -1251,18 +1240,12 @@ fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
             web!("room.threadPlaceholder"),
         ]
     );
-    // From the field, Tab goes to the field's buttons; Shift+Tab back to
-    // the plus.
-    c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.panel.stop, Some(Hit::Format));
-    c.event(Event::Tab { reverse: true }, 0);
-    assert_eq!(c.panel.stop, None);
-    c.event(Event::Tab { reverse: true }, 0);
-    assert_eq!(c.panel.stop, Some(Hit::Extras));
-    c.event(Event::Tab { reverse: true }, 0);
-    let last = Control::Reply(2);
-    assert_eq!(c.panel.stop, Some(Hit::Entry(last)));
-    tab_to(&mut c, true, Hit::Expand);
+    // Tab leaves the keyboard in the field, and asks for no frame.
+    for reverse in [false, true] {
+        assert!(!c.event(Event::Tab { reverse }, 0));
+        assert!(c.panel.focused && c.panel.stop.is_none());
+    }
+    read_to(&mut c, Hit::Expand);
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.panel_rect().width > PANEL_WIDTH);
     assert_eq!(names(&c)[0], web!("room.restoreThread"));
@@ -1271,20 +1254,23 @@ fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
     assert_eq!(c.panel.stop, None);
     assert_eq!(c.thread_caption(), "a");
     // Space presses Close as a click would.
-    tab_to(&mut c, true, Hit::Close);
+    read_to(&mut c, Hit::Close);
     c.event(Event::Text(" ".into()), 0);
     assert!(!c.panel.reading());
 }
 
 #[test]
-fn tab_leaves_a_thread_beside_the_room_and_a_reader_has_both() {
-    use crate::accessibility::{Snapshot, Target};
+fn a_reader_has_a_thread_and_the_room_beside_it() {
+    use crate::accessibility::{Snapshot, Target, parts::Part};
     let mut c = scene(1440, 900);
     load(&mut c, false, 3);
-    c.panel.stop = Some(Hit::Expand);
-    c.event(Event::Tab { reverse: true }, 0);
+    read_to(&mut c, Hit::Expand);
+    let tree = Snapshot::new(1., None, Some(&c));
+    let room = |i: &&crate::accessibility::Item| matches!(i.target(), Target::Shell(k) if Part::of(*k, true) == Part::Room);
+    let beside = tree.items.iter().find(room).unwrap();
+    assert!(beside.focus(None, Some(&mut c)));
+    let page = Target::Shell(c.focus.focused.unwrap());
     assert!(c.panel.reading() && !c.panel.focused);
-    let page = Target::Shell(c.focus.focused.expect("a control of the page"));
     let tree = Snapshot::new(1., None, Some(&c));
     let lit: Vec<_> = tree.items.iter().filter(|i| i.focused).collect();
     assert!(lit.len() == 1 && *lit[0].target() == page);
@@ -1293,13 +1279,12 @@ fn tab_leaves_a_thread_beside_the_room_and_a_reader_has_both() {
             .iter()
             .any(|i| matches!(i.target(), Target::Thread(_)))
     );
-    // On from there, the thread is next.
-    c.event(Event::Tab { reverse: false }, 0);
-    assert!(c.panel.focused && c.panel.stop == Some(Hit::Expand));
+    read_to(&mut c, Hit::Expand);
+    assert!(c.panel.focused);
 }
 
 #[test]
-fn tab_leaves_a_thread_over_the_room_for_what_stands_beside_it() {
+fn a_thread_over_the_room_leaves_what_stands_beside_it() {
     use crate::accessibility::{Snapshot, Target, parts::Part};
     let room = |c: &ChatScene| {
         let tree = Snapshot::new(1., None, Some(c));
@@ -1319,21 +1304,11 @@ fn tab_leaves_a_thread_over_the_room_for_what_stands_beside_it() {
     let tree = Snapshot::new(1., None, Some(&c));
     let spread = tree.items.iter().find(|i| i.focused).unwrap();
     assert_eq!(spread.node.toggled(), Some(accesskit::Toggled::True));
-    c.event(Event::Tab { reverse: true }, 0);
-    assert!(c.panel.reading() && !c.panel.focused);
-    let last = c.focus.focused.expect("a control beside the thread");
-    assert!(Part::of(last, true) != Part::Room);
-    c.event(Event::Tab { reverse: false }, 0);
-    assert!(c.panel.focused && c.panel.stop == Some(Hit::Expand));
-    // On a phone it is all there is, so Tab goes round in it.
+    assert!(!crate::accessibility::reading_order(&c).is_empty());
+    // On a phone it is all there is.
     let mut c = scene(420, 900);
     load(&mut c, false, 3);
     assert!(!room(&c));
-    c.panel.stop = Some(Hit::Expand);
-    c.event(Event::Tab { reverse: true }, 0);
-    assert!(c.panel.focused && c.panel.stop != Some(Hit::Expand));
-    c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.panel.stop, Some(Hit::Expand));
 }
 
 #[test]
@@ -1359,22 +1334,9 @@ fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     let mut list = rows(3);
     list[1].content = "[mapa](https://mapy.example/noc) i ||to tu||".into();
     shown(&mut c, &list);
-    c.panel.focused = false;
-    assert!(c.tab_into_panel(false));
-    // The messages lead to the field's plus.
-    let tab = |c: &mut ChatScene| {
-        c.event(Event::Tab { reverse: false }, 0);
-        while !matches!(
-            c.panel.stop,
-            None | Some(Hit::Entry(Control::Words(..)) | Hit::Extras)
-        ) {
-            c.event(Event::Tab { reverse: false }, 0);
-        }
-        c.panel.stop
-    };
     let (link, spoiler) = (Stop::Link(0), Stop::Spoiler(0));
     let on = |i, stop| Some(Hit::Entry(Control::Words(i, stop)));
-    assert_eq!(tab(&mut c), on(1, link));
+    read_to(&mut c, on(1, link).unwrap());
     // A link takes Enter alone.
     c.take_action();
     c.event(Event::Text(" ".into()), 0);
@@ -1382,7 +1344,7 @@ fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     c.event(Event::Key(Key::Enter), 0);
     let map = Action::OpenWeb("https://mapy.example/noc".into());
     assert_eq!(c.take_action(), Some(map));
-    assert_eq!(tab(&mut c), on(1, spoiler));
+    read_to(&mut c, on(1, spoiler).unwrap());
     let label = web!("message.spoiler").to_owned();
     assert_eq!(words(&c), [("mapa".to_owned(), false), (label, true)]);
     // Uncovered, it keeps the keyboard while it is read, also when a reply
@@ -1398,7 +1360,7 @@ fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     assert_eq!(words(&c)[1], hidden);
     c.thread_changed(0, ThreadChange::Removed("z".into()));
     assert_eq!(c.panel.stop, on(1, spoiler));
-    assert_eq!(tab(&mut c), Some(Hit::Extras));
+    read_to(&mut c, Hit::Extras);
     // A reader's own focus goes to the link and nowhere it is not.
     let at = |c: &ChatScene, stop| {
         let mut items = Snapshot::new(1., None, Some(c)).items.into_iter();
@@ -1415,7 +1377,7 @@ fn a_threads_formatting_bar_takes_the_keyboard_and_is_read() {
     let mut c = scene(1440, 900);
     load(&mut c, false, 1);
     let open = |c: &mut ChatScene| {
-        tab_to(c, false, Hit::Format);
+        read_to(c, Hit::Format);
         c.event(Event::Key(Key::Enter), 0);
     };
     let focused = |c: &ChatScene| {
@@ -1426,13 +1388,13 @@ fn a_threads_formatting_bar_takes_the_keyboard_and_is_read() {
     c.event(Event::Text("noc".into()), 0);
     c.event(Event::Key(Key::SelectAll), 0);
     open(&mut c);
-    tab_to(&mut c, false, Hit::Style(Key::Bold));
+    read_to(&mut c, Hit::Style(Key::Bold));
     assert_eq!(focused(&c).as_deref(), Some(web!("composer.formatBold")));
     // Escape closes the bar and leaves the keyboard on its button.
     c.event(Event::Key(Key::Escape), 0);
     assert_eq!(c.panel.stop, Some(Hit::Format));
     c.event(Event::Key(Key::Enter), 0);
-    tab_to(&mut c, false, Hit::Style(Key::Bold));
+    read_to(&mut c, Hit::Style(Key::Bold));
     c.event(Event::Key(Key::Enter), 0);
     // The words are marked and the field has the keyboard again.
     assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**noc**");
@@ -1464,15 +1426,8 @@ fn what_a_threads_messages_have_to_press_is_reached_read_and_pressed() {
     use crate::transcript::HeadStop;
     use Control::*;
     let mut c = laden(1440, 900);
-    c.panel.focused = false;
-    assert!(c.tab_into_panel(false));
-    let mut walked = vec![];
-    while c.panel.stop != Some(Hit::Extras) {
-        if let Some(Hit::Entry(c)) = c.panel.stop {
-            walked.push(c);
-        }
-        c.event(Event::Tab { reverse: false }, 0);
-    }
+    let stops = c.thread_row_stops().into_iter();
+    let walked: Vec<_> = stops.map(|(stop, _)| stop).collect();
     let tree = Snapshot::new(1., None, Some(&c));
     let read = |i: &crate::accessibility::Item| match i.target() {
         Target::ThreadEntry(c) => Some(*c),
@@ -1511,11 +1466,7 @@ fn what_a_threads_messages_have_to_press_is_reached_read_and_pressed() {
     // The button that went with its press leaves the keyboard at its
     // message.
     assert_eq!(press(&mut c, change), None);
-    c.event(Event::Tab { reverse: false }, 0);
-    let Some(Hit::Entry(on)) = c.panel.stop else {
-        panic!("still in the messages")
-    };
-    assert_eq!(row_control(on), Some(0));
+    assert_eq!(c.thread_held_row(), Some(0));
     press(&mut c, Reply(1));
     assert!(c.panel.focused && c.panel.stop.is_none(), "in the field");
 }
@@ -1523,8 +1474,8 @@ fn what_a_threads_messages_have_to_press_is_reached_read_and_pressed() {
 #[test]
 fn the_ring_shows_what_the_keyboard_is_on_in_a_threads_messages() {
     let mut c = laden(1440, 900);
-    // Tab was used last, so the focus is visible.
-    c.event(Event::Tab { reverse: false }, 0);
+    // A key was used last, so the focus is visible.
+    c.event(Event::Key(Key::Home), 0);
     let stops = c.thread_row_stops();
     let shots: Vec<_> = stops
         .iter()
@@ -1578,7 +1529,7 @@ fn a_webhooks_name_in_a_thread_opens_its_card() {
 }
 
 #[test]
-fn tab_goes_from_a_threads_editor_to_its_buttons_and_back() {
+fn a_threads_editor_keeps_tab_and_has_buttons_for_a_reader() {
     use crate::accessibility::{Snapshot, Target};
     let mut c = scene(1440, 900);
     load(&mut c, false, 4);
@@ -1601,15 +1552,14 @@ fn tab_goes_from_a_threads_editor_to_its_buttons_and_back() {
     assert_eq!(&words.body[words.selection()], "Kto");
     c.event(Event::Key(Key::End), 0);
     c.event(Event::Tab { reverse: false }, 0);
-    assert!(lit(&c, Control::EditCancel(3)));
-    c.event(Event::Tab { reverse: true }, 0);
+    assert!(lit(&c, Control::EditField(3)));
     c.event(Event::Text("!".into()), 0);
     let edit = |c: &ChatScene| {
         let row = c.panel.thread_row(3).unwrap();
         row.edit.as_ref().map(|e| e.draft.body.clone())
     };
     assert_eq!(edit(&c).unwrap(), "Kto idzie dziś na nocny spacer?!");
-    c.event(Event::Tab { reverse: false }, 0);
+    read_to(&mut c, Hit::Entry(Control::EditCancel(3)));
     c.event(Event::Key(Key::Enter), 0);
     assert!(edit(&c).is_none() && c.panel.reading());
     assert!(!c.typing(), "the keyboard goes with the editor");
@@ -1708,7 +1658,7 @@ fn the_thread_field_counts_its_scheduled_replies() {
 }
 
 #[test]
-fn pokaz_over_the_thread_field_is_a_tab_stop_with_the_bars_words() {
+fn pokaz_over_the_thread_field_is_read_with_the_bars_words() {
     use crate::accessibility::{Snapshot, Target};
     crate::language::sign_in(crate::language::Locale::Pl);
     let mut c = scene(1440, 900);
@@ -1725,9 +1675,6 @@ fn pokaz_over_the_thread_field_is_a_tab_stop_with_the_bars_words() {
             .collect()
     };
     // Nothing waits: the messages lead to the plus.
-    c.panel.focused = false;
-    assert!(c.tab_into_panel(false));
-    tab_to(&mut c, false, Hit::Extras);
     assert!(
         named(&c)
             .iter()
@@ -1748,8 +1695,7 @@ fn pokaz_over_the_thread_field_is_a_tab_stop_with_the_bars_words() {
     );
     let about = names[at(web!("scheduled.bar.show"))].1.clone().unwrap();
     assert!(about.starts_with("2 zaplanowane w tym wątku"), "{about}");
-    c.event(Event::Tab { reverse: true }, 0);
-    assert_eq!(c.panel.stop, Some(Hit::ShowScheduled));
+    read_to(&mut c, Hit::ShowScheduled);
     let focused = Snapshot::new(1., None, Some(&c))
         .items
         .into_iter()
@@ -1841,15 +1787,9 @@ fn tomorrow_at_nine() -> stellarr_client::chat_ops::agenda::clock::Timestamp {
     let today = clock::wall(Timestamp::now(), &zone).date;
     clock::instant_at(clock::add_days(today, 1), 9, 0, &zone).unwrap()
 }
-/// Tabs to the popover's Zaplanuj and presses it.
+/// Presses the popover's Zaplanuj, as a reader does.
 fn confirm_time(c: &mut ChatScene) {
-    use crate::chat_ops::agenda::when::Spot;
-    for _ in 0..8 {
-        if c.later_when().expect("the popover").focus == Spot::Confirm {
-            break;
-        }
-        c.event(Event::Tab { reverse: false }, 0);
-    }
+    crate::accessibility::read_to(c, web!("composer.schedule.confirm"));
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.later_when().is_none());
 }
@@ -2213,7 +2153,6 @@ fn the_command_sheet_goes_with_the_thread_it_opened_from() {
     // had the reply's words with it, and the channel has its own.
     c.thread_changed(0, ThreadChange::Removed("0".into()));
     assert!(!c.plus_open() && !c.suggesting());
-    c.event(Event::Tab { reverse: true }, 0);
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.room().draft.body, "channel");
 }
@@ -2362,7 +2301,7 @@ fn a_thread_message_opens_the_channels_message_menu() {
         c.event(Event::Key(key), 0);
     }
     assert!(c.delete_question_open());
-    c.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut c);
     c.event(Event::Key(Key::Enter), 0);
     assert!(matches!(c.take_action(), Some(Action::Chat(0, Op::Remove(id))) if id == "3"));
     c.chat_result(0, ResultView::Done);

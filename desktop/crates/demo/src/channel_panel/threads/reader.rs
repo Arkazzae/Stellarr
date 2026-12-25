@@ -722,7 +722,7 @@ impl ChatScene {
         let target = &self.panel.reader.as_ref()?.target;
         let draft = self.threads.drafts.get_mut(target)?;
         let code = draft.is_code();
-        code.then(|| draft.type_code(e, &mut self.shell.release_tab))
+        code.then(|| draft.type_code(e))
     }
     /// The thread strip's drag, ahead of the buttons under the pointer.
     fn carry_thread_chip(&mut self, e: &Event, r: Rect) -> bool {
@@ -837,7 +837,7 @@ impl ChatScene {
             self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
         }
         self.paint_box(s, laid.frame, Site::Thread, typing, code);
-        // The look of a button that Tab may have come to.
+        // The look of a button that a reader may have come to.
         let tool = |c: Control, r: Rect| Look {
             focus: code && focused && self.panel.stop == Some(Hit::Tool(c)),
             square: code && laid.touch,

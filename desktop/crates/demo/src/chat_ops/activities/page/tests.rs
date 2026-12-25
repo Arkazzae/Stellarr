@@ -194,6 +194,13 @@ pub(super) fn pushed(watch: &setup::Watch, start: usize, parts: &[&str]) -> bool
         .any(|l| l.starts_with("push {") && parts.iter().all(|p| l.contains(p)))
 }
 
+/// How often the page's frame was given the keyboard without a press.
+fn entered(watch: &setup::Watch) -> usize {
+    let lines = watch.lines(1);
+    let of = |l: &&String| l.starts_with("push {") && l.contains(r#""keys":true"#);
+    lines.iter().filter(of).count()
+}
+
 pub(super) fn loaded(c: &mut ChatScene) {
     until(c, "the page to load", |c| {
         session(c).state(c.activity.clock).is_none()
@@ -664,28 +671,23 @@ fn keys_reach_a_page_only_while_it_has_the_focus() {
     until(&mut c, "the Tab", |_| watch.said(1, "key Up 9 0 0"));
     c.event(Event::Tab { reverse: true }, 0);
     until(&mut c, "Shift+Tab", |_| watch.said(1, "key Up 9 0 2"));
-    // The page's focus went past its last stop: the bar takes it, the page
-    // is not entered again.
-    shared(&c).note(Note::Left(true));
-    assert!(c.receive_activity(0));
-    assert_eq!(session(&c).focus, Some(window::Target::Sound));
-    assert!(!session(&c).body.focused());
-    // Back from the bar, Tab enters the page again.
-    c.event(Event::Tab { reverse: true }, 0);
+    // The page's focus went past its last stop: the page keeps the keyboard
+    // and starts over.
+    let once = entered(&watch);
+    shared(&c).note(Note::Left);
+    c.receive_activity(0);
     assert_eq!(session(&c).focus, Some(window::Target::Body));
     assert!(session(&c).body.focused());
-    // In full screen the dock comes up for it.
+    until(&mut c, "the start", |_| entered(&watch) > once);
+    // In full screen the dock stays away for it.
     let full = target(&c, window::Target::Full).unwrap();
     click(&mut c, full);
     let clock = c.activity.clock;
     c.activity_tick(clock + 3000);
-    assert!(!session(&c).dock);
     click(&mut c, Rect::new(400, 300, 1, 1));
-    assert!(session(&c).body.focused());
-    shared(&c).note(Note::Left(false));
-    assert!(c.receive_activity(0));
-    assert!(session(&c).dock);
-    assert_eq!(session(&c).focus, Some(window::Target::Leave));
+    shared(&c).note(Note::Left);
+    c.receive_activity(0);
+    assert!(session(&c).body.focused() && !session(&c).dock);
     // An input method composes in the page and commits there.
     click(&mut c, Rect::new(400, 300, 1, 1));
     c.event(Event::Preedit("ni".into()), 0);
@@ -923,12 +925,15 @@ fn a_page_on_the_stage_takes_its_keyboard_and_gives_it_back() {
     c.event(Event::Tab { reverse: false }, 0);
     assert!(c.shell.stage.slot.keys);
     until(&mut c, "the Tab", |_| watch.said(1, "key Up 9 0 0"));
-    // Past its last stop the stage takes the keyboard back and moves on.
-    shared(&c).note(Note::Left(true));
-    assert!(c.receive_activity(0));
-    assert!(!c.shell.stage.slot.keys);
-    assert!(!matches!(c.shell.media_focus, None | Some(Control::Slot)));
-    assert!(!session(&c).body.focused());
+    // Past its last stop the page starts over.
+    assert_eq!(entered(&watch), 0);
+    shared(&c).note(Note::Left);
+    c.receive_activity(0);
+    assert!(c.shell.stage.slot.keys && session(&c).body.focused());
+    until(&mut c, "the start", |_| entered(&watch) == 1);
+    // Escape gives the keyboard back to the stage.
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.shell.stage.slot.keys && !session(&c).body.focused());
     until(&mut c, "the blur", |_| watch.said(1, "focus false"));
     let before = typed(&watch);
     c.event(Event::Text("b".into()), 0);
@@ -940,15 +945,12 @@ fn a_page_on_the_stage_takes_its_keyboard_and_gives_it_back() {
     // next key.
     let focused = |w: &setup::Watch| w.lines(1).iter().filter(|l| *l == "focus true").count();
     let once = focused(&watch);
-    assert!(!pushed(&watch, 1, &[r#""keys":true"#]));
     c.shell.media_focus = Some(Control::Slot);
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.shell.stage.slot.keys);
     assert!(session(&c).body.focused());
     until(&mut c, "the focus after Enter", |_| focused(&watch) > once);
-    until(&mut c, "the frame's focus", |_| {
-        pushed(&watch, 1, &[r#""keys":true"#])
-    });
+    until(&mut c, "the frame's focus", |_| entered(&watch) == 2);
     c.event(Event::Text("c".into()), 0);
     until(&mut c, "a key after Enter", |_| {
         watch.said(1, "key Up 67 99 0")
@@ -1231,7 +1233,8 @@ fn a_helper_that_never_says_hello_fails_within_its_patience() {
     assert!(target(&c, window::Target::Retry).is_some());
     let area = content(&c);
     let s = c.one_mut().unwrap();
-    assert_eq!(s.body.tab(area, false), Tab::Left);
+    s.body.tab(area, false);
+    assert!(!s.body.focused());
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);
 }

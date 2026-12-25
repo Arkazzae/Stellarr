@@ -180,7 +180,7 @@ impl ChatScene {
         }
         // Not all controls: a drawer on its way out gives none away.
         let mut list = vec![];
-        self.frame_controls(false, &mut list);
+        self.frame_controls(&mut list);
         list.iter()
             .filter(|(c, _)| matches!(c, Invite | Manage | RailSettings(None)))
             .map(|(_, r)| r.x - 4)

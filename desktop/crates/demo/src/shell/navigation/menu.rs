@@ -342,7 +342,7 @@ impl ChatScene {
                 true
             }
             // A press beside it closes it and still lands.
-            Event::Down | Event::Scroll(_) | Event::Blur | Event::Tab { .. } => {
+            Event::Down | Event::Scroll(_) | Event::Blur => {
                 self.close_channel_menu();
                 false
             }

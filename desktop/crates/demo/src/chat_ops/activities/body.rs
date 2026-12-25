@@ -19,8 +19,8 @@
 //!   `session.shell.keyboard`;
 //! - `trouble` is the frame's own error, which offers the same reload;
 //! - `asks` is what the frame tells the host after the fact: a new picture,
-//!   the focus leaving it at an edge, `shell.dock.peek()`, a download saved,
-//!   the page's own full screen and what it copied;
+//!   `shell.dock.peek()`, a download saved, the page's own full screen and
+//!   what it copied;
 //! - `cameras` is the frame's `camera`: whose pictures it has a place for,
 //!   which it draws there itself;
 //! - `question`, `answer`, `devices` and `stop_device` are the frame's
@@ -31,25 +31,15 @@
 //!
 //! Leaving, ending and the lease stay with the app and the room task. The
 //! keyboard rule is fixed: Esc is the app's, and a body sees Tab only through
-//! `tab`, which keeps the focus inside or gives it back at an edge. A body
-//! that asks for keys as they are (`raw_keys`) gets each going down and
-//! coming up before what a press means, but never Tab, a paste or the call's
-//! shortcuts, and Esc only in full screen where it may lock the keyboard
-//! (`locks_keyboard`).
+//! `tab`, which goes round inside it. A body that asks for keys as they are
+//! (`raw_keys`) gets each going down and coming up before what a press means,
+//! but never Tab, a paste or the call's shortcuts, and Esc only in full screen
+//! where it may lock the keyboard (`locks_keyboard`).
 use super::*;
 use std::sync::mpsc::Receiver;
 use stellarr_client::chat_ops::activities::Device;
 use stellarr_client::voice::Cameras;
 use stellarr_client::voice::level::Meter;
-
-/// Where the focus went after a Tab inside a body.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Tab {
-    /// To another stop inside.
-    Took,
-    /// Past its edge: the app's bar takes it.
-    Left,
-}
 
 /// What a body tells the app after the fact, which the app takes in when a
 /// body wakes it.
@@ -57,9 +47,6 @@ pub(crate) enum Tab {
 pub(crate) enum Ask {
     /// Draw it again.
     Redraw,
-    /// After a `tab` it took, the focus went on past its last stop (`next`)
-    /// or its first: the app's bar takes it from there.
-    Left { next: bool },
     /// Show the full-screen dock a moment.
     Peek,
     /// A line for the app's notice.
@@ -125,9 +112,8 @@ pub(crate) trait Body: Send {
     fn holds_edge(&self) -> bool {
         false
     }
-    /// Moves the focus to its next or previous stop. Coming from outside it
-    /// enters at its first stop, or at its last going back.
-    fn tab(&mut self, area: Rect, reverse: bool) -> Tab;
+    /// Moves the focus to its next or previous stop, round the ends.
+    fn tab(&mut self, area: Rect, reverse: bool);
     /// Forgets its own focus.
     fn blur(&mut self);
     /// Whether one of its stops has the focus.
@@ -142,7 +128,7 @@ pub(crate) trait Body: Send {
     fn locks_keyboard(&self) -> bool {
         false
     }
-    /// The app gave the activity its keyboard without a press or a Tab, as
+    /// The app gave the activity its keyboard without a press, as
     /// Enter on the stage's stop does. A body that hears keys only while it
     /// has the focus takes it here. Called again while the keyboard stays.
     fn take_keys(&mut self) {}

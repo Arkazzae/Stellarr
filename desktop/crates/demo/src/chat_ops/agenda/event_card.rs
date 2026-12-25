@@ -268,8 +268,8 @@ impl ChatScene {
                     self.press_window(spot, r)
                 }
             }
-            Event::Tab { .. } | Event::Key(Key::Up | Key::Down) if !spots.is_empty() => {
-                let back = matches!(e, Event::Tab { reverse: true } | Event::Key(Key::Up));
+            Event::Key(key @ (Key::Up | Key::Down)) if !spots.is_empty() => {
+                let back = *key == Key::Up;
                 let now = focus.and_then(|f| spots.iter().position(|(s, _)| *s == f));
                 let n = spots.len();
                 let next = match (now, back) {
@@ -720,8 +720,8 @@ impl ChatScene {
                     .saturating_add_signed((*d).clamp(-240, 240) as i32)
                     .min(layout.limit)
             }
-            Event::Tab { .. } | Event::Key(Key::Up | Key::Down) if !items.is_empty() => {
-                let back = matches!(e, Event::Tab { reverse: true } | Event::Key(Key::Up));
+            Event::Key(key @ (Key::Up | Key::Down)) if !items.is_empty() => {
+                let back = *key == Key::Up;
                 let at = focus.and_then(|f| items.iter().position(|s| *s == f));
                 let n = items.len();
                 let next = match (at, back) {
@@ -862,7 +862,7 @@ mod tests {
         e.created_by = Some("me".into());
         e.description = Some("Koc i termos".into());
         opened(&mut c, e.clone());
-        c.event(Event::Tab { reverse: false }, 0);
+        c.event(Event::Key(Key::Down), 0);
         assert_eq!(c.window().unwrap().focus, Some(MORE));
         c.event(Event::Key(Key::Enter), 0);
         assert!(c.shell.menu.is_some());
@@ -944,7 +944,7 @@ mod tests {
         let finger = c.gone_layout().unwrap();
         assert_eq!((mouse.close.height, finger.close.height), (36, 44));
         assert_eq!(finger.frame.height, mouse.frame.height + 8);
-        c.event(Event::Tab { reverse: false }, 0);
+        c.event(Event::Key(Key::Down), 0);
         c.event(Event::Text(" ".into()), 0);
         assert!(!c.tools.is_open());
     }
@@ -1012,7 +1012,7 @@ mod tests {
         let l = c.events_list_layout().unwrap();
         assert_eq!((l.frame.x, l.frame.width, foot(&l)), (12, 576, 688));
         assert_eq!(c.events_list_items(), [Item::New]);
-        c.event(Event::Tab { reverse: false }, 0);
+        c.event(Event::Key(Key::Down), 0);
         c.event(Event::Key(Key::Enter), 0);
         assert!(matches!(
             c.take_action(),

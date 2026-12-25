@@ -345,8 +345,9 @@ fn the_code_stays_in_sight_in_a_low_window() {
         code.y >= 0 && code.y + code.height as i32 <= 300,
         "{code:?}"
     );
-    // Tab takes the page along, and a press where it shows moves nothing.
-    login.event(Event::Tab { reverse: true });
+    // A reader takes the page along, and a press where it shows moves nothing.
+    let k = ids(&login).iter().position(|&id| id == Id::Remember);
+    login.focus_login(k.unwrap());
     let tick = login.rect(Id::Remember).unwrap();
     assert!(
         tick.y >= 0 && tick.y + tick.height as i32 <= 300,
@@ -396,8 +397,7 @@ fn several_apps_share_one_way_and_are_picked_from_a_list() {
             Id::Cancel
         ]
     );
-    login.event(Event::Tab { reverse: true });
-    assert_eq!(login.focus.focused, Some(Id::Apps));
+    login.focus.focused = Some(Id::Apps);
     for key in [Key::Enter, Key::Down, Key::Enter] {
         assert!(login.event(Event::Key(key)).is_none());
     }
@@ -652,14 +652,13 @@ fn language_picker_keeps_credentials_and_changes_labels_at_minimum_size() {
 fn keyboard_first_page_and_password_visibility() {
     let mut login = Login::new(420, 680, String::new());
     // The first page is the address, its button and the language, and Tab
-    // goes round them.
+    // stays in the one field.
     assert_eq!(
         ids(&login),
         [Id::Field(Field::Origin), Id::Submit, Id::Language]
     );
     login.event(Event::Tab { reverse: true });
-    assert_eq!(login.focus.focused, Some(Id::Language));
-    login.event(Event::Tab { reverse: false });
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Origin)));
     login.event(Event::Text("https://example.test".into()));
     login.event(Event::Key(Key::Enter));
     login.recovery(Recovery::Instance(facts("Stellarr", false, true)));
@@ -844,7 +843,7 @@ fn owner_setup_returns_to_the_refused_step_and_shows_the_first_invite() {
 }
 
 #[test]
-fn new_pages_tab_in_reading_order_and_enter_submits() {
+fn new_pages_stand_in_reading_order_and_enter_submits() {
     let origin = || "https://example.test".to_string();
     let mut login = Login::new(680, 900, origin());
     login.go(Page::Server);
@@ -863,10 +862,7 @@ fn new_pages_tab_in_reading_order_and_enter_submits() {
             Id::Change
         ]
     );
-    for _ in 0..4 {
-        login.event(Event::Tab { reverse: false });
-    }
-    assert_eq!(login.focus.focused, Some(Id::Voice));
+    login.focus.focused = Some(Id::Voice);
     login.event(Event::Key(Key::Enter));
     assert!(!login.voice && !ids(&login).contains(&field(Field::Voice)));
     let bar = [Id::Language, Id::Change];

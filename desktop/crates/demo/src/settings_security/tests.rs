@@ -970,21 +970,21 @@ fn words_in_a_form_are_picked_with_the_pointer_and_copied() {
 }
 
 #[test]
-fn tab_passes_over_a_form_that_cannot_be_sent() {
+fn tab_goes_round_the_two_fields_of_a_step() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Edit(Editing::Email));
-    let after_cancel = |c: &mut ChatScene| {
-        c.focus_security(Some(Target::Cancel));
-        c.event(Event::Tab { reverse: false }, 0);
+    let [first, second] = [0, 1].map(|i| Some(Target::Input(i)));
+    let mut tab = |from, reverse| {
+        c.focus_security(from);
+        c.event(Event::Tab { reverse }, 0);
         c.sheet_focus()
     };
-    let next = after_cancel(&mut c);
-    assert!(next.is_some() && next != Some(Target::Save));
-    for (i, text) in ["nowa@example.test", "haslo"].into_iter().enumerate() {
-        click(&mut c, Target::Input(i));
-        c.event(Event::Text(text.into()), 0);
-    }
-    assert_eq!(after_cancel(&mut c), Some(Target::Save));
+    assert_eq!(tab(first, false), second);
+    assert_eq!(tab(second, false), first);
+    assert_eq!(tab(first, true), second);
+    // From a button on to the nearest field, and never to another button.
+    assert_eq!(tab(Some(Target::Cancel), false), first);
+    assert_eq!(tab(Some(Target::Cancel), true), second);
 }
 
 #[test]
@@ -1109,9 +1109,6 @@ fn escape_closes_the_open_form_before_the_sheet() {
     assert_eq!(c.sheet_focus(), None);
     click(&mut c, Target::Cancel);
     c.focus_security(Some(Target::Edit(Editing::Email)));
-    c.event(Event::Tab { reverse: false }, 0);
-    c.event(Event::Tab { reverse: true }, 0);
-    assert_eq!(c.sheet_focus(), Some(Target::Edit(Editing::Email)));
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.sheet_focus(), Some(Target::Input(0)));
     c.event(Event::Text("nowy@example.test".into()), 0);

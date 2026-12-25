@@ -11,10 +11,9 @@
 //! its process. The message store keeps the rows with a player
 //! (`stellarr_client::Playing`), which it would drop from a long channel.
 //!
-//! The card is one stop of the keyboard. A press on it, or Enter, gives the
-//! page the keys, and Escape takes them back. The wheel stays with the
-//! messages.
-use super::activities::{Ask, Body, Dock, Failure, PageBody, Tab};
+//! A press on the card gives the page the keys, Tab with them, and Escape
+//! takes them back. The wheel stays with the messages.
+use super::activities::{Ask, Body, Dock, Failure, PageBody};
 use super::*;
 use crate::channel_panel::Keys;
 use std::sync::mpsc::Receiver;
@@ -522,12 +521,8 @@ impl ChatScene {
                 true
             }
             Event::Tab { reverse } => {
-                let area = p.stage.unwrap_or_default();
-                let took = p.body.tab(area, *reverse) == Tab::Took;
-                if !took {
-                    p.body.blur()
-                }
-                took
+                p.body.tab(p.stage.unwrap_or_default(), *reverse);
+                true
             }
             _ => p.feed(event, None),
         }
@@ -599,7 +594,7 @@ impl ChatScene {
 
     /// Takes in what the pages raised since the last call. True when the
     /// screen changed.
-    pub(crate) fn receive_players(&mut self, now: u64) -> bool {
+    pub(crate) fn receive_players(&mut self) -> bool {
         if self.players.list.is_empty() {
             return false;
         }
@@ -610,7 +605,7 @@ impl ChatScene {
         }
         let mut redraw = false;
         for (place, ask) in asked {
-            redraw |= self.grant_player(&place, ask, now)
+            redraw |= self.grant_player(&place, ask)
         }
         let failed = |p: &Player| Some((p.place.clone(), p.body.failure()?));
         let lost: Vec<_> = self.players.list.iter().filter_map(failed).collect();
@@ -620,23 +615,13 @@ impl ChatScene {
         }
         self.settle_players() || redraw
     }
-    fn grant_player(&mut self, place: &Place, ask: Ask, now: u64) -> bool {
+    fn grant_player(&mut self, place: &Place, ask: Ask) -> bool {
         let full = self.players.full.as_ref() == Some(place);
         match ask {
             Ask::Redraw => {
                 let p = self.players.at(place);
                 p.is_some_and(|p| p.stage.is_some())
             }
-            // Past its last stop the page starts over in full screen, where
-            // there is nothing else.
-            Ask::Left { next } if full => {
-                if let Some(p) = self.players.at_mut(place) {
-                    p.body.tab(p.stage.unwrap_or_default(), !next);
-                }
-                false
-            }
-            // Its card still has the app's focus, and Tab goes on from there.
-            Ask::Left { next } => self.event(Event::Tab { reverse: !next }, now),
             Ask::Full(true) => {
                 let free = self.players.full.is_none() && !self.players_covered();
                 if free {

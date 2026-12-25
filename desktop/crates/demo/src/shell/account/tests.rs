@@ -235,30 +235,14 @@ fn the_row_under_the_pointer_is_lit_in_the_next_frame_before_and_after_a_choice(
 }
 
 #[test]
-fn the_keyboard_goes_from_the_row_through_the_panel_to_the_gear() {
+fn the_rows_of_the_panel_are_pressed_from_the_keyboard() {
     for dm in [false, true] {
         let mut c = open(1280, 800, dm);
-        c.set_rail_focus(Some(Control::AccountMenu));
-        let picks = (0..4).map(Part::Pick);
-        let stops: Vec<_> = [Part::Emoji, Part::Field]
-            .into_iter()
-            .chain(picks)
-            .chain([Part::Out])
-            .collect();
+        // Tab moves nothing in it, from a row least of all.
+        assert!(c.account_focus(Part::Pick(0)));
         for reverse in [false, true] {
-            for i in 0..stops.len() {
-                c.event(Event::Tab { reverse }, 0);
-                let i = if reverse { stops.len() - 1 - i } else { i };
-                assert_eq!(c.shell.account.focus, Some(stops[i]));
-            }
             c.event(Event::Tab { reverse }, 0);
-            assert_eq!(c.shell.account.focus, None);
-            let end = if reverse {
-                Control::AccountMenu
-            } else {
-                Control::Admin
-            };
-            assert_eq!(c.shell_focus(), Some(end), "{dm}");
+            assert_eq!(c.shell.account.focus, Some(Part::Pick(0)));
         }
         assert!(c.account_focus(Part::Pick(1)));
         text(&mut c, " ");

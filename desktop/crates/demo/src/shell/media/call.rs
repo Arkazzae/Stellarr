@@ -159,6 +159,7 @@ impl ChatScene {
             focus,
             activity: None,
             max_scroll: 0,
+            across: false,
             shown: (0, tiles.len()),
             who: middle.is_none().then_some(stage),
             direct: true,

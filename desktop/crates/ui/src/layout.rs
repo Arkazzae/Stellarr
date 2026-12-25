@@ -23,7 +23,7 @@ impl Rect {
     }
 }
 
-/// Controls in tab order. Later entries win overlapping hits.
+/// Controls in reading order. Later entries win overlapping hits.
 pub struct Layout<T, const N: usize>(pub [(T, Rect); N]);
 
 impl<T: Copy + Eq, const N: usize> Layout<T, N> {

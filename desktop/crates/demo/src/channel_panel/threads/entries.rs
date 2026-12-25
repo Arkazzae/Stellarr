@@ -79,7 +79,7 @@ impl ChatScene {
             .filter(|t| t.target.0 == self.active)
     }
     /// The message the keyboard is on: the one the arrows went to, else the
-    /// one Tab stands in, whose own lines and not those over them hold it.
+    /// one a control of has it, whose own lines and not those over them hold it.
     /// The picker, the menu and the question take it away while they are
     /// open.
     pub(super) fn thread_held_row(&self) -> Option<usize> {
@@ -163,7 +163,7 @@ impl ChatScene {
         self.thread_bar_hit(front, x, y)
     }
     /// Whether the pointer and the keyboard are on part `c` of a row of the
-    /// thread, whose controls the window's Tab does not walk.
+    /// thread.
     pub(crate) fn on_thread_row(&self, c: Control) -> (bool, bool) {
         let Some(t) = self.shown_thread() else {
             return (false, false);

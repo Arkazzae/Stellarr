@@ -334,7 +334,7 @@ impl Grid {
             None => i,
         }
     }
-    /// The one tile Tab stops at, `aria-selected`.
+    /// The one tile the arrows are on, `aria-selected`.
     fn cursor(&self, p: &Panel) -> Option<usize> {
         let last = self.cells.len().checked_sub(1)?;
         Some(self.cells[p.extra.cursor.min(last)].id)
@@ -462,47 +462,6 @@ impl Grid {
         self.mark(p, to.min(last));
         true
     }
-    /// What Tab goes through: the search, which is `None`, its ×, the
-    /// categories and the one marked tile, then the picture of a server's
-    /// emoji in the foot.
-    fn stops(&self, p: &Panel) -> Vec<Option<Button>> {
-        let find = |want: fn(&Button) -> bool| {
-            let of = move |(b, ..): &&Control| want(b);
-            self.buttons
-                .iter()
-                .filter(of)
-                .map(|(b, ..)| Some(b.clone()))
-        };
-        let mut stops = vec![None];
-        stops.extend(find(|b| *b == Button::Cancel));
-        if self.rail.width > 0 {
-            stops.extend(self.marks.iter().map(|m| Some(Button::Category(m.0))));
-        }
-        stops.extend(self.cursor(p).map(|i| Some(Button::Item(i))));
-        stops.extend(find(|b| matches!(b, Button::Preview(_))));
-        stops
-    }
-    fn tab(&self, p: &mut Panel, reverse: bool) {
-        let mut stops = self.stops(p);
-        let at = stops.iter().position(|b| *b == p.home.focus).unwrap_or(0);
-        let n = stops.len();
-        let next = stops.swap_remove((at + if reverse { n - 1 } else { 1 }) % n);
-        match next {
-            Some(Button::Item(_)) => self.mark(p, p.extra.cursor.min(self.cells.len() - 1)),
-            Some(Button::Category(g)) => self.go_to(p, g),
-            other => p.home.focus = other,
-        }
-    }
-    /// The keys on a category, brought into the rail's sight.
-    fn go_to(&self, p: &mut Panel, group: usize) {
-        if let Some(k) = self.marks.iter().position(|m| m.0 == group) {
-            let r = self.category(k);
-            let below = r.y + r.height as i32 - self.rail.y - self.rail.height as i32;
-            let by = below.max(0) - (self.rail.y - r.y).max(0);
-            p.extra.rail = self.rail_offset + by;
-        }
-        p.home.focus = Some(Button::Category(group));
-    }
     /// Carries out what the grid does itself; the rest is the host's.
     fn press(&self, p: &mut Panel, b: Button) -> Option<Button> {
         match b {
@@ -594,10 +553,6 @@ impl Grid {
                 p.extra.at = None;
             }
             Event::Key(Key::Escape) => return Some(Button::Back),
-            Event::Tab { reverse } => {
-                p.extra.keys = true;
-                self.tab(p, *reverse);
-            }
             Event::Key(Key::Enter | Key::Submit) => {
                 return match p.home.focus.clone() {
                     None => self.cells.first().map(|c| Button::Item(c.id)),

@@ -8,6 +8,7 @@ use crate::accessibility::groups::Groups;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Node};
 use crate::language::filled;
+use crate::shell::into_view_beside;
 use accesskit::{Live, Role};
 
 impl ChatScene {
@@ -19,8 +20,8 @@ impl ChatScene {
         self.panel.focused = false;
         self.panel.keyboard = false;
     }
-    /// Moves the keyboard to `t`, as Tab from the shell or a screen reader
-    /// does. Every tab is a target; other controls must be on screen.
+    /// Moves the keyboard to `t`, as a screen reader does. Every tab is a
+    /// target; other controls must be on screen.
     pub(crate) fn focus_panel(&mut self, t: Target) -> bool {
         let valid =
             matches!(t, Target::Tab(n) if n < tabs().len()) || self.panel_targets().contains(&t);
@@ -33,44 +34,9 @@ impl ChatScene {
         p.keyboard = true;
         p.down = None;
         p.focus = Some(t);
-        self.reveal_panel_target(t);
+        self.reveal_panel_target(t, into_view_beside);
         true
     }
-    /// Tab past the last shell control enters the open panel at its first
-    /// control, Shift+Tab past the first one at its last.
-    pub(crate) fn tab_into_panel(&mut self, reverse: bool) -> bool {
-        if self.room_in_call() || self.shell.drawer || self.overlay() || !self.panel.open {
-            return false;
-        }
-        if self.panel.reading() {
-            return self.tab_into_thread(reverse);
-        }
-        let targets = self.panel_targets();
-        let t = if reverse {
-            targets.last()
-        } else {
-            targets.first()
-        };
-        t.is_some_and(|&t| self.focus_panel(t))
-    }
-
-    /// Tab past the panel's last control and Shift+Tab past its first go on
-    /// to the rest of the window, which the panel follows in the web's page
-    /// also where it lies over the room. False while it is all there is.
-    pub(crate) fn tab_out_of_panel(&mut self, reverse: bool) -> bool {
-        if !reverse && self.tab_into_ring(false) {
-            self.panel.stop = None;
-            return true;
-        }
-        let Some(next) = self.next(None, reverse) else {
-            return false;
-        };
-        self.blur_panel();
-        self.panel.stop = None;
-        self.focus_shown(Some(next));
-        true
-    }
-
     pub(crate) fn accessible_panel(&self, tree: &mut Snapshot) {
         let p = &self.panel;
         if !p.open || p.reading() {

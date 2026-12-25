@@ -80,8 +80,7 @@ impl Knob {
     pub fn typed(self) -> bool {
         matches!(self, Self::Name | Self::Code(_))
     }
-    /// One of a few choices beside each other: the arrows choose, and Tab
-    /// stops at one of them.
+    /// One of a few choices beside each other, which the arrows choose from.
     fn rung(self) -> bool {
         matches!(
             self,
@@ -520,7 +519,7 @@ impl ChatScene {
         self.take_typed();
         self.appearance.looks = Looks::default();
     }
-    /// Whether Tab stops at a control: not at one that cannot be used, and
+    /// Whether the arrows stop at a control: not at one that cannot be used, and
     /// of choices beside each other only at the one in use, or at the first
     /// when none is.
     pub(super) fn look_stop(&self, items: &[Item], knob: Knob) -> bool {

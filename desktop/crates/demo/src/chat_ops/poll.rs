@@ -530,7 +530,7 @@ fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {
     }
 }
 impl Layout<'_> {
-    /// Every part from the card's corner in the order Tab visits them, and
+    /// Every part from the card's corner in the order a reader finds them, and
     /// whether it can be pressed.
     fn parts(&self, busy: bool) -> impl Iterator<Item = (Part, Rect, bool)> {
         let answers = self.answers.iter().enumerate().map(move |(n, a)| {
@@ -570,7 +570,7 @@ impl Row {
         self.poll_state().map_or(0, |(p, c)| layout(p, c, w).rest)
     }
     /// The parts of a card drawn at `(x, y)` that can be pressed, in the
-    /// order Tab visits them.
+    /// order a reader finds them.
     pub(crate) fn poll_parts(&self, (x, y): (i32, i32), w: u32) -> Vec<(Part, Rect)> {
         let Some((p, c)) = self.poll_state() else {
             return vec![];

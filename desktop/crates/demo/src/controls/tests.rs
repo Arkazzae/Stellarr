@@ -113,11 +113,11 @@ fn the_keys_walk_a_list_past_what_cannot_be_picked() {
     assert_eq!(key(&mut select, &at, Key::Enter), Pick::Chosen(0));
     select.show(at.chosen);
     assert_eq!(key(&mut select, &at, Key::Escape), Pick::Closed);
-    // Tab leaves for the next field, so the sheet has to see it.
+    // Tab leaves an open list as it is.
     select.show(at.chosen);
     let tab = Event::Tab { reverse: false };
-    assert_eq!(select.event(&tab, &at, 0), Pick::Ignored);
-    assert!(!select.is_open());
+    assert_eq!(select.event(&tab, &at, 0), Pick::Used);
+    assert!(select.is_open());
 }
 
 #[test]
@@ -340,6 +340,8 @@ fn a_held_button_sinks_onto_its_edge_only_under_the_pointer() {
 fn the_ring_follows_the_keyboard_and_not_a_press() {
     let mut scene = ChatScene::new(1000, 700, 0);
     scene.event(Event::Tab { reverse: false }, 0);
+    assert!(!scene.keyed(true), "Tab moves nothing to draw a ring round");
+    scene.event(Event::Key(Key::Down), 0);
     assert!(scene.keyed(true) && !scene.keyed(false));
     scene.event(Event::Move(5, 5), 0);
     scene.event(Event::Down, 0);

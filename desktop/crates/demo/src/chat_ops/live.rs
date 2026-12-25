@@ -302,7 +302,7 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
         .unwrap();
     c.refreshed(&channels, menu.clone(), Ok(Page::Agenda(page(3))));
     assert_eq!(unread(&c), Some(3));
-    c.event(crate::Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to(&mut c, web!("notifications.markAllRead"));
     c.event(crate::Event::Key(crate::Key::Enter), 0);
     let all = Op::Agenda(stellarr_client::chat_ops::agenda::Request::ReadAll);
     assert!(matches!(

@@ -318,7 +318,7 @@ fn whoever_made_it_changes_and_cancels_it_from_its_menu() {
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.tools.is_open() && c.window_event().is_none());
     assert!(c.take_action().is_none());
-    c.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut c);
     c.event(Event::Key(Key::Enter), 0);
     assert!(matches!(
         c.take_action(),
@@ -354,9 +354,9 @@ fn the_ring_is_the_keyboards_alone() {
     post(&mut c, meeting("e", SOON, None));
     c.focus.focused = Some(Control::Meeting(0, Part::Act));
     assert_eq!(c.event_place(0).focus, None, "a click draws no ring");
-    c.event(Event::Tab { reverse: true }, 0);
-    assert_ne!(c.event_place(0).focus, Some(Part::Act));
     c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.event_place(0).focus, None, "nor does Tab");
+    c.event(Event::Key(Key::Right), 0);
     assert_eq!(c.event_place(0).focus, Some(Part::Act));
 }
 

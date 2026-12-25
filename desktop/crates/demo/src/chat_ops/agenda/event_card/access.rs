@@ -1,6 +1,6 @@
 //! An event's window and the list of the coming ones for a screen reader:
 //! modal dialogs, as on the web. Every event of the list is in the tree, also
-//! one scrolled out of view: moving to it scrolls it in, as Tab does.
+//! one scrolled out of view: moving to it scrolls it in.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
 use accesskit::{Node, Role};

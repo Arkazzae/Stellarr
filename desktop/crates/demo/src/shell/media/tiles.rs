@@ -238,6 +238,8 @@ pub(super) struct StageLayout {
     /// The activity's own part, while it has the stage.
     pub activity: Option<Rect>,
     pub max_scroll: i32,
+    /// They scroll sideways, as the strip does.
+    pub across: bool,
     /// First and count of the others on screen, as the controller counts them.
     pub shown: (usize, usize),
     /// A direct call with nobody's picture in the middle: the other person's face.
@@ -587,6 +589,7 @@ impl ChatScene {
             stands,
             activity: activity.map(place),
             max_scroll,
+            across,
             shown,
             who: None,
             direct: v.direct().is_some(),
@@ -1881,7 +1884,6 @@ impl ChatScene {
                 | Event::Up
                 | Event::Secondary
                 | Event::Key(_)
-                | Event::Tab { .. }
                 | Event::Scroll(_)
         ) {
             self.shell.stage.wake = now;
@@ -1896,7 +1898,7 @@ impl ChatScene {
                 Event::Move(x, y) => Some((*x, *y)),
                 _ => self.pointer,
             };
-            if matches!(event, Event::Tab { .. } | Event::Key(Key::Escape))
+            if matches!(event, Event::Key(Key::Escape))
                 || at.is_some_and(|(x, y)| self.pop_covers(x, y))
             {
                 return false;
@@ -1924,7 +1926,6 @@ impl ChatScene {
                 self.shell.stage.screen_full = false;
                 true
             }
-            Event::Tab { reverse } => self.stage_tab(*reverse),
             // The person's menu: right click on their tile, or the menu key
             // on the tile the keyboard is on.
             Event::Secondary | Event::Key(Key::Menu) => {
@@ -2978,12 +2979,10 @@ mod tests {
     }
 
     #[test]
-    fn voice_tab_and_enter_focus_a_tile() {
+    fn voice_enter_focuses_the_tile_with_the_keyboard() {
         let mut scene = crowd(1280, 800, 3, 0);
         let person = index(&scene, "Osoba 2", false);
-        while scene.shell.media_focus != Some(Tile(person)) {
-            scene.event(Event::Tab { reverse: false }, 0);
-        }
+        crate::accessibility::read_control(&mut scene, Tile(person));
         scene.event(Event::Key(Key::Enter), 0);
         let v = scene.voice.as_ref().unwrap();
         assert_eq!(v.focused(), Some(&v.tiles()[person]));

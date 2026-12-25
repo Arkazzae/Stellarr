@@ -1,15 +1,13 @@
-//! The stage for the keyboard and for screen readers. Tab walks the stage's
-//! controls in the order they are drawn, every tile that takes a click
-//! included, and scrolls the tile it reaches into view. Enter presses, and
-//! the keyboard follows what it did: a tile put on the stage hands it to the
-//! stage's first control, and going back to the grid hands it to the tile
-//! that had the stage. A screen reader is given the same controls, labelled
-//! as the web labels them, the names of the tiles that take no click, and a
-//! direct call's face.
-use super::tiles::StageLayout;
+//! The stage for screen readers, and for the keyboard once it is on one of
+//! its controls. A reader is given them in the order they are drawn, every
+//! tile that takes a click included, labelled as the web labels them, the
+//! names of the tiles that take no click, and a direct call's face. Enter
+//! presses, and the keyboard follows what it did: a tile put on the stage
+//! hands it to the stage's first control, and going back to the grid hands
+//! it to the tile that had the stage.
 use super::*;
 use accesskit::{Node, Role};
-use stellarr_client::voice::{Controller, Tile as Seat};
+use stellarr_client::voice::Tile as Seat;
 
 /// One thing on the stage a screen reader is told about.
 pub(crate) struct StageNode {
@@ -38,68 +36,6 @@ fn identity(t: &Seat) -> String {
 }
 
 impl ChatScene {
-    /// The stage's Tab order: its controls as drawn, with every tile that
-    /// takes a click and its menu's button in layout order, scrolled out of
-    /// view or not.
-    fn stage_tab_order(&self, v: &Controller, layout: &StageLayout) -> Vec<Control> {
-        let mut order = vec![];
-        let mut done = false;
-        let tiles = &layout.seats;
-        for (c, _, _) in self.media_buttons() {
-            match c {
-                Tile(_) | TileMore(Some(_)) if done => {}
-                Tile(_) | TileMore(Some(_)) => {
-                    done = true;
-                    for &(i, _) in &layout.tiles {
-                        if self.takes_click(v, layout, tiles, i) {
-                            order.push(Tile(i))
-                        }
-                        if self.tile_has_more(v, layout, Some(i)) {
-                            order.push(TileMore(Some(i)))
-                        }
-                    }
-                }
-                c => order.push(c),
-            }
-        }
-        order
-    }
-
-    /// Tab and Shift+Tab on the stage, scrolling a tile into view when the
-    /// keyboard reaches it. Past its ends the rest of the window goes on; a
-    /// stage that is all there is goes round.
-    pub(super) fn stage_tab(&mut self, reverse: bool) -> bool {
-        let Some(v) = self.voice.as_ref() else {
-            return false;
-        };
-        let layout = self.stage_layout(v, self.stage_area(v));
-        let order = self.stage_tab_order(v, &layout);
-        let n = order.len();
-        if n == 0 {
-            return false;
-        }
-        let at = order
-            .iter()
-            .position(|&c| Some(c) == self.shell.media_focus);
-        let last = if reverse { 0 } else { n - 1 };
-        if at == Some(last) && self.tab_out(reverse) {
-            self.follow_keyboard();
-            return true;
-        }
-        let next = match (at, reverse) {
-            (None, false) => 0,
-            (None, true) => n - 1,
-            (Some(i), false) => (i + 1) % n,
-            (Some(i), true) => (i + n - 1) % n,
-        };
-        self.shell.media_focus = Some(order[next]);
-        if let Tile(i) | TileMore(Some(i)) = order[next] {
-            self.reveal_tile(&layout, i)
-        }
-        self.follow_keyboard();
-        true
-    }
-
     /// Keeps the keyboard on its tile when tiles come or go before it, as
     /// when a share starts or someone joins. If its tile has gone it keeps
     /// its place in the order.
@@ -124,32 +60,6 @@ impl ChatScene {
         };
         self.shell.stage.keyed = tiles.get(at).map(|t| (at, t.clone()));
         self.shell.media_focus = Some(if more { TileMore(Some(at)) } else { Tile(at) });
-    }
-
-    /// Scrolls the tiles until the one at `i` is whole in view.
-    fn reveal_tile(&mut self, layout: &StageLayout, i: usize) {
-        let Some(&(_, r)) = layout.tiles.iter().find(|t| t.0 == i) else {
-            return;
-        };
-        // Down to the bar, where the last of them ends.
-        let (a, port) = (layout.area, layout.port);
-        let high = (port.y + port.height as i32 - a.y).max(0) as u32;
-        let past = |from: i32, len: u32, start: i32, span: u32| {
-            let (end, stop) = (from + len as i32, start + span as i32);
-            if from < start {
-                from - start
-            } else if end > stop {
-                (end - stop).min(from - start)
-            } else {
-                0
-            }
-        };
-        let by = past(r.x, r.width, a.x, a.width) + past(r.y, r.height, a.y, high);
-        if by != 0 && layout.max_scroll > 0 {
-            let st = &mut self.shell.stage;
-            st.scroll = (st.scroll.clamp(0, layout.max_scroll) + by).clamp(0, layout.max_scroll);
-            self.sync_stage_tiles();
-        }
     }
 
     /// Where the keyboard goes once it pressed a stage control. `had` is
@@ -518,7 +428,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accessibility::Snapshot;
+    use crate::accessibility::{Snapshot, Target, read_control, read_through};
     use stellarr_client::voice::{Member, Roster, Streams, Update, fixture};
 
     fn crowd(w: u32, h: u32, people: usize, cameras: usize) -> ChatScene {
@@ -537,18 +447,9 @@ mod tests {
             .position(|t| t.user == user && t.screen == screen)
             .unwrap()
     }
-    fn layout(scene: &ChatScene) -> StageLayout {
+    fn layout(scene: &ChatScene) -> super::super::tiles::StageLayout {
         let v = scene.voice.as_ref().unwrap();
         scene.stage_layout(v, scene.stage_area(v))
-    }
-    fn tab_to(scene: &mut ChatScene, c: Control, reverse: bool) {
-        for _ in 0..200 {
-            if scene.shell.media_focus == Some(c) {
-                return;
-            }
-            scene.event(Event::Tab { reverse }, 0);
-        }
-        panic!("Tab never reached {c:?}");
     }
     fn labels(scene: &ChatScene) -> Vec<String> {
         Snapshot::new(1., None, Some(scene))
@@ -558,26 +459,14 @@ mod tests {
             .collect()
     }
 
-    /// Thirteen people on a narrow stage scroll; Tab still reaches the last
-    /// tile, scrolling it whole into view with the cameras around it, and
-    /// Shift+Tab walks back up to the first.
+    /// People join and leave: the keyboard stays on its person, and at its
+    /// place in the order once they have gone.
     #[test]
-    fn voice_tab_reaches_tiles_out_of_view_and_scrolls_to_them() {
-        let mut scene = crowd(320, 600, 13, 13);
-        let (first, last) = (0, scene.voice.as_ref().unwrap().tiles().len() - 1);
-        assert!(!scene.media_buttons().iter().any(|b| b.0 == Tile(last)));
-        tab_to(&mut scene, Tile(last), false);
-        let l = layout(&scene);
-        let r = l.tiles.iter().find(|t| t.0 == last).unwrap().1;
-        assert!(scene.shell.stage.scroll > 0);
-        assert_eq!(r.intersection(l.port), Some(r));
-        let (start, count) = l.shown;
-        assert!(start + count == scene.voice.as_ref().unwrap().tiles().len());
-        tab_to(&mut scene, Tile(first), true);
-        assert_eq!(scene.shell.stage.scroll, 0);
+    fn the_keyboard_stays_on_its_person_as_tiles_come_and_go() {
+        let mut scene = crowd(1280, 800, 5, 0);
         // Someone joins ahead of the keyboard: it stays on its person.
         let person = index(&scene, "Osoba 1", false);
-        tab_to(&mut scene, Tile(person), false);
+        read_control(&mut scene, Tile(person));
         let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
         people.insert(
             0,
@@ -594,10 +483,9 @@ mod tests {
             participants: people,
         }));
         assert_eq!(scene.shell.media_focus, Some(Tile(person + 1)));
-        // The person under the keyboard leaves: the keyboard keeps its place
-        // in the order and Tab carries on.
+        // The person under the keyboard leaves: it keeps its place.
         let person = index(&scene, "Osoba 0", false);
-        tab_to(&mut scene, Tile(person), false);
+        read_control(&mut scene, Tile(person));
         let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
         people.retain(|m| m.user_id != "Osoba 0");
         scene.voice_update(Update::Roster(Roster {
@@ -614,8 +502,7 @@ mod tests {
                 .iter()
                 .all(|t| t.user != "Osoba 0" || t.screen)
         );
-        scene.event(Event::Tab { reverse: false }, 0);
-        assert_eq!(scene.shell.media_focus, Some(Tile(person + 1)));
+        assert_eq!(scene.shell.media_focus, Some(Tile(person)));
     }
 
     /// Enter puts a tile on the stage and the keyboard on Grid; Enter on
@@ -625,7 +512,7 @@ mod tests {
     fn voice_keyboard_follows_the_tile_on_and_off_the_stage() {
         let mut scene = crowd(1280, 800, 3, 0);
         let person = index(&scene, "Osoba 2", false);
-        tab_to(&mut scene, Tile(person), false);
+        read_control(&mut scene, Tile(person));
         scene.event(Event::Key(Key::Enter), 0);
         let v = scene.voice.as_ref().unwrap();
         assert_eq!(v.focused(), Some(&v.tiles()[person]));
@@ -639,7 +526,7 @@ mod tests {
         assert_eq!(scene.shell.media_focus, Some(Grid));
         assert!(scene.stage_panel());
         // A switch over the picture keeps the keyboard.
-        tab_to(&mut scene, Strip, false);
+        read_control(&mut scene, Strip);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.voice.as_ref().unwrap().strip_hidden());
         assert_eq!(scene.shell.media_focus, Some(Strip));
@@ -647,10 +534,10 @@ mod tests {
         // screen's tile, which now watches again.
         let mut scene = crowd(1280, 800, 3, 0);
         let screen = index(&scene, "Osoba 0", true);
-        tab_to(&mut scene, Tile(screen), false);
+        read_control(&mut scene, Tile(screen));
         scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(scene.shell.media_focus, Some(Grid));
-        tab_to(&mut scene, Unwatch, false);
+        read_control(&mut scene, Unwatch);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.voice.as_ref().unwrap().watching().is_none());
         assert_eq!(scene.shell.media_focus, Some(Tile(screen)));
@@ -715,6 +602,33 @@ mod tests {
         assert!(!labels(&scene).iter().any(|l| l == web!("stage.grid")));
     }
 
+    /// Thirteen people on a narrow stage scroll; a reader gets to the last
+    /// tile, the cameras around it coming with it, and back to the first.
+    #[test]
+    fn voice_reader_gets_to_the_tiles_out_of_view() {
+        let mut scene = crowd(320, 600, 13, 13);
+        let all = scene.voice.as_ref().unwrap().tiles().len();
+        assert!(!scene.stage_has(Tile(all - 1)));
+        let tiles = |t: &Target| matches!(t, Target::Shell(Tile(_)));
+        assert_eq!(read_through(&mut scene, false, tiles).len(), all);
+        assert!(scene.shell.stage.scroll > 0);
+        assert_eq!(scene.shell.media_focus, Some(Tile(all - 1)));
+        let l = layout(&scene);
+        assert!(l.shown.0 + l.shown.1 == all);
+        scene.shell.media_focus = None;
+        assert_eq!(read_through(&mut scene, true, tiles).len(), all);
+        assert_eq!(scene.shell.stage.scroll, 0);
+        // The strip under what has the stage goes sideways, and the tile up
+        // there takes no press.
+        let mut scene = crowd(640, 600, 13, 0);
+        scene.media_action(Tile(0));
+        assert!(!scene.stage_has(Tile(all - 1)));
+        for back in [false, true] {
+            scene.shell.media_focus = None;
+            assert_eq!(read_through(&mut scene, back, tiles).len(), all - 1);
+        }
+    }
+
     /// The watched screen's volume reads as the web's range, named after
     /// the sharer, and the keys step it once the reader puts focus there. A
     /// screen without sound reads "no sound" in its place.
@@ -741,7 +655,7 @@ mod tests {
         let tree = Snapshot::new(1., None, Some(&scene));
         assert_eq!(slider(&tree), (Some(105.), true));
         scene.shell.media_focus = None;
-        tab_to(&mut scene, ShareVolume, false);
+        read_control(&mut scene, ShareVolume);
         scene.voice_update(Update::Streams(1, Streams::default()));
         let all = labels(&scene);
         assert!(all.iter().any(|l| l == web!("share.noAudio")), "{all:?}");
@@ -757,7 +671,8 @@ mod tests {
             index(&scene, "Osoba 2", false),
             index(&scene, "Osoba 0", true),
         );
-        let l = layout(&scene);
+        let v = scene.voice.as_ref().unwrap();
+        let l = scene.stage_layout(v, scene.stage_area(v));
         let at = |i: usize| {
             let r = l.tiles.iter().find(|t| t.0 == i).unwrap().1;
             (r, (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2))
@@ -770,7 +685,7 @@ mod tests {
         assert_eq!(scene.stage_member(Some(at(screen).1)), None);
         assert_eq!(scene.stage_member(Some((2, 2))), None);
         assert_eq!(scene.stage_member(None), None);
-        tab_to(&mut scene, Tile(person), false);
+        read_control(&mut scene, Tile(person));
         assert_eq!(
             scene.stage_member(None).map(|m| m.0),
             Some("Osoba 2".into())
@@ -817,7 +732,7 @@ mod tests {
         assert!(scene.shell.menu.is_none() && scene.stage_panel());
         // From the keyboard, on the tile it is on.
         let person = index(&scene, "Norbert Rak", false);
-        tab_to(&mut scene, Tile(person), false);
+        read_control(&mut scene, Tile(person));
         scene.event(Event::Key(Key::Menu), 0);
         let id = scene.shell.menu.as_ref().map(|m| m.id.clone());
         assert_eq!(id.as_deref(), Some("Norbert Rak"));
@@ -900,11 +815,9 @@ mod tests {
                     .any(|b| b.0 == TileMore(Some(i)))
             );
         }
-        tab_to(&mut scene, Tile(mine), false);
-        scene.event(Event::Tab { reverse: false }, 0);
-        assert_eq!(scene.shell.media_focus, Some(TileMore(Some(mine))));
+        read_control(&mut scene, TileMore(Some(mine)));
         let (norbert, r) = find(&scene, "Norbert Rak");
-        tab_to(&mut scene, TileMore(Some(norbert)), false);
+        read_control(&mut scene, TileMore(Some(norbert)));
         let all = labels(&scene);
         assert!(
             all.iter().any(|l| l == "Więcej działań: Norbert Rak"),

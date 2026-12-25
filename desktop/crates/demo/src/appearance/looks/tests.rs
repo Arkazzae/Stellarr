@@ -63,26 +63,14 @@ fn room(c: &ChatScene) -> String {
 }
 
 #[test]
-fn tab_stops_once_among_choices_and_the_arrows_choose() {
+fn the_arrows_choose_a_scheme() {
     let mut c = scene(1280, 800);
     focus(&mut c, Knob::Scheme(0));
-    c.event(TAB, 0);
-    assert_eq!(focused(&c), Some(Knob::Accent(0)));
-    c.event(Event::Tab { reverse: true }, 0);
-    assert_eq!(focused(&c), Some(Knob::Scheme(0)));
     key(&mut c, Key::Right);
     assert!(c.appearance.current.light);
     assert_eq!(focused(&c), Some(Knob::Scheme(1)));
     key(&mut c, Key::Right);
     assert!(c.appearance.current.system);
-    // None of the swatches is in use: the first of them can still be reached.
-    c.choose_theme(Theme {
-        accent: Some(0x123456),
-        ..Default::default()
-    });
-    focus(&mut c, Knob::Scheme(0));
-    c.event(TAB, 0);
-    assert_eq!(focused(&c), Some(Knob::Accent(0)));
 }
 #[test]
 fn a_typed_code_is_taken_once_it_is_a_colour() {
@@ -100,7 +88,8 @@ fn a_typed_code_is_taken_once_it_is_a_colour() {
     key(&mut c, Key::SelectAll);
     text(&mut c, "#1020");
     c.event(TAB, 0);
-    assert_eq!((room(&c), focused(&c)), (first, Some(Knob::Chip(3))));
+    // On to the next code, past its swatch.
+    assert_eq!((room(&c), focused(&c)), (first, Some(Knob::Code(3))));
     focus(&mut c, Knob::Code(2));
     text(&mut c, "ABCDEFff");
     c.event(TAB, 0);
@@ -137,7 +126,7 @@ fn a_colour_for_a_ready_palette_is_asked_about_once_the_card_closes() {
     key(&mut c, Key::Escape);
     assert!(c.appearance.open && c.appearance.looks.question.is_some());
     assert_eq!(c.appearance.current, before);
-    c.event(TAB, 0);
+    crate::accessibility::read_to_end(&mut c);
     key(&mut c, Key::Enter);
     let now = &c.appearance.current;
     assert!(now.own && now.custom.as_ref().unwrap().based_on == Some(4));
@@ -158,7 +147,7 @@ fn without_the_own_palette_the_one_it_came_from_is_back() {
         let mut c = board(in_use);
         c.looks_action(Knob::Discard);
         assert!(c.appearance.current.custom.is_some());
-        c.event(TAB, 0);
+        crate::accessibility::read_to_end(&mut c);
         key(&mut c, Key::Enter);
         let now = &c.appearance.current;
         assert!(now.custom.is_none() && !now.own);
@@ -171,9 +160,7 @@ fn a_style_sheet_is_taken_whole_or_refused_with_a_reason() {
     let before = c.appearance.current.clone();
     c.looks_action(Knob::Css);
     let save = |c: &mut ChatScene| {
-        for _ in 0..3 {
-            c.event(TAB, 0);
-        }
+        crate::accessibility::read_to_end(c);
         key(c, Key::Enter);
     };
     let write = |c: &mut ChatScene, sheet: &str| {

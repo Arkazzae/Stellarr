@@ -9,7 +9,7 @@
 //! A video provider's player (`PageBody::player`) is such a page too, with
 //! no room to ask, no device and no downloads; `chat_ops/players.rs` keeps
 //! it in its message's card.
-use super::body::{Ask, Body, Dock, Tab};
+use super::body::{Ask, Body, Dock};
 use super::*;
 use devices::Devices;
 pub(in crate::chat_ops) use pump::Failure;
@@ -483,8 +483,8 @@ impl PageBody {
         }
     }
 
-    /// The keyboard without a press or a Tab, which give it to the page's
-    /// frame themselves: the engine's focus alone stops at the host page
+    /// The keyboard without a press, which gives it to the page's frame
+    /// itself: the engine's focus alone stops at the host page
     /// around the frame, which hands it on when told. A player's page has no
     /// script to tell; there the helper hands it on with the focus.
     fn enter(&mut self) {
@@ -881,16 +881,15 @@ impl Body for PageBody {
         let peeking = self.peeked.is_some_and(|t| t.elapsed() < PEEK);
         !peeking && self.run.as_ref().is_some_and(|r| r.shared.status().held)
     }
-    fn tab(&mut self, _area: Rect, reverse: bool) -> Tab {
+    fn tab(&mut self, _area: Rect, reverse: bool) {
         if self.live().is_none() || !self.ready() {
-            return Tab::Left;
+            return;
         }
         // Where the page's focus goes is known later: a step past its edge
-        // comes back as `Ask::Left`.
+        // comes back as `Note::Left`.
         self.focus();
         let shift = if reverse { modifiers::SHIFT } else { 0 };
         self.keys(Some(keys::press(keys::TAB, shift, None)));
-        Tab::Took
     }
     fn blur(&mut self) {
         self.let_go();
@@ -1114,13 +1113,10 @@ impl Body for PageBody {
         }
         for note in notes {
             match note {
-                Note::Left(next) if self.focused => {
-                    self.let_go();
-                    self.focused = false;
-                    self.send(ToHelper::Focus(false));
-                    asks.push(Ask::Left { next });
-                }
-                Note::Left(_) => {}
+                // Past its last stop the page starts over: nothing of the
+                // app is reached from it, and a game keeps its keys.
+                Note::Left if self.focused => self.enter(),
+                Note::Left => {}
                 Note::Peek => {
                     let due = self.peeked.is_none_or(|t| t.elapsed() >= PEEK_GAP);
                     if self.dock.full && due {

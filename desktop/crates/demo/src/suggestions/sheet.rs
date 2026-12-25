@@ -1,7 +1,7 @@
 //! The phone's way into the commands, from the plus: a search, the things to
 //! add as tiles, then the rest in their groups, the web's `CommandSheet`. It
-//! is modal: Escape, the grip and a press beside it close it, and Tab stays
-//! in it. Choosing closes it first, so what the entry opens has the window
+//! is modal: Escape, the grip and a press beside it close it. Choosing
+//! closes it first, so what the entry opens has the window
 //! to itself.
 use super::arguments::{Typed, one_line};
 use super::commands::{Base, icon_tile};
@@ -36,7 +36,7 @@ const CAPTION: i32 = 31;
 const EMPTY: i32 = 20 + 21 + 20;
 const TILE_FACE: Face = Face::new(13, 500);
 
-/// What Tab stops at and a press reaches.
+/// What a reader stops at and a press reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stop {
     Grip,
@@ -384,22 +384,6 @@ impl ChatScene {
             }
             Event::Key(Key::Escape) => {
                 self.close_sheet();
-            }
-            Event::Tab { reverse } => {
-                let mut stops = vec![Stop::Grip, Stop::Find];
-                let items = laid.items.iter().enumerate();
-                let alive = items.filter(|(_, (item, _))| !item.blocked());
-                stops.extend(alive.map(|(i, _)| Stop::Entry(i)));
-                let n = stops.len();
-                let now = stops.iter().position(|stop| Some(*stop) == focus);
-                let next = match (now, *reverse) {
-                    (Some(i), false) => (i + 1) % n,
-                    (Some(i), true) => (i + n - 1) % n,
-                    (None, false) => 0,
-                    (None, true) => n - 1,
-                };
-                sheet.go_to(&laid, stops[next]);
-                self.preedit.clear();
             }
             Event::Key(Key::Enter) => {
                 if let Some(stop) = focus {

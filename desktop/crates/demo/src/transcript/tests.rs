@@ -209,9 +209,9 @@ fn links_and_covered_spoilers_in_a_message_take_the_keyboard() {
     use crate::inline::Button;
     use crate::inline::stops::Stop;
     use accesskit::Role;
-    let tab = |c: &mut ChatScene, reverse| {
-        c.event(Event::Tab { reverse }, 0);
-        c.focus.focused
+    let order = |c: &ChatScene| -> Vec<Control> {
+        let all = crate::accessibility::reading_order(c).into_iter();
+        all.filter(|c| matches!(c, Words(..))).collect()
     };
     let mut c = scene(1280, 800);
     let words = "Zobacz [mapę nocy](https://mapy.example/noc) i \
@@ -223,19 +223,11 @@ fn links_and_covered_spoilers_in_a_message_take_the_keyboard() {
     sync(&mut c, &rows);
     // One stop for a link whatever its styles, one for a spoiler, which
     // keeps the link under it to itself, the code's buttons and the code.
-    let mut walk = vec![];
-    for _ in 0..80 {
-        if let Some(stop @ Words(..)) = tab(&mut c, false)
-            && !walk.contains(&stop)
-        {
-            walk.push(stop);
-        }
-    }
     let (link, spoiler) = (Words(0, Stop::Link(0)), Words(0, Stop::Spoiler(0)));
     let code = |button| Words(1, Stop::Code(0, button));
     let (language, copy) = (code(Button::Language), code(Button::Copy));
     let view = Words(1, Stop::View(0));
-    assert_eq!(walk, [link, spoiler, language, copy, view]);
+    assert_eq!(order(&c), [link, spoiler, language, copy, view]);
     // Read as the web's page has them, each after its message's words.
     let label = web!("message.spoiler");
     c.focus.focused = Some(link);
@@ -279,11 +271,12 @@ fn links_and_covered_spoilers_in_a_message_take_the_keyboard() {
         assert_eq!(word_nodes(&c)[1], (Role::Label, hidden, true));
     }
     let under = Words(0, Stop::Link(1));
-    assert_eq!(tab(&mut c, false), Some(under));
-    assert_eq!(tab(&mut c, true), Some(link));
+    assert_eq!(order(&c)[..3], [link, spoiler, under]);
+    // Left for the link, the words are the message's own again.
+    crate::accessibility::read_control(&mut c, under);
+    assert_eq!(order(&c)[..2], [link, under]);
     assert_eq!(word_nodes(&c).len(), 5);
     // An older message coming in over it leaves the keyboard on the link.
-    c.focus.focused = Some(under);
     let [a, b] = rows;
     sync(&mut c, &[wire("0", "emil", "Wcześniej"), a, b]);
     assert_eq!(c.focus.focused, Some(Words(1, Stop::Link(1))));
@@ -615,11 +608,12 @@ fn a_phones_sheet_takes_the_keyboard_and_gives_it_back_to_the_dots() {
         (card.x, card.y, card.width, card.height),
         (12, 12, 376, 276)
     );
-    // Tab stays within it and scrolls to what does not fit.
-    c.event(Event::Tab { reverse: true }, 0);
+    // It scrolls to what a reader finds past its edge; Tab moves nothing.
+    assert!(c.action_sheet_focus(5));
+    c.event(Event::Tab { reverse: false }, 0);
     let (_, _, at, r) = stops(&c);
     assert_eq!((at, r.y + r.height as i32), (5, 288 - 7));
-    c.event(Event::Tab { reverse: false }, 0);
+    assert!(c.action_sheet_focus(0));
     assert_eq!(stops(&c).2, 0);
     // Escape and a press beside it close it, back to the dots.
     c.event(Event::Key(Key::Escape), 0);
@@ -1394,7 +1388,7 @@ fn deleting_waits_for_the_server_and_says_when_it_failed() {
     c.event(Event::Key(Key::Enter), 0);
     assert!(!c.delete_question_open());
     c.activate(Delete(0));
-    c.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut c);
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(
         c.take_action(),
@@ -1452,7 +1446,7 @@ fn a_refused_reaction_does_not_answer_for_the_deletion() {
         Some(Action::Chat(0, Op::React(..)))
     ));
     c.activate(Delete(0));
-    c.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut c);
     c.event(Event::Key(Key::Enter), 0);
     assert!(matches!(
         c.take_action(),

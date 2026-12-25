@@ -193,10 +193,9 @@ fn the_worker_moves_a_chip_from_progress_to_ready_or_failed() {
     );
     assert_eq!(scene.chips.list(0)[0].status(), web!("api.tooLarge"));
     // A failed chip offers to try again, before its ×.
-    assert_eq!(
-        scene.next(Some(Control::Chip(0, Part::Retry)), false),
-        Some(Control::Chip(0, Part::Remove))
-    );
+    let order = crate::accessibility::reading_order(&scene);
+    let pair = [Part::Retry, Part::Remove].map(|part| Control::Chip(0, part));
+    assert!(order.windows(2).any(|w| w == pair));
     scene.activate(Control::Chip(0, Part::Retry));
     assert!(matches!(
         scene.take_uploads().as_slice(),

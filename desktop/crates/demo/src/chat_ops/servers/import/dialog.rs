@@ -1287,11 +1287,6 @@ impl ChatScene {
                     None => {}
                 }
             }
-            Event::Tab { reverse } => {
-                let all = [Part::Prev, Part::Next, Part::Grid];
-                let i = all.iter().position(|p| *p == w.part).unwrap_or(0);
-                w.part = all[(i + if *reverse { 2 } else { 1 }) % 3];
-            }
             Event::Key(Key::Escape) => w.calendar = None,
             Event::Key(Key::Enter | Key::Submit) => match w.part {
                 Part::Grid => chosen = Some(picker.day),

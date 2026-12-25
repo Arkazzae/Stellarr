@@ -475,7 +475,7 @@ fn leaf_words(e: &Meeting, zone: &TimeZone) -> (String, String) {
     words::leaf(&e.starts_at, zone)
 }
 impl Layout {
-    /// Every part from the card's corner in the order Tab visits them.
+    /// Every part from the card's corner in the order a reader finds them.
     fn parts(&self) -> impl Iterator<Item = (Part, Rect)> {
         let act = self.foot.as_ref().and_then(|f| f.button.as_ref());
         [
@@ -493,7 +493,7 @@ impl Card {
         layout(self, w).height
     }
     /// The parts of a card drawn at `(x, y)` that can be pressed, in the
-    /// order Tab visits them.
+    /// order a reader finds them.
     pub(super) fn parts(&self, (x, y): (i32, i32), w: u32) -> Vec<(Part, Rect)> {
         layout(self, w)
             .parts()

@@ -452,7 +452,7 @@ impl ChatScene {
         self.voice_action(rungs[to]);
         true
     }
-    /// Whether Tab stops at a control: not at one that cannot be used, and
+    /// Whether the arrows stop at a control: not at one that cannot be used, and
     /// of a ladder only at the choice in use.
     pub(super) fn voice_stop(&self, knob: Knob) -> bool {
         let chosen = || self.voice.as_ref().is_some_and(|v| is_chosen(v, knob));

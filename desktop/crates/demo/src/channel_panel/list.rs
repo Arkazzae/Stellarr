@@ -4,7 +4,7 @@
 use super::*;
 use crate::chat_ops::{Carried, ClipPart, beside_tall, plays, saves::stop_words};
 use crate::controls::{Button, Look, Place, State};
-use crate::shell::{BAR, Bar, Turned, pull};
+use crate::shell::{BAR, Bar, Turned, into_view, pull};
 use materials::Item;
 use std::hash::Hash;
 use std::ops::Range;
@@ -775,18 +775,17 @@ impl ChatScene {
         }
         None
     }
-    pub(super) fn reveal_panel_target(&mut self, t: Target) {
+    /// Scrolls the panel as `into` says for a box of the screen.
+    pub(super) fn reveal_panel_target(&mut self, t: Target, into: fn(i32, i32, i32, i32) -> i32) {
         let body = self.panel_body();
         let Some(r) = self.panel_target_rect(t) else {
             return;
         };
         if !matches!(t, Target::Tab(_) | Target::Close | Target::Query) {
+            let by = into(body.y, body.height as i32, r.y, r.height as i32);
             let p = &mut self.panel;
-            if r.y < body.y {
-                p.scroll = p.scroll.saturating_sub((body.y - r.y) as u32)
-            } else if bottom(r) > bottom(body) {
-                p.scroll += (bottom(r) - bottom(body)) as u32
-            }
+            let end = p.layout.height.saturating_sub(body.height);
+            p.scroll = p.scroll.saturating_add_signed(by).min(end)
         }
     }
 }
@@ -1220,6 +1219,7 @@ impl ChatScene {
                 self.dismiss_panel(keyboard);
                 return true;
             }
+            Event::Tab { .. } => return false,
             _ if !self.panel.focused => return false,
             _ => {}
         }
@@ -1236,26 +1236,9 @@ impl ChatScene {
         let list = targets
             .iter()
             .position(|t| !matches!(t, Target::Tab(_) | Target::Close | Target::Query));
-        let step = |by: isize| {
-            let n = targets.len() as isize;
-            let at = focus
-                .and_then(|f| targets.iter().position(|t| *t == f))
-                .map_or(if by > 0 { -1 } else { 0 }, |i| i as isize);
-            targets[(at + by).rem_euclid(n) as usize]
-        };
         let mut moved = None;
         match (e, focus) {
             (Event::Drop(_), _) => return false,
-            (Event::Tab { reverse }, _) => {
-                // The panel is one stop in the shell's ring, as the web
-                // aside follows the room in the page.
-                let at = focus.and_then(|f| targets.iter().position(|t| *t == f));
-                let edge = if *reverse { 0 } else { targets.len() - 1 };
-                if at == Some(edge) && self.tab_out_of_panel(*reverse) {
-                    return true;
-                }
-                moved = Some(step(if *reverse { -1 } else { 1 }))
-            }
             (
                 Event::Key(k @ (Key::Left | Key::Right | Key::Home | Key::End)),
                 Some(Target::Tab(n)),
@@ -1318,7 +1301,7 @@ impl ChatScene {
             && !self.panel.reading()
         {
             self.panel.focus = Some(t);
-            self.reveal_panel_target(t);
+            self.reveal_panel_target(t, into_view);
         }
         if self.panel.open && !self.panel.reading() && self.panel.tab == 0 {
             self.query_changed(&before, now);

@@ -162,14 +162,6 @@ mod tests {
             c.event(e, 0);
         }
         assert_eq!(c.voice.as_ref().unwrap().current, None);
-        // Nor does the keyboard stop on it.
-        let mut stops = vec![];
-        let mut next = c.next(None, false);
-        while let Some(stop) = next.filter(|stop| !stops.contains(stop)) {
-            stops.push(stop);
-            next = c.next(Some(stop), false);
-        }
-        assert!(stops.contains(&Voice(0)) && !stops.contains(&VoiceMark(0)));
         // A reader has it as the web's picture, with nothing to press.
         let tree = Snapshot::new(1., None, Some(&c)).items;
         let full = c.voice_mark_words(0);

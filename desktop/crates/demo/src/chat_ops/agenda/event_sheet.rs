@@ -4,7 +4,7 @@
 //! or before the start is on the next day.
 use super::*;
 use crate::controls::{Choice as Offer, Pick as Picked, Place, Select, Spot, State};
-use crate::editor::{Stretch, Written};
+use crate::editor::{Stretch, Written, tab_field};
 use fields::{Column, INPUT, Paper, TEXT, Well, edit, inside, laid, one_line, put, px, typed};
 use picker::{Hit, Part, Picker, read_time};
 use stellarr_client::chat_ops::agenda::{
@@ -524,8 +524,7 @@ impl Layout {
             None => Under::Beside,
         }
     }
-    /// Tab order: the controls top to bottom; an open month keeps Tab to
-    /// itself.
+    /// The controls top to bottom; an open month has the keyboard to itself.
     fn order(&self) -> Vec<Field> {
         if self.calendar.is_some() {
             return [Part::Prev, Part::Next, Part::Grid]
@@ -1144,16 +1143,11 @@ impl ChatScene {
                 self.event_sheet_mut().unwrap().scroll = l.paper.scrolled(by);
             }
             Event::Tab { reverse } => {
-                let mut order = l.order();
-                let ready = self.event_sheet().unwrap().ready() && !self.tools.busy;
-                order.retain(|f| *f != Field::Save || ready);
-                let n = order.len();
-                let next = match (order.iter().position(|f| *f == focus), reverse) {
-                    (Some(i), false) => (i + 1) % n,
-                    (Some(i), true) => (i + n - 1) % n,
-                    (None, _) => 0,
-                };
-                self.focus_event(order[next], true);
+                let sheet = self.event_sheet().unwrap();
+                let field = |f: &Field| sheet.draft(*f).is_some();
+                if let Some(next) = tab_field(l.order(), field, Some(&focus), *reverse) {
+                    self.focus_event(next, true);
+                }
             }
             Event::Key(Key::Enter) if focus == Field::About => {
                 self.event_sheet_mut().unwrap().type_text("\n");
@@ -1568,11 +1562,7 @@ mod tests {
             c.tools.agenda.as_deref().unwrap().event.as_deref().unwrap()
         }
         assert_eq!(sheet(&c).name.body, "Spring");
-        // Name, two kinds, the channel, then the day.
-        for _ in 0..4 {
-            c.event(Event::Tab { reverse: false }, 0);
-        }
-        assert_eq!(sheet(&c).focus, Field::Day);
+        c.focus_event(Field::Day, false);
         // Escape closes the month alone, and the days walked to are not taken.
         let day = |d| Date::new(2026, 3, d).unwrap();
         c.event(Event::Key(Key::Enter), 0);
@@ -1590,6 +1580,7 @@ mod tests {
         c.event(Event::Key(Key::Enter), 0);
         assert_eq!(sheet(&c).day, day(30));
         assert_eq!(sheet(&c).focus, Field::Day);
+        // Tab goes on to the next field from it, which is the time.
         c.event(Event::Tab { reverse: false }, 0);
         c.event(Event::Text("19:45".into()), 0);
         let r = c.event_layout().unwrap().rect(Field::Repeat(2)).unwrap();

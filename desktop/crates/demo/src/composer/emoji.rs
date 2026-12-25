@@ -157,7 +157,7 @@ impl ChatScene {
                 }
             }
             Event::Scroll(_) if !inside => return false,
-            Event::Key(_) | Event::Tab { .. } if self.emoji.composing() => return true,
+            Event::Key(_) if self.emoji.composing() => return true,
             Event::Key(Key::Escape) if self.emoji.away() && self.suggesting() => return false,
             Event::Key(Key::Escape) => {
                 self.emoji.close();
@@ -174,11 +174,7 @@ impl ChatScene {
             Event::Scroll(_) => {}
             // Written on in the field, with the grid still open.
             _ if self.emoji.away() => return false,
-            Event::Key(_)
-            | Event::Extend(_)
-            | Event::Text(_)
-            | Event::Tab { .. }
-            | Event::Preedit(_) => {}
+            Event::Key(_) | Event::Extend(_) | Event::Text(_) | Event::Preedit(_) => {}
             _ => return false,
         }
         if let Some(value) = self.emoji.input(e, place, &mut self.clicks) {

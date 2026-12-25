@@ -126,15 +126,12 @@ fn a_new_server_shows_nothing() {
 }
 
 #[test]
-fn the_keyboard_reaches_it_after_the_header_and_goes_on_to_the_field() {
+fn a_reader_finds_it_before_the_field_and_its_cross_goes_back_there() {
     let mut c = told(1280, 800, OLD, None);
-    let mut reached = vec![];
-    while c.focus.focused != Some(OldServerClose) {
-        c.event(Event::Tab { reverse: false }, 0);
-        assert!(reached.len() < 200, "out of reach: {reached:?}");
-        reached.push(c.focus.focused);
-    }
-    assert!(!reached.contains(&Some(Input)));
+    let order = crate::accessibility::reading_order(&c);
+    let at = |k| order.iter().position(|&c| c == k).unwrap();
+    assert!(at(OldServerClose) < at(Input));
+    crate::accessibility::read_control(&mut c, OldServerClose);
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(button(&c), None);
     assert_eq!(c.focus.focused, Some(Input));

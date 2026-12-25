@@ -3,8 +3,9 @@
 //! and the second step. Each page is one column composed in [pages]; the
 //! same pass measures it for hit tests and paints it.
 use super::*;
+use crate::editor::{Clicks, tab_field};
 use crate::field_menu::{self, FieldMenu, Fields, Took};
-use crate::{appearance::DeviceTheme, controls::Select, editor::Clicks};
+use crate::{appearance::DeviceTheme, controls::Select};
 use std::time::{Duration, Instant};
 use stellarr_client::{
     Access, Enroll, Enrollment, Qr, Recovery, Someone, Stop, Way, WayKind,
@@ -239,9 +240,6 @@ pub struct Login {
     preedit: String,
     shown: bool,
     focus: Focus<Id>,
-    /// Where Tab goes while nothing has the keyboard: on from a control that
-    /// went away, as in a browser. The first stop without one.
-    onward: Option<Id>,
     /// The keyboard was used last, which shows where the focus is.
     keyed: bool,
     busy: bool,
@@ -377,7 +375,6 @@ impl Login {
             preedit: String::new(),
             shown: false,
             focus: Focus::default(),
-            onward: None,
             keyed: false,
             busy: false,
             browser: false,
@@ -572,7 +569,6 @@ impl Login {
         self.field_menu.close();
         self.invite_open = false;
         self.copied = false;
-        self.onward = None;
         // The fields the web's pages focus as they open.
         self.focus = Focus {
             focused: match page {
@@ -1146,27 +1142,16 @@ impl Login {
                 }
             }
             Event::Tab { reverse } => {
-                self.keyed = true;
                 let hits = self.hits();
-                let place = |id: Option<Id>| hits.iter().position(|h| Some(h.id) == id);
-                let at = place(self.focus.focused);
-                let onward = place(self.onward).unwrap_or_default();
-                let n = hits.len();
-                let next = match (at, reverse) {
-                    _ if n == 0 => None,
-                    (None, false) => Some(onward),
-                    (None, true) => Some((onward + n - 1) % n),
-                    (Some(i), false) => Some((i + 1) % n),
-                    (Some(i), true) => Some((i + n - 1) % n),
-                };
-                self.focus.focused = next.map(|i| hits[i].id);
-                if let Some(id) = self.focus.focused {
-                    if let Id::Field(f) = id {
-                        // Tab selects all of the field it comes to.
-                        let d = self.draft_mut(f);
-                        d.caret = d.body.len();
-                        d.anchor = Some(0);
-                    }
+                let order = hits.iter().map(|hit| hit.id);
+                let field = |id: &Id| matches!(id, Id::Field(_));
+                let next = tab_field(order, field, self.focus.focused.as_ref(), reverse);
+                if let Some(id @ Id::Field(f)) = next {
+                    self.focus.focused = next;
+                    // Tab selects all of the field it comes to.
+                    let d = self.draft_mut(f);
+                    d.caret = d.body.len();
+                    d.anchor = Some(0);
                     self.reveal(id);
                 }
             }

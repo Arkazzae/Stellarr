@@ -1,6 +1,5 @@
 //! The picker and the swap question for a screen reader. Every card is in
-//! the tree, also one scrolled out of view: moving to it scrolls it in, as
-//! Tab does.
+//! the tree, also one scrolled out of view: moving to it scrolls it in.
 use super::super::access::{At, Lines, holder, status, stop};
 use super::layout::{Pill, full_face};
 use super::*;

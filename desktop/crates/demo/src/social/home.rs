@@ -1,4 +1,5 @@
 use super::*;
+use crate::shell::into_view;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, FAST, Pose};
@@ -194,6 +195,11 @@ impl Panel {
             .count()
     }
 }
+/// [`into_view`] with the button's outline, which stands 4 px out of it.
+fn outlined(from: i32, tall: i32, top: i32, height: i32) -> i32 {
+    into_view(from, tall, top - 4, height + 8)
+}
+
 impl ChatScene {
     pub(super) fn side_width(&self) -> i32 {
         // The web's rail stops being a drawer at 768 px, on both sides.
@@ -314,50 +320,19 @@ impl ChatScene {
             }
             return self.talk_place() != beside::Place::Room;
         }
-        self.friends_controls(out, false);
+        self.friends_controls(out);
         self.panel_controls(out);
         true
     }
-    /// The keyboard's stops among `controls`. The lists give all of theirs,
-    /// those out of view too, which the focus then brings into it.
-    pub(super) fn stops(&self, controls: &[(Button, Rect, &'static str)]) -> Vec<Button> {
-        let p = &self.social;
-        let has = |b: &Button| controls.iter().any(|(c, ..)| c == b);
-        let mut out = Controls::new();
-        if p.security.is_none() && has(&Button::Card) {
-            // A row's menu keeps the focus inside.
-            self.menu_controls(&mut out)
-        } else {
-            let rail = has(&Button::Exit);
-            let page = has(&Button::Tab(Tab::Add));
-            // The answers to an incoming call lie over all of it.
-            let call = |b: &Button| matches!(b, Button::Answer | Button::Run(Op::Decline(_)));
-            out.extend(controls.iter().filter(|(b, ..)| call(b)).cloned());
-            if rail {
-                out.extend(self.dm_pop_controls());
-                self.rail_list(&mut out, true)
-            }
-            if page {
-                self.friends_controls(&mut out, true);
-                self.nearby_controls(&mut out, true)
-            } else if !(rail && self.rail_only()) {
-                let side = if rail { self.side_width() } else { 0 };
-                // The rail's footer is in the list already, the header's bell
-                // is not.
-                let foot = |b: &Button| matches!(b, Button::Footer(_)) && *b != room::BELL;
-                let own = |b: &Button| call(b) || rail && foot(b);
-                let rest = controls.iter().filter(|(b, r, _)| r.x >= side && !own(b));
-                out.extend(rest.cloned())
-            }
-        }
-        // What only takes a press on a ground is no stop.
-        let stop = |b: &Button| match b {
-            Button::Scrim | Button::Card => false,
-            Button::Row(_, part) => part.stop(),
-            Button::Footer(c) => !c.rests(),
-            _ => true,
-        };
-        out.into_iter().map(|(b, ..)| b).filter(stop).collect()
+    /// Whether `b` is still on this side. A row scrolled out of view is.
+    pub(super) fn still_there(&self, b: &Button) -> bool {
+        let shown = self.social_buttons();
+        let has = |b: &Button| shown.iter().any(|(c, ..)| c == b);
+        let rail = has(&Button::Exit) && !has(&Button::Card);
+        let page = has(&Button::Tab(Tab::Add)) && !has(&Button::Card);
+        has(b)
+            || rail && (matches!(b, Button::Server(_)) || self.rail_place(b).is_some())
+            || page && (self.nearby_place(b).or(self.page_place(b))).is_some()
     }
     /// Puts the keyboard on `b`, bringing it into view.
     pub(super) fn focus_on(&mut self, b: Button) {
@@ -369,15 +344,11 @@ impl ChatScene {
         }
         home.focus = Some(b.clone());
         self.give_field_keys(b == Button::Input);
-        self.bring_in(&b);
+        self.bring_in(&b, outlined);
     }
-    /// Scrolls what holds `b` until all of it shows.
-    fn bring_in(&mut self, b: &Button) {
-        let into = |r: Rect, view: Rect| {
-            let (top, foot) = (r.y - view.y, r.y + r.height as i32 - bottom(view));
-            // Its outline stands 4 px out of it.
-            if top < 4 { top - 4 } else { (foot + 4).max(0) }
-        };
+    /// Scrolls what holds `b` as `into` says for a box of the screen.
+    pub(super) fn bring_in(&mut self, b: &Button, into: fn(i32, i32, i32, i32) -> i32) {
+        let into = |r: Rect, view: Rect| into(view.y, view.height as i32, r.y, r.height as i32);
         if let Button::Server(i) = b {
             self.shell.server_y += into(self.server_place(*i), self.server_clip());
         } else if self.dm_rail_shown()
@@ -544,19 +515,6 @@ impl ChatScene {
         let focused = (p.home.focus.as_ref()).is_some_and(|b| controls.iter().any(|c| c.0 == *b));
         match event {
             Event::Move(..) => p.home.focus = None,
-            Event::Tab { reverse } => {
-                let (ring, at) = self.dm_ring(controls);
-                let n = ring.len();
-                if n > 0 {
-                    let next = if reverse {
-                        (at.unwrap_or(0) + n - 1) % n
-                    } else {
-                        at.map_or(0, |i| (i + 1) % n)
-                    };
-                    self.dm_tab_to(ring[next].clone());
-                }
-                return None;
-            }
             // In an open step Space presses what has the keyboard and turns
             // the box, in which Enter sends the form, as on the web.
             Event::Key(Key::Enter) if focused && p.home.focus == Some(Button::Saved) => {
@@ -663,7 +621,7 @@ impl ChatScene {
                     }
                     // Scrolled away since: it comes back before it is pressed.
                     Some(b) if page && !controls.iter().any(|(c, ..)| *c == b) => {
-                        self.bring_in(&b);
+                        self.bring_in(&b, outlined);
                         return None;
                     }
                     _ => {}

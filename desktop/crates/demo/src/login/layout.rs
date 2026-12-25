@@ -134,7 +134,7 @@ impl Login {
         pen.shared = self.shared();
         pen
     }
-    /// What answers a click, on screen and in tab order. While a request
+    /// What answers a click, on screen and in reading order. While a request
     /// runs that is only what leaves the page.
     pub(super) fn hits(&self) -> Vec<Hit> {
         let mut hits = self.all_hits();

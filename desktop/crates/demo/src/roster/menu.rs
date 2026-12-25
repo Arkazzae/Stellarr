@@ -692,8 +692,8 @@ impl ChatScene {
                 }
             }
             Event::Key(Key::Escape | Key::Menu) => self.close_menu(true),
-            Event::Key(Key::Down) | Event::Tab { reverse: false } => self.menu_cursor(step(1)),
-            Event::Key(Key::Up) | Event::Tab { reverse: true } => self.menu_cursor(step(-1)),
+            Event::Key(Key::Down) => self.menu_cursor(step(1)),
+            Event::Key(Key::Up) => self.menu_cursor(step(-1)),
             Event::Key(Key::Home) => self.menu_cursor(slots[0]),
             Event::Key(Key::End) => self.menu_cursor(slots[slots.len() - 1]),
             Event::Key(k @ (Key::Left | Key::Right)) if cursor == Slot::Volume => {

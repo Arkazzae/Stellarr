@@ -150,10 +150,6 @@ impl ChatScene {
         let within = row && !self.keys_in_pop();
         self.geometry.roster.width != 60 && (within || self.over_people())
     }
-    /// The captions and the people on the screen.
-    fn roster_layout(&self, visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
-        self.roster_lines(false, visit)
-    }
     /// The captions on the screen, each with the person that follows it.
     pub(crate) fn roster_heads(&self) -> Vec<(usize, Rect, String)> {
         let list = self.roster_view();
@@ -168,8 +164,8 @@ impl ChatScene {
         });
         heads
     }
-    /// The same, with `all` those scrolled away too.
-    fn roster_lines(&self, all: bool, mut visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
+    /// The captions and the people on the screen.
+    fn roster_layout(&self, mut visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
         let r = self.geometry.roster;
         if r.width == 0 {
             return;
@@ -207,10 +203,10 @@ impl ChatScene {
             }
             for (i, _) in rows {
                 let at = y.round() as i32;
-                if at >= h && !all {
+                if at >= h {
                     return;
                 }
-                if at + tall as i32 > top || all {
+                if at + tall as i32 > top {
                     visit(Some(i), Rect::new(x, at, width, tall), "", 0);
                 }
                 y += 44.;
@@ -220,11 +216,8 @@ impl ChatScene {
             }
         }
     }
-    pub(super) fn roster_rows(&self, visit: impl FnMut(usize, Rect)) {
-        self.people_rows(false, visit)
-    }
-    pub(super) fn people_rows(&self, all: bool, mut visit: impl FnMut(usize, Rect)) {
-        self.roster_lines(all, |i, r, _, _| {
+    pub(super) fn roster_rows(&self, mut visit: impl FnMut(usize, Rect)) {
+        self.roster_layout(|i, r, _, _| {
             if let Some(i) = i {
                 visit(i, r)
             }

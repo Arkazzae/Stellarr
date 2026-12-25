@@ -682,14 +682,8 @@ fn leaving_the_channel_stops_its_players() {
 fn a_video_opens_over_the_window_and_gives_the_keyboard_back() {
     let mut c = scene(1280, 800);
     post(&mut c, vec![vec![video("v", 1280, 720, 9.)]]);
-    // The tab ring reaches the picture, its bar and full screen.
-    let mut reached = vec![];
-    for _ in 0..40 {
-        c.event(Event::Tab { reverse: false }, 0);
-        if let Some(Control::Clip(0, 0, p)) = c.focus.focused {
-            reached.push(p);
-        }
-    }
+    // A reader reaches the picture, its bar and full screen.
+    let read = crate::accessibility::reading_order(&c);
     for p in [
         Part::Surface,
         Part::Seek,
@@ -698,7 +692,7 @@ fn a_video_opens_over_the_window_and_gives_the_keyboard_back() {
         Part::Volume,
         Part::Full,
     ] {
-        assert!(reached.contains(&p), "{p:?} in {reached:?}");
+        assert!(read.contains(&Control::Clip(0, 0, p)), "{p:?} in {read:?}");
     }
     c.focus.focused = Some(Control::Clip(0, 0, Part::Full));
     c.event(Event::Key(Key::Enter), 0);
@@ -709,10 +703,7 @@ fn a_video_opens_over_the_window_and_gives_the_keyboard_back() {
             .iter()
             .any(|i| i.node.role() == accesskit::Role::Dialog)
     );
-    let mut s = Surface::new(1280, 800);
-    c.draw(&mut s);
-    c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.clips.full.as_ref().unwrap().focus, Some(Part::Surface));
+    c.draw(&mut Surface::new(1280, 800));
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.clip_fullscreen());
     assert_eq!(c.focus.focused, Some(Control::Clip(0, 0, Part::Full)));

@@ -486,10 +486,8 @@ fn the_field_waits_for_a_press_before_it_takes_the_keyboard() {
     send(&mut scene, Event::Text("Hej".into()));
     assert_eq!(typed(&scene), "Hej");
     assert!(scene.typing() && scene.dm_pastes());
-    // Tab goes on to the buttons, and back to the field.
+    // Tab leaves the field its keyboard.
     send(&mut scene, Event::Tab { reverse: false });
-    assert!(!scene.typing());
-    send(&mut scene, Event::Tab { reverse: true });
     assert!(scene.typing());
     // A press on the call lets go of it, and the draft stays.
     scene.pointer = Some((500, 400));

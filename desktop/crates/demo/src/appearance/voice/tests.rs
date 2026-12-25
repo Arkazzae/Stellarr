@@ -163,24 +163,28 @@ fn a_device_reads_as_its_label_and_is_kept_by_its_name() {
 }
 
 #[test]
-fn tab_stops_once_in_a_ladder_and_never_at_what_is_off() {
+fn arrows_pass_what_is_off() {
     let mut c = sheet(Page::Voice, 1280);
-    let v = c.voice.as_mut().unwrap();
-    v.set_push_to_talk(false);
-    v.choose(3, 0);
-    c.appearance.focus = Some(Target::Voice(Knob::Device(MIC)));
-    let mut stops = vec![];
-    loop {
-        c.event(Event::Tab { reverse: false }, 0);
-        let Some(Target::Voice(knob)) = c.appearance.focus else {
-            break;
-        };
-        stops.push(knob);
-    }
-    assert!(stops.contains(&Knob::Talk(false)) && stops.contains(&Knob::Auto));
-    assert_eq!(stops.iter().filter(|k| k.rung()).count(), 3);
     // The connection decides about it.
-    assert!(has(&c, Knob::Quality) && !stops.contains(&Knob::Quality));
+    c.voice.as_mut().unwrap().choose(3, 0);
+    assert!(has(&c, Knob::Quality));
+    let l = c.settings_layout();
+    let mut came = vec![];
+    for i in &l.items {
+        // A ladder and a slider keep the arrows to themselves.
+        if matches!(i.target, Target::Voice(k) if k.rung() || k.range().is_some()) {
+            continue;
+        }
+        for key in [Key::Up, Key::Down] {
+            c.appearance.focus = Some(i.target);
+            c.event(Event::Key(key), 0);
+            if let Some(Target::Voice(knob)) = c.appearance.focus {
+                came.push(knob)
+            }
+        }
+    }
+    assert!(came.contains(&Knob::Auto), "{came:?}");
+    assert!(!came.contains(&Knob::Quality), "{came:?}");
 }
 
 #[test]

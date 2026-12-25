@@ -249,12 +249,8 @@ impl ChatScene {
             .and_then(|b| self.side_key(b));
         (hover, held)
     }
+    /// The rail's controls.
     pub(in crate::social) fn rail_controls(&self, out: &mut Controls) {
-        self.rail_list(out, false)
-    }
-    /// The rail's controls; with `whole` those scrolled out of view too, for
-    /// the keyboard.
-    pub(super) fn rail_list(&self, out: &mut Controls, whole: bool) {
         let p = &self.social;
         let x = self.dm_rail_span().0;
         // The column keeps the server side's places, so switching sides
@@ -273,7 +269,7 @@ impl ChatScene {
         }
         for i in 0..self.shell.servers.len() {
             let r = self.server_place(i);
-            if let Some(r) = r.intersection(free).or(whole.then_some(r)) {
+            if let Some(r) = r.intersection(free) {
                 out.push((Button::Server(i), r, ""))
             }
         }
@@ -290,7 +286,7 @@ impl ChatScene {
         let view = self.rail_view();
         for b in [Button::Find, Button::Friends].into_iter().chain(rows) {
             let place = self.rail_place(&b);
-            if let Some(r) = place.and_then(|r| r.intersection(view).or(whole.then_some(r))) {
+            if let Some(r) = place.and_then(|r| r.intersection(view)) {
                 let t = if b == Button::Friends { "users" } else { "" };
                 out.push((b, r, t))
             }

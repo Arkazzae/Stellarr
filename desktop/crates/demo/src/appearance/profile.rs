@@ -1652,11 +1652,11 @@ mod tests {
         assert!(l.decor.iter().any(|d| matches!(d, Decor::Bio(_))));
         // The card above lays the bio out as other people's cards do.
         assert!(l.decor.iter().any(|d| matches!(d, Decor::Card(_))));
-        // Tab passes over the tools that wait.
+        // Tab passes over the field that waits.
         c.event(Event::Tab { reverse: true }, 0);
         assert_eq!(c.appearance.focus, Some(Target::Field(1)));
         c.event(Event::Tab { reverse: false }, 0);
-        assert_eq!(c.appearance.focus, Some(Target::Format(4)));
+        assert_eq!(c.appearance.focus, Some(Target::Field(0)));
         // Typing, formatting and the grid wait until editing again.
         c.event(Event::Text("x".into()), 0);
         click(&mut c, Target::Format(0));
@@ -1870,7 +1870,7 @@ mod tests {
         let path = file.0.clone();
         read(&mut c, |c, wake| c.image_selected(path, wake));
         assert!(c.appearance.profile.refused.is_none() && !c.tools.is_open());
-        c.event(Event::Tab { reverse: true }, 0);
+        crate::accessibility::read_to_end(&mut c);
         c.event(Event::Key(Key::Enter), 0);
         let Some(Action::Chat(0, Op::Tagged(tag, _))) = c.take_action() else {
             panic!("nothing was sent")

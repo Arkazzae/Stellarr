@@ -5,7 +5,7 @@
 //! accent edge.
 //!
 //! The popover is modal, as on the web: the keyboard starts on the chosen
-//! day, Tab stays inside it, and Escape or a press beside it cancels.
+//! day, Tab goes to the time, and Escape or a press beside it cancels.
 //! **Zaplanuj** gives the draft its time; nothing is sent until the draft is.
 use super::picker::{self, Hit, Part, Picker};
 use super::*;
@@ -17,7 +17,7 @@ use accesskit::{Live, Node, Role};
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Timestamp};
 use stellarr_ui::text::{Face, LineBox};
 
-/// The popover's controls, in the web's Tab order.
+/// The popover's controls, in the web's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Spot {
     Pick(Part),
@@ -174,7 +174,7 @@ impl When {
             down: None,
         }
     }
-    /// Tab's stops: the month's arrows while they can move, the grid, the
+    /// Its stops: the month's arrows while they can move, the grid, the
     /// time, **Anuluj**, and **Zaplanuj** while the time can be taken.
     pub(crate) fn order(&self) -> Vec<Spot> {
         let p = &self.picker;
@@ -238,7 +238,7 @@ impl When {
             ),
         ]
     }
-    /// The ones Tab stops at, in its order.
+    /// The ones that can be used now, in their order.
     pub(crate) fn controls(&self, card: &Card) -> Vec<(Spot, Rect, &'static str)> {
         let order = self.order();
         let mut places = self.places(card).to_vec();
@@ -346,18 +346,8 @@ impl When {
                     return self.press(spot);
                 }
             }
-            Event::Tab { reverse } => {
-                let order = self.order();
-                let n = order.len();
-                let at = order.iter().position(|s| *s == focus);
-                let next = match (at, reverse) {
-                    (Some(i), false) => (i + 1) % n,
-                    (Some(i), true) => (i + n - 1) % n,
-                    (None, false) => 0,
-                    (None, true) => n - 1,
-                };
-                self.focus = order[next];
-            }
+            // The time is the popover's one field.
+            Event::Tab { .. } => self.focus = Spot::Pick(Part::Time),
             Event::Key(Key::Escape) => return Outcome::Cancelled,
             Event::Key(Key::Enter | Key::Submit) => return self.press(focus),
             Event::Text(v) if v == " " && focus != Spot::Pick(Part::Time) => {

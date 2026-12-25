@@ -793,11 +793,9 @@ impl ChatScene {
         let picked = self.pick_follow(&event, now_ms);
         let yields = match event {
             Event::Extend(_) if self.pick_has_keys() => None,
-            Event::Down
-            | Event::Extend(_)
-            | Event::Text(_)
-            | Event::Tab { .. }
-            | Event::Key(Key::SelectAll) => Some(true),
+            Event::Down | Event::Extend(_) | Event::Text(_) | Event::Key(Key::SelectAll) => {
+                Some(true)
+            }
             Event::Secondary => Some(false),
             _ => None,
         };
@@ -1128,35 +1126,6 @@ impl ChatScene {
                 self.focus.pressed = None;
                 self.pointer = None;
                 self.preedit.clear();
-            }
-            Event::Tab { reverse } => {
-                self.focus.pressed = None;
-                let next = match focused {
-                    // A recording took the place of the button that began it,
-                    // and the keys go on from there, as in a browser.
-                    None if self.taping() => {
-                        let first = Some(Tape(composer::voice::Knob::Drop));
-                        if reverse {
-                            self.next(first, true)
-                        } else {
-                            first
-                        }
-                    }
-                    _ => self.next(focused, reverse),
-                };
-                // Past the ring's end come the channel's panel and a call
-                // that rings, in this order. They may be all there is.
-                let wrapped =
-                    next.is_none() || focused.is_some() && next == self.next(None, reverse);
-                let further = wrapped
-                    && if reverse {
-                        self.tab_into_ring(true) || self.tab_into_panel(true)
-                    } else {
-                        self.tab_into_panel(false) || self.tab_into_ring(false)
-                    };
-                if !further {
-                    self.focus_shown(next);
-                }
             }
             Event::Scroll(delta) => {
                 if self.roll_field(delta, false) || self.roll_inline_edit(delta) {

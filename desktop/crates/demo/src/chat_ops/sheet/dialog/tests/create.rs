@@ -296,40 +296,17 @@ fn the_steps_fill_a_phone_and_scroll_in_a_low_window() {
             }
             assert!(foot(c.view) <= save.y.min(back.y));
             // Everything on the step can be reached and seen.
-            let mut seen = 0;
-            while seen < c.stops.len() {
-                s.event(Event::Tab { reverse: false }, 0);
+            for k in 0..c.stops.len() {
+                assert!(s.server_sheet_focus(k));
                 let c = card(&s);
                 let stop = c.find(s.sheet.focus.as_ref().unwrap()).unwrap();
                 if stop.scrolls {
                     let r = stop.at;
                     assert!(r.y >= c.view.y && foot(r) <= foot(c.view), "{w} {step}");
                 }
-                seen += 1;
             }
         }
     }
-}
-
-#[test]
-fn tab_stops_once_at_each_choice() {
-    let mut s = on_step(1280, 800, 3);
-    let mut walked = vec![];
-    for _ in 0..6 {
-        walked.push(s.sheet.focus.clone().unwrap());
-        s.event(Event::Tab { reverse: false }, 0);
-    }
-    assert_eq!(
-        walked,
-        [
-            Hit::Act(Act::Access(false)),
-            Hit::Act(Act::Mentions(true)),
-            Hit::Act(Act::JoinSound),
-            Hit::Reset,
-            Hit::Save,
-            Hit::Close,
-        ]
-    );
 }
 
 #[test]

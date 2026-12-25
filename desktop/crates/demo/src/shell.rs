@@ -258,9 +258,6 @@ pub(super) struct Shell {
     pub pip: media::PipView,
     pub drawer: bool,
     pub format: bool,
-    /// Escape in code mode, where Tab indents, arms the next Tab to leave
-    /// the field instead, as the web's composer does.
-    pub release_tab: bool,
     /// The list the language of a draft is picked from.
     pub code_list: crate::controls::Select,
     /// The guess of a long draft's language, a frame behind the typing.
@@ -807,7 +804,7 @@ impl ChatScene {
         end - r.y
     }
     /// The server tiles and what stands over and under the rail's list.
-    pub(super) fn frame_controls(&self, all: bool, list: &mut Vec<(Control, Rect)>) {
+    pub(super) fn frame_controls(&self, list: &mut Vec<(Control, Rect)>) {
         let g = &self.geometry;
         let tile = (g.servers.width as i32 - 46) / 2;
         if self.live.is_some() {
@@ -821,7 +818,7 @@ impl ChatScene {
                 46,
                 46,
             );
-            if all || r.intersection(self.server_clip()).is_some() {
+            if r.intersection(self.server_clip()).is_some() {
                 list.push((Server(i), r))
             }
         }
@@ -933,12 +930,8 @@ impl ChatScene {
             }
         }
     }
+    /// The controls on the screen.
     pub(super) fn controls(&self) -> Vec<(Control, Rect)> {
-        self.controls_of(false)
-    }
-    /// The controls on the screen, or with `all` the rows scrolled out of
-    /// their lists too: Tab goes to every row, as in the web's page.
-    fn controls_of(&self, all: bool) -> Vec<(Control, Rect)> {
         let g = &self.geometry;
         let mut list = Vec::new();
         let covered = self.shell.drawer || self.overlay();
@@ -949,7 +942,7 @@ impl ChatScene {
         }
         if !self.shell.drawer && self.roster_shown() {
             list.push((Roster, self.roster_toggle()));
-            self.people_rows(all, |i, r| {
+            self.roster_rows(|i, r| {
                 list.push((Person(i), r));
                 if let Some(more) = self.person_more(r) {
                     list.push((PersonMore(i), more));
@@ -957,7 +950,7 @@ impl ChatScene {
             });
         }
         if self.rail_shown() {
-            self.frame_controls(all, &mut list);
+            self.frame_controls(&mut list);
             if self.overlay() {
                 list.retain(|(c, _)| !matches!(c, Server(_) | Social | Directory | Launch(_)));
             }
@@ -986,7 +979,7 @@ impl ChatScene {
             let cogs = self.suggestions.allowed("manageChannels")
                 && (self.shell.coarse || near(&self.focus.hovered) || near(&self.focus.focused));
             self.nav(|c, r| {
-                let shown = |r: Rect| all || r.intersection(g.rail).is_some();
+                let shown = |r: Rect| r.intersection(g.rail).is_some();
                 if dragging || shown(r) {
                     list.push((c, r));
                     if cogs && let Some(cog) = self.row_cog(c, r) {
@@ -1137,56 +1130,30 @@ impl ChatScene {
             list[from..from + own + rows].rotate_left(own);
         }
         let at: Vec<usize> = (0..list.len())
-            .filter(|&i| self.tab_rank(list[i].0) != usize::MAX)
+            .filter(|&i| self.composer_rank(list[i].0) != usize::MAX)
             .collect();
         let mut block: Vec<_> = at.iter().map(|&i| list[i]).collect();
-        block.sort_by_key(|&(c, _)| self.tab_rank(c));
+        block.sort_by_key(|&(c, _)| self.composer_rank(c));
         for (&i, item) in at.iter().zip(block) {
             list[i] = item;
         }
     }
-    pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
-        let mut list = self.controls_of(true);
-        list.retain(|&(c, _)| match c {
-            VoiceMark(i) => !self.voice_mark_full(i),
-            _ => !c.rests(),
-        });
-        self.page_order(&mut list);
-        // The messages come before the pill under them and the composer, as
-        // the transcript does in the web's page.
-        if !self.room_hidden() {
-            let mut stops = vec![];
-            self.entry_stops(&mut stops);
-            let at = list
-                .iter()
-                .position(|&(c, _)| c == Latest || self.tab_rank(c) != usize::MAX)
-                .unwrap_or(list.len());
-            list.splice(at..at, stops);
-        }
-        if reverse {
-            list.reverse()
-        }
-        let n = list
-            .iter()
-            .position(|(c, _)| Some(*c) == current)
-            .map_or(0, |i| i + 1);
-        list.get(n).or_else(|| list.first()).map(|p| p.0)
-    }
-    /// Gives a control the keyboard, from Tab: a row scrolled out of its
-    /// list comes into view, no further than a browser would bring it.
-    pub(super) fn focus_shown(&mut self, c: Option<Control>) {
-        self.focus.focused = c;
-        let Some(c) = c else { return };
+    /// A row a reader went to comes into its list's view with what stands
+    /// beside it.
+    pub(super) fn bring_read_row(&mut self, c: Control) {
         let was = (self.shell.rail_y, self.shell.server_y, self.shell.roster_y);
         match c {
             Server(i) => {
                 let clip = self.server_clip();
-                let top = 79 + i as i32 * 56 - self.shell.server_y;
-                self.shell.server_y += into_view(clip.y, clip.height as i32, top, 46);
+                let tall = clip.height as i32;
+                let end = self.shell.servers.len() as i32 * 56 - tall;
+                let at = 79 + i as i32 * 56 - self.shell.server_y;
+                let by = into_view_beside(clip.y, tall, at, 46);
+                self.shell.server_y = (self.shell.server_y + by).clamp(0, end.max(0));
             }
             Person(i) | PersonMore(i) => {
                 let mut row = None;
-                self.people_rows(true, |n, r| {
+                self.roster_rows(|n, r| {
                     if n == i {
                         row = Some(r)
                     }
@@ -1194,13 +1161,14 @@ impl ChatScene {
                 let Some(r) = row else { return };
                 let top = self.roster_top();
                 let tall = self.geometry.h as i32 - top;
-                self.shell.roster_y += into_view(top, tall, r.y, r.height as i32);
+                let by = into_view_beside(top, tall, r.y, r.height as i32);
+                self.shell.roster_y = (self.shell.roster_y + by).clamp(0, self.roster_limit());
             }
-            RailSettings(Some(i)) => self.reveal_rail(Group(i)),
-            ChannelCog(i) | ThreadList(i) => self.reveal_rail(Channel(i)),
-            VoiceCog(i) | VoiceMark(i) => self.reveal_rail(Voice(i)),
+            RailSettings(Some(i)) => self.read_rail(Group(i)),
+            ChannelCog(i) | ThreadList(i) => self.read_rail(Channel(i)),
+            VoiceCog(i) | VoiceMark(i) => self.read_rail(Voice(i)),
             Events | VoiceGroup | Group(_) | Channel(_) | ThreadRow(..) | Voice(_)
-            | Occupant(..) => self.reveal_rail(c),
+            | Occupant(..) => self.read_rail(c),
             _ => return,
         }
         if was != (self.shell.rail_y, self.shell.server_y, self.shell.roster_y) {
@@ -1764,11 +1732,6 @@ impl ChatScene {
             };
         let action = match event {
             Event::Key(Key::Escape) if asked => Media,
-            Event::Tab { reverse } if asked => {
-                let ring = self.media_buttons().into_iter().map(|(c, ..)| c).collect();
-                self.shell.media_focus = media::ring_step(ring, self.shell.media_focus, *reverse);
-                return true;
-            }
             _ if pressed => {
                 let Some(c) = self.shell.media_focus else {
                     return true;
@@ -1835,6 +1798,14 @@ pub(super) fn into_view(from: i32, tall: i32, top: i32, height: i32) -> i32 {
     } else {
         (top + height - from - tall).max(0)
     }
+}
+/// The same for a row a screen reader goes to, with something of the rows on
+/// either side of it: a reader finds only what is on the screen, and goes on
+/// from there.
+pub(super) fn into_view_beside(from: i32, tall: i32, top: i32, height: i32) -> i32 {
+    // As far as the next row under a caption.
+    let more = ((tall - height) / 2).clamp(0, 64);
+    into_view(from, tall, top - more, height + 2 * more)
 }
 mod media;
 #[cfg(test)]

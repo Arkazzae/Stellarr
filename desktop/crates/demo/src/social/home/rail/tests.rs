@@ -353,8 +353,7 @@ fn everything_below_the_header_scrolls_until_the_last_row_shows() {
     assert_eq!(last, Rect::new(76, 174 + 2 * 46 - 46, 223, 44));
     // The keyboard goes on past the edge and brings what it reaches.
     s.event(Event::Key(Key::Escape), 0);
-    s.social.home.focus = Some(Button::NewChat);
-    s.event(Event::Tab { reverse: false }, 0);
+    s.focus_on(Button::Find);
     assert!(s.social.home.focus == Some(Button::Find) && s.social.home.find);
     assert_eq!(rect(&s, &Button::Find), Rect::new(76, 56, 223, 32));
     // A row half under the footer can still be reached by its visible part.
@@ -383,9 +382,7 @@ fn servers_past_the_columns_foot_are_cut_and_the_keyboard_reaches_them() {
         all.iter().any(|(b, ..)| *b == Button::Server(i))
     };
     assert!(!shown(&s, 8));
-    s.focus_on(Button::Server(7));
-    s.event(Event::Tab { reverse: false }, 0);
-    assert!(s.social.home.focus == Some(Button::Server(8)));
+    s.focus_on(Button::Server(8));
     assert_eq!(rect(&s, &Button::Server(8)).height, 46);
     assert!(!shown(&s, 0));
     let mut surface = Surface::new(1280, 400);
@@ -837,7 +834,7 @@ fn your_activity_row_shows_and_hides_its_window_here() {
 }
 
 #[test]
-fn the_footer_reads_and_tabs_as_on_the_server_rail() {
+fn the_footer_reads_as_on_the_server_rail() {
     let mut s = ChatScene::connected(
         1280,
         800,
@@ -855,13 +852,6 @@ fn the_footer_reads_and_tabs_as_on_the_server_rail() {
     // In the background, where both rails word the row alike.
     s.activate(Control::RailActivity);
     let server = read_footer(&s, false);
-    let mut tabbed = vec![Control::RailActivity];
-    while let Some(c) = s
-        .next(tabbed.last().copied(), false)
-        .filter(|&c| running(c) || matches!(c, Control::AccountMenu | Control::Admin))
-    {
-        tabbed.push(c);
-    }
     s.open_social();
     s.take_action();
     s.social_result(View::List(list()));
@@ -869,16 +859,6 @@ fn the_footer_reads_and_tabs_as_on_the_server_rail() {
     // The activity's row and its cross, the way out of the call and six more;
     // the call's line leads nowhere from its own room.
     assert!(server.len() >= 9, "{server:?}");
-    let mut keys = vec![Control::RailActivity];
-    s.social.home.focus = Some(Button::Footer(Control::RailActivity));
-    loop {
-        s.event(Event::Tab { reverse: false }, 0);
-        match s.dm_footer_hot().1 {
-            Some(c) => keys.push(c),
-            None => break,
-        }
-    }
-    assert_eq!(keys, tabbed);
 }
 
 #[test]
@@ -1000,11 +980,9 @@ fn the_keyboard_opens_the_launcher_and_escape_returns_to_its_tile() {
     s.focus_on(Button::Footer(Control::Directory));
     s.tick(0);
     assert!(s.launcher_open());
-    // Its items come before it, as on the web.
-    s.event(Event::Tab { reverse: true }, 0);
+    s.focus_on(Button::Footer(Control::Launch(2)));
     s.tick(0);
-    let last = Some(Button::Footer(Control::Launch(2)));
-    assert!(s.social.home.focus == last);
+    assert!(s.launcher_open());
     s.event(Event::Key(Key::Escape), 0);
     s.tick(0);
     assert!(!s.launcher_open() && s.social.open);
@@ -1034,4 +1012,29 @@ fn a_sealed_newest_message_is_said_once_it_can_be_read() {
     assert_eq!(said(&s), web!("e2ee.preview.sealed"));
     s.social_result(read(&sealed.id));
     assert_eq!(said(&s), "Do jutra");
+}
+
+#[test]
+fn a_reader_gets_to_the_conversations_scrolled_out_of_view() {
+    use crate::accessibility::{Target, read_through};
+    let mut s = scene(1280, 500);
+    let mut all = list();
+    all.conversations = (0..30)
+        .map(|i| {
+            let mut c = list().conversations.remove(0);
+            c.id = format!("dm{i:02}");
+            c.peer = person(&format!("o{i:02}"), &format!("Osoba {i:02}"), "online");
+            c
+        })
+        .collect();
+    s.social_result(View::Sync(all));
+    for back in [false, true] {
+        s.social.home.focus = None;
+        let names = read_through(&mut s, back, |t| matches!(t, Target::Social(_)));
+        let has = |i: usize| {
+            let own = format!("Osoba {i:02}");
+            names.iter().any(|n| n.contains(&own))
+        };
+        assert!((0..30).all(has), "{names:?}");
+    }
 }

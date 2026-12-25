@@ -43,13 +43,7 @@ fn tabs_select_with_arrows_and_stay_in_view_at_every_width() {
             assert!(at(&scene, |b| *b == Button::Tab(tab)).is_some() || w < 768);
         }
         assert!(at(&scene, |b| *b == Button::Tab(Tab::Add)).is_some());
-        for _ in 0..60 {
-            if scene.social.home.focus == Some(Button::Tab(Tab::Online)) {
-                break;
-            }
-            scene.event(Event::Tab { reverse: false }, 0);
-        }
-        assert!(scene.social.home.focus == Some(Button::Tab(Tab::Online)));
+        scene.focus_on(Button::Tab(Tab::Online));
         for (key, tab) in [
             (Key::Right, Tab::All),
             (Key::End, Tab::Blocked),
@@ -467,13 +461,7 @@ fn request_withdrawn_while_its_row_is_focused_does_nothing() {
     let mut scene = home(960, 640);
     press(&mut scene, |b| *b == Button::Tab(Tab::Pending));
     let accept = Button::Run(Op::Accept("pending".into()));
-    for _ in 0..60 {
-        if scene.social.home.focus.as_ref() == Some(&accept) {
-            break;
-        }
-        scene.event(Event::Tab { reverse: false }, 0);
-    }
-    assert!(scene.social.home.focus.as_ref() == Some(&accept));
+    scene.focus_on(accept.clone());
     let mut list = friends();
     list.requests.clear();
     scene.social_result(View::Sync(list));
@@ -689,18 +677,16 @@ fn a_thumb_drags_its_list_and_a_press_past_it_turns_a_page() {
 }
 
 #[test]
-fn the_keyboard_walks_whole_lists_and_brings_each_row_into_view() {
+fn a_row_a_reader_goes_to_comes_into_view_and_its_menu_takes_the_keyboard() {
     let mut scene = crowd(1280, 400, 30);
     let last = Button::Menu("p29".into());
-    scene.focus_on(Button::Profile("p20".into()));
-    for _ in 0..60 {
-        if scene.social.home.focus.as_ref() == Some(&last) {
-            break;
+    for i in 20..30 {
+        for of in [Button::Profile, Button::Menu] {
+            let focus = of(format!("p{i}"));
+            scene.focus_on(focus.clone());
+            let shown = at(&scene, |b| *b == focus).expect("in view");
+            assert!(shown.height >= 32);
         }
-        scene.event(Event::Tab { reverse: false }, 0);
-        let focus = scene.social.home.focus.clone().unwrap();
-        let shown = at(&scene, |b| *b == focus).expect("in view");
-        assert!(shown.height >= 32);
     }
     assert!(scene.social.home.focus.as_ref() == Some(&last));
     // Enter opens the menu with the keyboard in it, where Tab stays, and
@@ -714,6 +700,26 @@ fn the_keyboard_walks_whole_lists_and_brings_each_row_into_view() {
     scene.event(Event::Key(Key::Escape), 0);
     assert!(scene.social.friends.menu.is_none());
     assert!(scene.social.home.focus.as_ref() == Some(&last));
+}
+
+#[test]
+fn a_reader_gets_to_the_friends_scrolled_out_of_view() {
+    use crate::accessibility::{Target, read_through};
+    let mut scene = crowd(1280, 400, 30);
+    let mut last = 0;
+    for back in [false, true] {
+        scene.social.home.focus = None;
+        let names = read_through(&mut scene, back, |t| matches!(t, Target::Social(_)));
+        // Each one's row and what it holds, on the page and beside it.
+        let of = |i: usize| {
+            let own = format!("Osoba {i:02}");
+            names.iter().filter(|n| n.contains(&own)).count()
+        };
+        assert!(of(0) > 1 && (1..30).all(|i| of(i) == of(0)), "{names:?}");
+        assert!(back || last == 0);
+        last = scene.page_scroll();
+    }
+    assert_eq!(last, 0);
 }
 
 #[test]
@@ -784,8 +790,6 @@ fn the_bell_opens_the_inbox_over_a_conversation_and_keeps_it() {
         let last = last.unwrap_or(r);
         let pad = if w < 768 { 12 } else { 20 };
         assert_eq!(last.x + last.width as i32 + 1 + pad, scene.room_span().1);
-        // The keyboard reaches it too.
-        assert!(scene.stops(&scene.social_buttons()).iter().any(bell));
         press(&mut scene, bell);
         assert!(scene.social.open && scene.inbox_open());
         assert_eq!(scene.bell_place(), Some(r));
@@ -989,7 +993,7 @@ fn the_profile_drawer_leaves_the_rail_beside_it() {
         let mut scene = open(800);
         scene.event(key(), 0);
         assert!(scene.floating(), "nothing has the keyboard");
-        scene.dm_tab_to(Button::HideProfile);
+        scene.focus_on(Button::HideProfile);
         scene.event(key(), 0);
         assert!(!scene.floating());
     }

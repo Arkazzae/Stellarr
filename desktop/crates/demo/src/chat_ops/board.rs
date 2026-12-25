@@ -81,8 +81,9 @@ mod tests {
         s.event(Event::Tab { reverse: false }, 0);
         assert_eq!(keeps(&s), (true, false));
         s.tools.form.private = true;
-        assert_eq!(keeps(&s), (true, true));
         s.event(Event::Tab { reverse: false }, 0);
+        assert_eq!(keeps(&s), (true, true));
+        s.event(Event::Key(Key::Up), 0);
         assert_eq!(keeps(&s), (false, false));
     }
 }

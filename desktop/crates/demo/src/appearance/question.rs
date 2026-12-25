@@ -298,7 +298,7 @@ mod tests {
             let (mut c, _) = with_own(1280, 800);
             recolour(&mut c);
             if keys {
-                c.event(Event::Tab { reverse: false }, 0);
+                crate::accessibility::read_to_end(&mut c);
                 c.event(Event::Key(Key::Enter), 0);
             } else {
                 let yes = asked(&c).unwrap().yes.unwrap();
@@ -340,7 +340,7 @@ mod tests {
             // The picture goes onto the account, so it is a question apart.
             assert!(asked(&c).unwrap().lead.is_none());
             assert!(c.take_action().is_none());
-            c.event(Event::Tab { reverse: false }, 0);
+            crate::accessibility::read_to_end(&mut c);
             let answer = if wanted { Key::Enter } else { Key::Escape };
             c.event(Event::Key(answer), 0);
             assert_eq!(c.take_action().is_some(), wanted);

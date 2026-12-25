@@ -22,9 +22,11 @@ fn main() -> io::Result<()> {
         let mut avatar = Surface::new(40, 40);
         stellarr_ui::icons::welcome(&mut avatar, stellarr_ui::paint::Rect::new(0, 0, 40, 40));
         scene.image("demo".into(), 40, 40, avatar.pixels().to_vec());
+        let (x, y) = (surface.width() as i32 / 2, surface.height() as i32 - 50);
         for event in [
-            Event::Tab { reverse: true },
-            Event::Tab { reverse: true },
+            Event::Move(x, y),
+            Event::Down,
+            Event::Up,
             Event::Text("**Dobry wieczór!** 🌙  こんばんは  ·  Добрий вечір!".into()),
             Event::Key(Key::Enter),
             Event::Text("Spotkajmy się o 20:30 🌌\n東京  ·  Київ  ·  Αθήνα".into()),

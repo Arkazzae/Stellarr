@@ -131,9 +131,9 @@ fn launcher_opens_on_focus_and_escape_returns_to_the_tile() {
     s.focus.focused = Some(Directory);
     s.tick(0);
     assert!(s.launcher_open());
-    s.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_control(&mut s, Launch(0));
     s.tick(0);
-    assert_eq!(s.focus.focused, Some(Launch(0)));
+    assert!(s.launcher_open());
     s.event(Event::Key(Key::Escape), 0);
     s.tick(0);
     assert!(!s.launcher_open());

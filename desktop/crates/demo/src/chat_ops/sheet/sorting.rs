@@ -2,8 +2,8 @@
 //! whose places are in [`super::channels`], and a sound of the soundboard,
 //! whose are in [`super::sounds`]. The pointer lifts a handle once it moved
 //! away from where it was pressed. Space lifts a channel or a section too:
-//! the arrows step through its places, Space, Enter or Tab drop it and
-//! Escape puts it back.
+//! the arrows step through its places, Space or Enter drops it and Escape
+//! puts it back.
 use super::channels::{At, order, shown};
 use super::frame::Frame;
 use super::*;
@@ -103,7 +103,9 @@ impl ChatScene {
                     self.step_carried(f, matches!(key, Key::Down));
                     return true;
                 }
-                Event::Key(Key::Enter | Key::Submit) | Event::Tab { .. } => (true, true),
+                Event::Key(Key::Enter | Key::Submit) => (true, true),
+                // It stays in hand.
+                Event::Tab { .. } => return true,
                 Event::Key(Key::Escape) => (false, true),
                 Event::Down | Event::Blur => (false, false),
                 _ if space => (true, true),
@@ -132,7 +134,7 @@ impl ChatScene {
                 self.let_handle_go(f, false, now);
                 true
             }
-            Event::Down | Event::Leave | Event::Blur | Event::Tab { .. } => {
+            Event::Down | Event::Leave | Event::Blur => {
                 self.let_handle_go(f, false, now);
                 false
             }

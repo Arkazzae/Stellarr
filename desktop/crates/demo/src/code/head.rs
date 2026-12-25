@@ -222,7 +222,12 @@ const SEND_KEY: &str = if cfg!(target_os = "macos") {
 };
 /// What a reader hears of the field: its keys and the room left in it.
 pub(crate) fn told(draft: &Draft) -> String {
-    let keys = filled(web_form!("composer.codeKeysHelp"), &[("send", SEND_KEY)]);
+    let keys = tr_fmt!(
+        "Enter dodaje nową linię, {}+Enter wysyła. Tab wcina wiersze, Shift+Tab je cofa.",
+        "Enter adds a new line and {}+Enter sends. Tab indents lines and Shift+Tab outdents them.",
+        "Enter fügt eine neue Zeile hinzu, {}+Enter sendet. Tab rückt Zeilen ein, Shift+Tab rückt sie aus.",
+        SEND_KEY
+    );
     match counter(draft) {
         Some((counter, _)) => format!("{keys} {counter}"),
         None => keys,
@@ -284,7 +289,7 @@ impl ChatScene {
     pub(crate) fn code_typed(&mut self, event: Event) -> Option<Event> {
         let room = &mut self.rooms[self.active];
         let long = room.draft.body.len();
-        let typed = room.draft.type_code(&event, &mut self.shell.release_tab);
+        let typed = room.draft.type_code(&event);
         if room.draft.body.len() != long {
             room.refusal.clear();
             self.relayout();
@@ -327,7 +332,6 @@ impl ChatScene {
         };
         draft.code.on = on;
         self.shell.code_list.close();
-        self.shell.release_tab = false;
         self.shut_format();
         if self.social.open {
             self.talk_rewritten()

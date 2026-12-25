@@ -406,7 +406,7 @@ impl ChatScene {
     }
     /// A browser takes the focus from a button that its own press turned
     /// off, so its message is lit for the pointer alone from then on. After a
-    /// key it stays, for Tab to go on from there.
+    /// key it stays.
     pub(crate) fn leave_spent_button(&mut self) {
         if !self.keyboard_led() {
             self.focus.focused = None

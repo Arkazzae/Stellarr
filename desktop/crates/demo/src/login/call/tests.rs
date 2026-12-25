@@ -125,10 +125,8 @@ fn the_page_mutes_the_call_behind_it() {
     assert_eq!(label(&login), "Wyłącz wyciszenie");
     press(&mut login, &mut chat, Id::Mute);
     assert!(!call(&mut chat).muted);
-    // By the keyboard: the first stop of the page, before the address.
-    login.focus.focused = None;
-    login.event(Event::Tab { reverse: false });
-    assert_eq!(login.focus.focused, Some(Id::Mute));
+    // By a reader's focus, and Space.
+    login.focus.focused = Some(Id::Mute);
     let Some(LoginAction::Call(ask)) = login.event(Event::Text(" ".into())) else {
         panic!("Space presses it")
     };

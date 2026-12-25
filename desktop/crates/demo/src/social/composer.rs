@@ -45,8 +45,8 @@ pub(super) struct Composer {
     text: Draft,
     /// What an input method composes in the search.
     ime: String,
-    /// The marked tile, by its place in the list. It is where Tab and the
-    /// arrows go on from, and what the foot names.
+    /// The marked tile, by its place in the list. It is where the arrows go
+    /// on from, and what the foot names.
     cursor: usize,
     /// The pointer, for what comes under it as the list scrolls.
     at: Option<(i32, i32)>,
@@ -426,7 +426,7 @@ fn a_conversation_bar_opens_its_scheduled_messages_in_the_shared_list() {
     let show = shown(&scene).expect("the bar's button");
     let field = scene.dm_probe().0;
     assert!(show.y < field.y && show.y + show.height as i32 > field.y - 35);
-    // Tab reaches it before the field's plus, as the web's order has it.
+    // It comes before the field's plus, as in the web's order.
     let order: Vec<_> = scene.social_buttons().into_iter().map(|b| b.0).collect();
     let at = |b: Button| order.iter().position(|o| *o == b).unwrap();
     assert!(at(Button::ShowScheduled) < at(Button::Browse));

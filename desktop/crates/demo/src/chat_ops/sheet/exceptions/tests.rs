@@ -152,7 +152,7 @@ fn exceptions_are_only_read_without_a_say_over_roles() {
 }
 
 #[test]
-fn a_permissions_answers_are_one_stop_and_arrows_give_another() {
+fn the_arrows_give_another_of_a_permissions_answers() {
     let mut s = listed(ADMIN);
     press(&mut s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
     let given = |s: &ChatScene| match &s.sheet.focus {
@@ -161,10 +161,6 @@ fn a_permissions_answers_are_one_stop_and_arrows_give_another() {
     };
     // Nothing is said of seeing the channel yet.
     s.sheet.focus = Some(Hit::Act(Act::Grant("viewChannel", 0)));
-    s.event(Event::Tab { reverse: false }, 0);
-    assert!(given(&s).is_some_and(|(key, _)| key != "viewChannel"));
-    s.event(Event::Tab { reverse: true }, 0);
-    assert_eq!(given(&s), Some(("viewChannel", 0)));
     let holds = |of: &[String]| of.iter().any(|p| p == "viewChannel");
     s.event(Event::Key(Key::Right), 0);
     assert_eq!(given(&s), Some(("viewChannel", 1)));

@@ -108,9 +108,8 @@ fn what_does_not_fit_scrolls_under_the_header_and_beside_a_bar() {
     let tab = l.rect(Spot::Tab(true)).unwrap();
     assert_ne!(l.hit(tab.x + 4, l.frame.y + 20), Some(Spot::Tab(true)));
     c.draw(&mut Surface::new(1280, 400));
-    // Tab brings back what it goes to.
-    c.event(Event::Tab { reverse: false }, 0);
-    c.event(Event::Tab { reverse: false }, 0);
+    // A reader brings back what it goes to.
+    crate::accessibility::read_to(&mut c, web!("notifications.title"));
     let l = c.inbox_layout().unwrap();
     assert_eq!(c.inbox_ref().unwrap().focus, Some(Spot::Tab(false)));
     assert!(l.list.y <= l.rect(Spot::Tab(false)).unwrap().y);

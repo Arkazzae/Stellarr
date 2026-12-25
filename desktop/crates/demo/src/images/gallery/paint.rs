@@ -74,7 +74,7 @@ pub(super) fn places(screen: controls::Screen, many: bool) -> Places {
     }
 }
 impl Places {
-    /// The buttons in the order Tab takes them.
+    /// The buttons in the order a reader finds them.
     pub(super) fn tools(&self, saves: bool) -> Vec<(Tool, Rect)> {
         let mut list = vec![];
         if saves {

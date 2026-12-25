@@ -462,7 +462,7 @@ fn touch_plus_sheet_offers_formatting_code_and_gifs() {
         c.activate(Control::Attach);
         assert!(c.plus_open());
         c.event(Event::Text(name.into()), 0);
-        c.event(Event::Tab { reverse: false }, 0);
+        assert!(c.focus_command_sheet(crate::suggestions::Stop::Entry(0)));
         c.event(Event::Key(Key::Enter), 0);
         assert!(!c.plus_open());
     };
@@ -629,19 +629,19 @@ fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
 }
 
 #[test]
-fn tab_walks_plus_field_actions_and_send_in_web_order() {
+fn plus_field_actions_and_send_are_read_in_web_order() {
     use Control::*;
     let mut c = channel(1280, 800);
     c.event(Event::Text("Dobranoc".into()), 0);
-    let mut order = vec![Attach];
-    for _ in 0..6 {
-        order.push(c.next(order.last().copied(), false).unwrap());
-    }
-    assert_eq!(order, [Attach, Input, Format, CodeMode, Gif, Emoji, Record]);
-    assert_eq!(c.next(Some(Record), false), Some(Send));
-    assert_eq!(c.next(Some(Input), true), Some(Attach));
+    let from = |c: &ChatScene, on: Control| {
+        let order = crate::accessibility::reading_order(c);
+        let at = order.iter().position(|&c| c == on).unwrap();
+        order[at..].to_vec()
+    };
+    let web = [Attach, Input, Format, CodeMode, Gif, Emoji, Record, Send];
+    assert_eq!(from(&c, Attach)[..8], web);
     c.activate(Format);
-    assert_eq!(c.next(Some(Send), false), Some(Style(Key::Bold)));
+    assert_eq!(from(&c, Send)[1], Style(Key::Bold));
 }
 
 #[test]
@@ -1043,14 +1043,14 @@ fn a_wheel_over_a_long_draft_turns_the_draft_and_not_the_transcript() {
     assert_eq!(notch(&mut c, 400, 4000), (0, 0));
 }
 
-/// Tab stays in a field of code, so a reader is told the way out.
+/// Tab moves lines in a field of code, so a reader is told what sends it.
 #[test]
-fn a_field_of_code_says_how_to_send_and_to_leave() {
+fn a_field_of_code_says_how_to_send_and_what_tab_does() {
     let mut c = channel(1280, 800);
     c.activate(Control::CodeMode);
     let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
     let input = crate::accessibility::Target::Shell(Control::Input);
     let field = tree.items.iter().find(|i| *i.target() == input).unwrap();
     let told = field.node.description().unwrap();
-    assert!(told.contains("+Enter wysyła") && told.contains("Escape"));
+    assert!(told.contains("+Enter wysyła") && told.contains("Tab wcina"));
 }

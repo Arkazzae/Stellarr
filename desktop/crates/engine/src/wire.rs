@@ -370,7 +370,7 @@ pub enum FromHelper {
         path: String,
     },
     /// Focus left the page past its last control (`next`) or its first, as
-    /// Tab and Shift+Tab move it; the app's own controls take it from here.
+    /// Tab and Shift+Tab move it; the app gives it back, and it starts over.
     TakeFocus {
         next: bool,
     },

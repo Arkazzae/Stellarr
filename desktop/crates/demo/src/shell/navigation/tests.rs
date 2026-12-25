@@ -493,16 +493,15 @@ fn carry(s: &mut ChatScene, c: Control) {
 
 #[test]
 fn keyboard_drop_cancel_revoke_and_resize() {
-    for finish in [
-        Event::Key(Key::Enter),
-        Event::Text(" ".into()),
-        Event::Tab { reverse: false },
-    ] {
+    for finish in [Event::Key(Key::Enter), Event::Text(" ".into())] {
         let mut s = scene();
         s.composer_permissions(vec!["manageChannels".into()]);
         carry(&mut s, Channel(0));
         let status = s.rail_drag_status().unwrap();
         assert!(status.contains("1 z 2") && status.contains('b'), "{status}");
+        // Tab leaves it in hand.
+        s.event(Event::Tab { reverse: false }, 2);
+        assert_eq!(s.rail_drag_status().unwrap(), status);
         assert!(s.event(finish, 2));
         assert_eq!(s.focus.focused, Some(Channel(0)));
         let place = Target::Beside {

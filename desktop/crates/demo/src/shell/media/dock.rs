@@ -1159,7 +1159,7 @@ pub(super) mod tests {
         press(&mut scene, Call::Mic);
         assert!(!scene.voice.as_ref().unwrap().muted);
         press(&mut scene, Call::Menu(Menu::Mic));
-        scene.event(Event::Tab { reverse: false }, 0);
+        scene.event(Event::Key(Key::Down), 0);
         let was = scene.voice.as_ref().unwrap().choice(3);
         scene.event(Event::Key(Key::Down), 0);
         assert_ne!(scene.voice.as_ref().unwrap().choice(3), was);
@@ -1603,18 +1603,6 @@ pub(super) mod tests {
                 scene.event(event, 0);
             }
         };
-        // Tab's stops from the first, once round.
-        let stops = |scene: &ChatScene| {
-            let first = scene.next(None, false);
-            let mut stops = vec![first.unwrap()];
-            loop {
-                let next = scene.next(stops.last().copied(), false);
-                if next == first {
-                    return stops;
-                }
-                stops.push(next.unwrap());
-            }
-        };
         let read = |scene: &ChatScene| {
             let tree = Snapshot::new(1., None, Some(scene));
             let has = |words: &str, clicks: bool| {
@@ -1632,7 +1620,6 @@ pub(super) mod tests {
         press(&mut scene);
         assert!(!scene.stage_shown() && scene.focus.focused.is_none());
         assert_eq!(scene.cursor(), Cursor::Default);
-        assert!(!stops(&scene).contains(&status));
         assert_eq!(read(&scene), (true, false));
         // The clock says more to a pointer, and is no button either.
         let clock = scene.clock_rect().unwrap();
@@ -1645,10 +1632,8 @@ pub(super) mod tests {
         }
         assert!(scene.dock_note().is_some() && scene.cursor() == Cursor::Default);
         assert!(!scene.stage_shown() && scene.focus.focused.is_none());
-        assert!(stops(&scene).iter().all(|c| !c.rests()));
         // With your screen out it leads back, for all three.
         scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
-        assert!(stops(&scene).contains(&status));
         assert_eq!(read(&scene), (false, true));
         press(&mut scene);
         assert!(scene.stage_shown() && scene.focus.focused == Some(status));

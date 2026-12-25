@@ -801,10 +801,10 @@ impl ChatScene {
         }
         true
     }
-    /// Tab order of the composer, as in the web DOM: the time's strip over
+    /// The place of `c` in the composer, as in the web DOM: the time's strip over
     /// a narrow box, plus, the time in the row or the head over code, field,
     /// actions, send, then the formatting bar.
-    pub(super) fn tab_rank(&self, c: Control) -> usize {
+    pub(super) fn composer_rank(&self, c: Control) -> usize {
         use Control::*;
         match c {
             DropTime if self.channel_time_strip_at(self.geometry.field) > 0 => 0,

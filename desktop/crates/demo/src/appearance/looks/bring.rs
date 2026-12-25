@@ -300,22 +300,6 @@ impl ChatScene {
                 _ => {}
             },
             Event::Scroll(by) => dialog.roll(&laid, pointer, *by),
-            Event::Tab { reverse } => {
-                let stops: Vec<_> = (laid.spots.iter())
-                    .map(|(spot, _)| *spot)
-                    .filter(|spot| !dialog.off(*spot))
-                    .collect();
-                let n = stops.len();
-                let next = match stops.iter().position(|spot| *spot == dialog.on) {
-                    Some(i) if *reverse => (i + n - 1) % n,
-                    Some(i) => (i + 1) % n,
-                    None => 0,
-                };
-                if let Some(spot) = stops.get(next) {
-                    dialog.on = *spot;
-                    dialog.show(&laid);
-                }
-            }
             Event::Key(Key::Escape) => answer = Some(Spot::No),
             Event::Key(Key::Enter) if dialog.on == Spot::Address => answer = Some(Spot::Read),
             _ if dialog.on == Spot::Address => {

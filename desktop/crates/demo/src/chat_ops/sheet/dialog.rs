@@ -269,7 +269,7 @@ impl ChatScene {
                 }
             }
             Event::Tab { reverse } => {
-                if let Some(stop) = card.next(self.sheet.keyed_from(), *reverse) {
+                if let Some(stop) = card.next(self.sheet.focus.as_ref(), *reverse) {
                     self.dialog_reach(&card, &stop.clone())
                 }
             }

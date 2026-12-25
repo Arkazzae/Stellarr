@@ -791,10 +791,8 @@ fn the_inbox_counts_and_lists_what_waits() {
     };
     assert_eq!(inbox(&c), Some((false, Some(2))));
     c.draw(&mut Surface::new(1280, 800));
-    // Close, then the two tabs.
-    for _ in 0..3 {
-        c.event(Event::Tab { reverse: false }, 0);
-    }
+    let tab = format!("{} 2", web!("scheduled.title"));
+    crate::accessibility::read_to(&mut c, &tab);
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(inbox(&c), Some((true, Some(2))));
     assert!(
@@ -830,9 +828,7 @@ fn the_tab_loads_its_list_when_no_count_came() {
         next_before_sequence: None,
     };
     c.chat_result(0, ResultView::Agenda(View::Inbox(page)));
-    for _ in 0..3 {
-        c.event(Event::Tab { reverse: false }, 0);
-    }
+    crate::accessibility::read_to(&mut c, web!("scheduled.title"));
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.take_action().is_none(), "read in the background");
     assert!(c.queue().unwrap().loading);

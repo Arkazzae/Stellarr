@@ -43,7 +43,7 @@ pub(crate) struct Spot<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
     /// It is not the list's, and goes on to what is under it. A press
-    /// outside closes the list on its way, as Tab does.
+    /// outside closes the list on its way.
     Ignored,
     Used,
     /// This row was picked, and it is not the one chosen already.
@@ -401,7 +401,9 @@ impl Select {
             }
             Event::Text(t) if t == " " => self.commit(at, self.lit),
             Event::Text(t) if t.chars().count() == 1 => self.typed(at, t, now_ms),
-            Event::Tab { .. } | Event::Blur => {
+            // The form under it keeps its place.
+            Event::Tab { .. } => Pick::Used,
+            Event::Blur => {
                 self.close();
                 Pick::Ignored
             }

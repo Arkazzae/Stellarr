@@ -133,9 +133,9 @@ fn a_short_window_scrolls_the_page_under_the_head() {
     login.dialog_event(&Event::Scroll(10_000));
     assert!(foot(login.rect(Id::Cancel).unwrap()) <= foot(before.card.view));
     assert_eq!(point(&mut login, cross), Some(Id::Close));
-    // Tab brings what it comes to back into view.
-    for _ in 0..20 {
-        login.dialog_event(&Event::Tab { reverse: false });
+    // A reader brings what it goes to back into view.
+    for k in 0..login.dialog_hits().len() {
+        login.focus_login(k);
         let id = login.focus.focused.unwrap();
         let r = login.rect(id).unwrap();
         let view = login.sheet().card.view;

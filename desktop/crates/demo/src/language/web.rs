@@ -1067,7 +1067,6 @@ macro_rules! web {
     ("keybinds.clear") => { tr!("Wyczyść", "Clear", "Löschen") };
     ("keybinds.closeSurface") => { tr!("Zamyka kartę profilu, okno dialogowe albo szufladę", "Closes a profile card, dialog or drawer", "Schließt eine Profilkarte, einen Dialog oder eine Schublade") };
     ("keybinds.customNote") => { tr!("Kliknij kombinację, a potem naciśnij nowy skrót. Zmiany zapisują się na Twoim koncie.", "Select a key combination, then press the new shortcut. Changes are saved to your account.", "Wählen Sie eine Tastenkombination aus und drücken Sie dann die neue Verknüpfung. Änderungen werden in Ihrem Konto gespeichert.") };
-    ("keybinds.dialogFocus") => { tr!("Przechodzi między elementami wewnątrz okna dialogowego", "Moves between elements inside a dialog", "Wechselt zwischen Elementen innerhalb eines Dialogs") };
     ("keybinds.disconnect") => { tr!("Rozłącz rozmowę", "Disconnect from call", "Anruf verlassen") };
     ("keybinds.disconnectDetail") => { tr!("Opuszcza aktualny kanał głosowy lub rozmowę prywatną.", "Leaves the current voice channel or private call.", "Verlässt den aktuellen Sprachkanal oder beendet den privaten Anruf.") };
     ("keybinds.everywhere") => { tr!("Wszędzie", "Everywhere", "Überall") };
@@ -2357,7 +2356,6 @@ macro_rules! web_form {
     ("auth.login.inviteOnlyNamed") => { tr!("Nie masz konta? Na serwer {instance} dołącza się z zaproszenia.", "No account? You join {instance} with an invite.", "Noch kein Konto? Für {instance} benötigen Sie eine Einladung.") };
     ("auth.setup.ownerDescription") => { tr!("To pierwsze konto pod adresem {host}. Będzie mieć pełny dostęp do instancji i panelu Cockpit.", "The first account on {host}. It gets full access to the instance and to Cockpit.", "Das erste Konto auf {host}. Es erhält vollen Zugriff auf die Instanz und auf Cockpit.") };
     ("common.moreActions") => { tr!("Więcej działań: {name}", "More actions: {name}", "Weitere Aktionen: {name}") };
-    ("composer.codeKeysHelp") => { tr!("Enter dodaje nową linię, {send}+Enter wysyła. Tab wcina wiersze, Shift+Tab je cofa. Aby wyjść z pola, naciśnij Escape, a potem Tab.", "Enter adds a new line and {send}+Enter sends. Tab indents lines and Shift+Tab outdents them. To leave the field, press Escape and then Tab.", "Enter fügt eine neue Zeile hinzu und {send} +Enter sendet. Tab-Einrückungen und Shift+Tab übertrefft sie. Um das Feld zu verlassen, drücken Sie Escape und dann Tab.") };
     ("composer.codeLeft.few") => { tr!("Zostały {count} znaki", "{count} characters left", "{count} Zeichen übrig") };
     ("composer.codeLeft.many") => { tr!("Zostało {count} znaków", "{count} characters left", "{count} Zeichen übrig") };
     ("composer.codeLeft.one") => { tr!("Został {count} znak", "{count} character left", "{count} Zeichen übrig") };

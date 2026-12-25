@@ -189,7 +189,6 @@ impl SendMenu {
             }
             Event::Text(t) if t == " " => return Outcome::Chosen(self.rows[self.cursor].item),
             Event::Key(Key::Escape | Key::Menu)
-            | Event::Tab { .. }
             | Event::Scroll(_)
             | Event::Blur
             | Event::Secondary => return Outcome::Closed,

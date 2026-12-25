@@ -1,7 +1,7 @@
 //! The inbox for a screen reader, as the web's `NotificationInbox`: its
 //! count, its tabs, then each notice in words with its buttons after it.
 //! Every loaded notice is in the tree, also one scrolled out of view: moving
-//! to it scrolls it in, as Tab does.
+//! to it scrolls it in.
 use super::*;
 use crate::accessibility::groups::Groups;
 use crate::accessibility::live::Line;
@@ -34,7 +34,7 @@ impl ChatScene {
         let listed = self.queue().and_then(|q| q.focus);
         let mut card = Node::new(Role::Dialog);
         card.set_label(web!("notifications.title"));
-        // Opened, the card itself has the keyboard until the first Tab.
+        // Opened, the card itself has the keyboard until something in it does.
         let fresh = inbox.focus.or(listed.map(|_| Spot::Close)).is_none();
         tree.push(Access::Read, l.frame, card, fresh);
         tree.enter();

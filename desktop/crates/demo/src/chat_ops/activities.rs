@@ -32,8 +32,8 @@ mod swap;
 mod tests;
 mod window;
 pub(crate) use access::{Layer, Stop};
+pub(crate) use body::Body;
 pub(super) use body::{Ask, Dock};
-pub(crate) use body::{Body, Tab};
 #[cfg(test)]
 pub(super) use page::stand_in::StandIn;
 pub(super) use page::{Failure, PageBody};

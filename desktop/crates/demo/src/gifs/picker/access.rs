@@ -1,6 +1,6 @@
 //! The panel for a screen reader, named and said as the web's `GifBrowser`.
 //! Every GIF is in the tree, also one scrolled out of view: moving to it
-//! scrolls it in, as Tab does.
+//! scrolls it in.
 use super::*;
 use crate::accessibility::live::Line;
 use crate::accessibility::typed::Wrap;

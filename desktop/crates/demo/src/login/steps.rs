@@ -157,11 +157,6 @@ impl Login {
         self.until = Some(Instant::now() + Duration::from_secs(wait.into()));
         if self.page == Page::Challenge {
             self.focus_code();
-        } else {
-            // The keyboard stays with the button, which counts down now: Tab
-            // goes on to what has come under it.
-            let came = [Field::Method, Field::Code].map(Id::Field);
-            self.onward = came.into_iter().find(|id| self.rect(*id).is_some());
         }
     }
     /// The worker answered. A code sent while a mail was on its way is still
@@ -286,7 +281,6 @@ impl Login {
         self.access_scope = accessibility::fresh_scope();
         // The row that was pressed is not among the others any more.
         self.focus.focused = None;
-        self.onward = None;
         let mut ask = None;
         if let Some(making) = &mut self.making {
             making.way = i;

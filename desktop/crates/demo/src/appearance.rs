@@ -1,6 +1,7 @@
 //! Shared transcript metrics and scene-scoped colours, rebuilt only on change.
 use super::*;
 use crate::controls::{Button, Look, Place, Screen, State};
+use crate::editor::tab_field;
 use crate::settings_frame::{Dragged, Grip, Scroller, SettingsShell};
 mod access;
 use std::sync::Arc;
@@ -585,9 +586,9 @@ impl ChatScene {
             }
         }
     }
-    /// Whether Tab stops at a control: not at one that is off, and of
+    /// Whether the arrows stop at a control: not at one that is off, and of
     /// choices beside each other only at one of them.
-    fn tab_stop(&self, items: &[pane::Item], target: Target) -> bool {
+    fn arrow_stop(&self, items: &[pane::Item], target: Target) -> bool {
         match target {
             Target::Language(_) => self.setting_active(target),
             Target::Translation(knob) => self.translation_stop(knob),
@@ -600,6 +601,20 @@ impl ChatScene {
                 control.is_none_or(|t| !self.security_off(t))
             }
             _ => true,
+        }
+    }
+    /// Gives a control of the open pane the keyboard and brings it into view.
+    fn take_setting(&mut self, layout: &pane::Layout, target: Target) {
+        let a = &mut self.appearance;
+        a.focus = Some(target);
+        let Some(item) = layout.items.iter().find(|i| i.target == target) else {
+            return;
+        };
+        if matches!(target, Target::Nav(_)) {
+            a.nav_scroll = layout.reveal(item.rect);
+        }
+        if item.scrolling {
+            a.scroll = layout.bring(item.rect)
         }
     }
     /// Whether a press now begins beside the sheet, and is no other's: what
@@ -716,28 +731,23 @@ impl ChatScene {
                     .clamp(0, layout.max as i64) as i32;
                 a.pressed = None
             }
-            Event::Tab { .. } | Event::Key(Key::Up | Key::Down | Key::Left | Key::Right) => {
-                let prev = matches!(
-                    e,
-                    Event::Tab { reverse: true } | Event::Key(Key::Left | Key::Up)
-                );
+            Event::Tab { reverse } => {
+                let order = items.iter().map(|i| i.target);
+                let next = tab_field(order, |t| t.is_field(), a.focus.as_ref(), reverse);
+                if let Some(next) = next {
+                    self.take_setting(&layout, next)
+                }
+            }
+            Event::Key(key @ (Key::Up | Key::Down | Key::Left | Key::Right)) => {
+                let prev = matches!(key, Key::Left | Key::Up);
                 let n = items.len();
                 let next = |i: usize| if prev { (i + n - 1) % n } else { (i + 1) % n };
-                let focus = self.appearance.focus;
-                let from = items.iter().position(|it| Some(it.target) == focus);
+                let from = items.iter().position(|it| Some(it.target) == a.focus);
                 let mut i = from.map_or(if prev { n - 1 } else { 0 }, next);
-                while !self.tab_stop(items, items[i].target) {
+                while !self.arrow_stop(items, items[i].target) {
                     i = next(i)
                 }
-                let a = &mut self.appearance;
-                let item = &items[i];
-                a.focus = Some(item.target);
-                if matches!(item.target, Target::Nav(_)) {
-                    a.nav_scroll = layout.reveal(item.rect);
-                }
-                if item.scrolling {
-                    a.scroll = layout.bring(item.rect)
-                }
+                self.take_setting(&layout, items[i].target)
             }
             _ => {}
         }
@@ -1064,13 +1074,13 @@ mod tests {
             Some(Action::Language(language::Locale::En))
         ));
         c.appearance.focus = Some(Target::Language(0));
-        // The arrows choose, and Tab stops at the chosen one alone.
+        // The arrows choose, and Tab moves nothing where there is no field.
         c.event(Event::Key(Key::Down), 0);
         assert_eq!(language::current(), language::Locale::Pl);
         c.event(Event::Key(Key::Down), 0);
         assert_eq!(language::current(), language::Locale::De);
         c.event(Event::Tab { reverse: false }, 0);
-        assert!(!matches!(c.appearance.focus, Some(Target::Language(_))));
+        assert_eq!(c.appearance.focus, Some(Target::Language(2)));
         c.event(Event::Tab { reverse: true }, 0);
         assert_eq!(c.appearance.focus, Some(Target::Language(2)));
         c.event(Event::Key(Key::Home), 0);

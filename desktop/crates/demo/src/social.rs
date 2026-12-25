@@ -3209,7 +3209,7 @@ mod tests {
         }
     }
     #[test]
-    fn keyboard_and_pointer_reach_last_recent_contact_on_small_window() {
+    fn the_pointer_reaches_last_recent_contact_on_small_window() {
         let mut scene = chat();
         scene.resize(320, 300);
         scene.open_social();
@@ -3233,8 +3233,6 @@ mod tests {
             .unwrap()
             .1;
         assert!(last.y + last.height as i32 <= 300);
-        scene.event(Event::Tab { reverse: false }, 0);
-        assert!(scene.social.home.focus.is_some());
         click(&mut scene, last);
         assert_eq!(
             scene.take_action(),

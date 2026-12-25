@@ -119,12 +119,10 @@ fn keys_show_focus_outlines_and_the_pointer_hides_them() {
         let i = ((r.y as usize + 16) * 1280 + r.x as usize) * 4;
         surface.pixels()[i..i + 3] == [accent.r, accent.g, accent.b]
     };
-    let mut steps = 0;
-    while s.focus.focused != Some(Channel(1)) {
-        s.event(Event::Tab { reverse: false }, 0);
-        steps += 1;
-        assert!(steps < 100, "Tab reaches the channel row");
-    }
+    crate::accessibility::read_control(&mut s, Channel(1));
+    s.event(Event::Tab { reverse: false }, 0);
+    assert!(!ring(&s), "Tab draws none");
+    s.event(Event::Key(Key::Down), 0);
     assert!(ring(&s), "the row's outline inside its edge");
     s.event(Event::Move(r.x + 40, r.y + 10), 10);
     s.event(Event::Down, 10);

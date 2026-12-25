@@ -357,18 +357,6 @@ impl ChatScene {
                 self.activity.picker = None;
                 return;
             }
-            Event::Tab { reverse } => {
-                let order: Vec<_> = layout.targets().into_iter().map(|(t, _)| t).collect();
-                let at = p.focus.and_then(|f| order.iter().position(|t| *t == f));
-                let n = order.len();
-                p.focus = Some(match (at, reverse) {
-                    (None, false) => order[0],
-                    (None, true) => order[n - 1],
-                    (Some(i), false) => order[(i + 1) % n],
-                    (Some(i), true) => order[(i + n - 1) % n],
-                });
-                reveal(p, &layout);
-            }
             Event::Key(Key::Enter | Key::Submit) if p.focus != Some(Target::Search) => {
                 fire = p.focus
             }

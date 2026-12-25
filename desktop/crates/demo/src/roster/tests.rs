@@ -453,7 +453,7 @@ fn kick_asks_first_and_rechecks_the_member_when_confirmed() {
         s.member_menu("Emil Polak", ROW, rect(s, Control::Person(1)));
         walk_to(s, I::Kick);
         s.event(Event::Key(Key::Enter), 0);
-        s.event(Event::Tab { reverse: false }, 0);
+        crate::accessibility::read_to_end(s);
         s.event(Event::Key(Key::Enter), 0);
     };
     kick(&mut s);
@@ -471,7 +471,7 @@ fn kick_asks_first_and_rechecks_the_member_when_confirmed() {
     s.event(Event::Key(Key::Enter), 0);
     let members = s.shell.members.clone();
     s.roster_members(&members[..1]);
-    s.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut s);
     s.event(Event::Key(Key::Enter), 0);
     assert!(s.take_action().is_none());
     assert!(s.tools.is_open());
@@ -504,7 +504,7 @@ fn ban_carries_its_reason_and_channel_kick_names_the_seat() {
     s.member_menu("Mira Lis", Origin::Seat, rect(&s, Control::Person(2)));
     walk_to(&mut s, I::KickChannel);
     s.event(Event::Key(Key::Enter), 0);
-    s.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut s);
     s.event(Event::Key(Key::Enter), 0);
     let Some(Action::Chat(_, Op::Admin(Request::VoiceMembers(Some(change))))) = s.take_action()
     else {
@@ -524,7 +524,7 @@ fn friendship_changes_stay_out_of_the_conversations_panel() {
     walk_to(&mut s, I::Block);
     s.event(Event::Key(Key::Enter), 0);
     assert!(s.take_action().is_none());
-    s.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut s);
     s.event(Event::Key(Key::Enter), 0);
     assert_eq!(
         s.take_action(),
@@ -881,7 +881,7 @@ fn moderators_reach_seats_by_pointer_and_menu_key() {
     assert!(s.menu_for("Norbert Rak"));
     walk_to(&mut s, I::KickChannel);
     s.event(Event::Key(Key::Enter), 0);
-    s.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut s);
     s.event(Event::Key(Key::Enter), 0);
     assert!(matches!(
         s.take_action(),
@@ -897,9 +897,8 @@ fn menu_keys_jump_wrap_slide_and_scroll_blur_or_resize_close() {
     right_click(&mut s, Control::Person(2));
     s.event(Event::Key(Key::End), 0);
     assert_eq!(cursor(&s), Some(Slot::Item(I::Block)));
+    // Tab leaves the menu as it is.
     s.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(cursor(&s), Some(Slot::Volume));
-    s.event(Event::Tab { reverse: true }, 0);
     assert_eq!(cursor(&s), Some(Slot::Item(I::Block)));
     s.event(Event::Key(Key::Home), 0);
     assert_eq!(cursor(&s), Some(Slot::Volume));

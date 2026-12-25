@@ -30,6 +30,8 @@ pub enum Event {
         at: (i32, i32),
         velocity: f64,
     },
+    /// To the next text field of a form, or to the one before. It moves
+    /// through no other controls.
     Tab {
         reverse: bool,
     },

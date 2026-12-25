@@ -79,6 +79,22 @@ pub(crate) fn heard_composing(words: &mut String, e: &Event) -> bool {
         _ => false,
     }
 }
+/// Where Tab goes from `at` in the `order` of one form: on to its next text
+/// field, round the end, past whatever is not one. Nowhere without another.
+pub(crate) fn tab_field<T: PartialEq>(
+    order: impl IntoIterator<Item = T>,
+    field: impl Fn(&T) -> bool,
+    at: Option<&T>,
+    reverse: bool,
+) -> Option<T> {
+    let mut order: Vec<T> = order.into_iter().collect();
+    if reverse {
+        order.reverse()
+    }
+    let from = order.iter().position(|t| Some(t) == at);
+    order.rotate_left(from.map_or(0, |i| i + 1));
+    order.into_iter().find(|t| field(t) && Some(t) != at)
+}
 /// The words, the caret and the selection. What can be taken back stays with
 /// the field, and so does where it is scrolled to.
 impl Clone for Draft {

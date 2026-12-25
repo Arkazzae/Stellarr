@@ -1195,7 +1195,7 @@ impl ChatScene {
                 self.preedit.clone_from(text);
                 return true;
             }
-            Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if composing => return true,
+            Event::Key(_) | Event::Extend(_) if composing => return true,
             Event::Text(_) => self.preedit.clear(),
             _ => {}
         }
@@ -1352,20 +1352,6 @@ impl ChatScene {
                     .min(l.limit)
                     .saturating_add_signed(sign * page)
                     .min(l.limit)
-            }
-            Event::Tab { reverse } => {
-                let order = q.order(&l.head);
-                let at = focus.and_then(|f| order.iter().position(|s| *s == f));
-                let n = order.len().max(1);
-                let next = match (at, *reverse) {
-                    (None, false) => 0,
-                    (None, true) => n - 1,
-                    (Some(a), false) => (a + 1) % n,
-                    (Some(a), true) => (a + n - 1) % n,
-                };
-                if let Some(spot) = order.get(next).copied() {
-                    self.focus_queue(spot, &l)
-                }
             }
             Event::Key(k @ (Key::Up | Key::Down)) => {
                 // Up and Down walk the rows, landing on each one's first button.

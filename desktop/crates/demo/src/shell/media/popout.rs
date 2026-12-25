@@ -934,14 +934,7 @@ mod tests {
         scene.with_popout(|c| c.media_action(FullStage));
         scene.call_action(mic);
         assert!(scene.pop_layout().is_some());
-        // Tab walks the stage, and Escape leaves its full screen.
-        scene.popout_event(Event::Tab { reverse: false }, 0);
-        assert!(
-            scene
-                .with_popout(|c| c.shell.media_focus)
-                .unwrap()
-                .is_some()
-        );
+        // Escape leaves the stage's full screen.
         scene.popout_event(key(Key::Escape), 0);
         assert!(!scene.popout_fullscreen());
         assert!(scene.pop_layout().is_some(), "the dock's panel stays");

@@ -10,8 +10,6 @@ use accesskit::Live;
 pub(in crate::social) struct Held {
     pub(in crate::social) call: String,
     decline: bool,
-    /// Tab brought it here from the page, which is left without a focus.
-    tabbed: bool,
 }
 
 impl ChatScene {
@@ -25,32 +23,18 @@ impl ChatScene {
         let call = self.ringing_conversation();
         call.is_some_and(|c| !self.unanswerable(c))
     }
-    fn hold_ring(&mut self, decline: bool, tabbed: bool) -> bool {
+    /// A reader moved to one of the buttons. Never to the other one: the
+    /// press that follows would then decline what was to be answered.
+    pub(crate) fn take_ring(&mut self, decline: bool) -> bool {
+        if !decline && !self.ring_answers() {
+            return false;
+        }
         let call = self.banner().and_then(|_| self.ringing_channel());
         let Some(call) = call.map(str::to_owned) else {
             return false;
         };
-        self.social.ring = Some(Held {
-            call,
-            decline: decline || !self.ring_answers(),
-            tabbed,
-        });
+        self.social.ring = Some(Held { call, decline });
         true
-    }
-    /// A reader moved to one of the buttons. Never to the other one: the
-    /// press that follows would then decline what was to be answered.
-    pub(crate) fn take_ring(&mut self, decline: bool) -> bool {
-        (decline || self.ring_answers()) && self.hold_ring(decline, false)
-    }
-    /// Tab went past the page's last control, or back past its first: the
-    /// call stands after the page, as on the web.
-    pub(crate) fn tab_into_ring(&mut self, reverse: bool) -> bool {
-        let there = self.hold_ring(reverse, true);
-        if there {
-            self.focus = Focus::default();
-            self.blur_panel();
-        }
-        there
     }
     /// The keys while one of the buttons has them, before anything else
     /// takes them.
@@ -74,23 +58,6 @@ impl ChatScene {
             return true;
         }
         match event {
-            Event::Tab { reverse } if *reverse == decline && (!decline || self.ring_answers()) => {
-                if let Some(held) = &mut self.social.ring {
-                    held.decline = !decline;
-                }
-                true
-            }
-            // On from here the page goes on where Tab left it.
-            Event::Tab { reverse } => {
-                let tabbed = self.social.ring.take().is_some_and(|held| held.tabbed);
-                tabbed
-                    && if *reverse {
-                        self.tab_into_panel(true)
-                    } else {
-                        // The stage is behind it, not the page's beginning.
-                        self.stage_panel() && self.tab_to_rest(false)
-                    }
-            }
             Event::Key(Key::Escape) => {
                 self.social.ring = None;
                 true
@@ -153,10 +120,6 @@ mod tests {
     fn tree(scene: &ChatScene) -> Snapshot {
         Snapshot::new(1., None, Some(scene))
     }
-    fn tab(scene: &mut ChatScene, reverse: bool) {
-        scene.event(Event::Tab { reverse }, 0);
-    }
-
     #[test]
     fn a_call_over_a_channel_is_said_and_stands_after_the_page() {
         let mut scene = called();
@@ -175,15 +138,14 @@ mod tests {
         }
         let line = &read.items[at(&Target::Live(Line::Ring)).unwrap()].node;
         assert_eq!(line.live(), Some(Live::Assertive));
-        // The channel stays, and Tab does not jump to the call.
+        // The channel stays, and a reader finds the call's two buttons.
         assert!(at(&Target::Shell(Control::Input)).is_some_and(|i| i < card));
-        scene.focus = Focus::default();
-        tab(&mut scene, false);
         assert_eq!(scene.ring_held(), None);
-        // Back past the page's first control come its two buttons.
-        tab(&mut scene, true);
+        let decline = &read.items[at(&Target::Ring(true)).unwrap()];
+        assert!(decline.focus(None, Some(&mut scene)));
         assert_eq!(scene.ring_held(), Some(true));
-        tab(&mut scene, true);
+        let answer = &read.items[at(&Target::Ring(false)).unwrap()];
+        assert!(answer.focus(None, Some(&mut scene)));
         assert_eq!(scene.ring_held(), Some(false));
         let lit: Vec<_> = tree(&scene)
             .items
@@ -191,11 +153,6 @@ mod tests {
             .filter(|i| i.focused)
             .collect();
         assert!(lit.len() == 1 && *lit[0].target() == Target::Ring(false));
-        // And on from them the page begins again.
-        tab(&mut scene, false);
-        tab(&mut scene, false);
-        assert_eq!(scene.ring_held(), None);
-        assert_eq!(scene.focus.focused, scene.next(None, false));
         // Another call starts without the keyboard.
         assert!(scene.take_ring(false));
         ring(&mut scene, 2, false);
@@ -203,36 +160,11 @@ mod tests {
         assert!(scene.banner().is_some() && scene.ring_held().is_none());
     }
 
-    /// From your own call's stage Tab comes to the one that rings, then to
-    /// the rest of the window, and the same way back.
+    /// Over your own call's stage, small or over the whole screen, the one that
+    /// rings is read once, each of its buttons too.
     #[test]
-    fn a_call_that_rings_stands_after_the_stage() {
+    fn a_call_that_rings_is_read_beside_the_stage() {
         use stellarr_client::voice::{Update, fixture};
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        enum Stop {
-            Stage(Control),
-            Ring(bool),
-            Rest(Control),
-        }
-        fn walk(scene: &mut ChatScene, reverse: bool) -> Vec<Stop> {
-            let mut stops = vec![];
-            loop {
-                tab(scene, reverse);
-                let at = [
-                    scene.shell.media_focus.map(Stop::Stage),
-                    scene.ring_held().map(Stop::Ring),
-                    scene.focus.focused.map(Stop::Rest),
-                ];
-                let mut at = at.into_iter().flatten();
-                let stop = at.next().expect("somewhere");
-                assert_eq!(at.next(), None, "in one place, not {stop:?} alone");
-                if stops.first() == Some(&stop) {
-                    return stops;
-                }
-                stops.push(stop);
-                assert!(stops.len() < 300, "never comes round: {stops:?}");
-            }
-        }
         let mut scene = called();
         let mut v = fixture();
         v.select(Some(0));
@@ -244,37 +176,13 @@ mod tests {
             if full {
                 scene.media_action(Control::FullStage);
             }
-            scene.shell.media_focus = None;
-            scene.focus = Focus::default();
             assert!(scene.stage_panel() && scene.stage_fullscreen() == full);
             assert!(scene.banner().is_some());
-            let there = walk(&mut scene, false);
-            let part = |s: &Stop| match s {
-                Stop::Stage(_) => 0,
-                Stop::Ring(_) => 1,
-                Stop::Rest(_) => 2,
-            };
-            let mut parts: Vec<_> = there.iter().map(part).collect();
-            parts.dedup();
-            let all: &[i32] = if full { &[0, 1] } else { &[0, 1, 2] };
-            assert_eq!(parts, all, "{there:?}");
-            let rings: Vec<_> = there.iter().filter(|s| part(s) == 1).collect();
-            assert_eq!(rings, [&Stop::Ring(false), &Stop::Ring(true)]);
-            let tree = crate::accessibility::Snapshot::new(1., None, Some(&scene));
-            let read = |name| tree.items.iter().any(|i| i.node.label() == Some(name));
-            assert!(
-                read(web!("dm.answer")) && read(web!("dm.decline")),
-                "{full}"
-            );
-            let mut back = walk(&mut scene, true);
-            back.reverse();
-            let first = back.iter().position(|s| *s == there[0]).unwrap();
-            back.rotate_left(first);
-            // The launcher unfolds its tiles once the keyboard is on its own,
-            // which they follow: only the way there passes them.
-            let mut there = there;
-            there.retain(|s| !matches!(s, Stop::Rest(Control::Launch(_))));
-            assert_eq!(back, there);
+            let read = tree(&scene).items;
+            for no in [false, true] {
+                let of = |i: &&accessibility::Item| *i.target() == Target::Ring(no);
+                assert_eq!(read.iter().filter(of).count(), 1, "{full}");
+            }
         }
     }
 

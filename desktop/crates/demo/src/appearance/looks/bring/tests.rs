@@ -114,14 +114,12 @@ fn an_address_is_read_and_no_address_searches() {
     assert_eq!(c.take_action(), None);
 }
 #[test]
-fn the_keyboard_reaches_a_found_theme_that_is_out_of_sight() {
+fn a_reader_reaches_a_found_theme_that_is_out_of_sight() {
     let mut c = opened(1280, 420);
     dialog(&mut c).step = results(20);
     dialog(&mut c).on = Spot::Read;
-    for i in 0..15 {
-        c.event(Event::Tab { reverse: false }, 0);
-        assert_eq!(dialog(&mut c).on, Spot::Choice(1, i));
-    }
+    crate::accessibility::read_to(&mut c, "motyw-14");
+    assert_eq!(dialog(&mut c).on, Spot::Choice(1, 14));
     let r = place(&c, Spot::Choice(1, 14));
     let laid = c.bring_laid(c.appearance.looks.bring.as_ref().unwrap());
     let middle = (r.x + 9, r.y + r.height as i32 / 2);
@@ -148,7 +146,7 @@ fn a_theme_takes_the_place_of_ones_own_only_after_a_question() {
     assert_eq!(c.appearance.current, before);
     assert!(c.appearance.looks.bring.is_some());
     click(&mut c, Spot::Yes);
-    c.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut c);
     c.event(Event::Key(Key::Enter), 0);
     let now = &c.appearance.current;
     let own = now.selected().unwrap();

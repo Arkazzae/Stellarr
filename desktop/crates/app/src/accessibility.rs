@@ -146,8 +146,8 @@ impl Bridge {
                 focus = ids[i];
             }
         }
-        // As on the web, a dialog has the keyboard itself until the first
-        // Tab, so a reader says its name as it opens.
+        // As on the web, a dialog has the keyboard itself until something in
+        // it does, so a reader says its name as it opens.
         if focus == ROOT
             && let Some(k) = snapshot.items.iter().rposition(|i| i.node.is_modal())
         {
@@ -263,7 +263,9 @@ mod tests {
         request.action = Action::Click;
         assert!(bridge.resolve(&request, &snapshot(&login)).is_none());
         request.action = Action::Focus;
-        login.event(Event::Tab { reverse: false });
+        let shown = snapshot(&login);
+        let mut others = shown.items.iter().filter(|i| !i.focused);
+        assert!(others.any(|i| i.focus(Some(&mut login), None)));
         assert!(bridge.resolve(&request, &snapshot(&login)).is_none());
         let update = bridge.update(|| snapshot(&login)).unwrap();
         assert!(update.nodes.is_empty());
@@ -451,7 +453,9 @@ mod tests {
         assert!(button.unwrap().focus(None, Some(&mut scene)));
         scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(dialog(&scene).as_deref(), Some(name));
-        scene.event(Event::Tab { reverse: false }, 0);
+        let open = shown(&scene);
+        let mut inside = open.items.iter().filter(|i| !i.focused);
+        assert!(inside.any(|i| i.focus(None, Some(&mut scene))));
         assert_eq!(dialog(&scene).as_deref(), Some(name));
         scene.event(Event::Key(Key::Escape), 0);
         assert_eq!(dialog(&scene), None);
@@ -507,11 +511,13 @@ mod tests {
             let mut times = vec![];
             let batch = if active { 10 } else { 1000 };
             let mut items = 0;
+            let stops = Snapshot::new(1., None, Some(&scene)).items;
+            let mut stops = stops.iter().cycle();
             for i in 0..110 {
                 let t = Instant::now();
                 for _ in 0..batch {
                     if moving {
-                        scene.event(Event::Tab { reverse: false }, 0);
+                        stops.any(|i| i.focus(None, Some(&mut scene)));
                     }
                     let update = black_box(&mut bridge)
                         .update(|| Snapshot::new(1., None, Some(black_box(&scene))));
