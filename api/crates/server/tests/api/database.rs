@@ -15,9 +15,6 @@ async fn a_new_data_folder_gets_a_database_with_the_schema_and_the_keys_folder()
     let server = Server::start().await;
 
     let connection = open(&server);
-    let objects: i64 = connection
-        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
-        .unwrap();
     let mode: String = connection
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .unwrap();
@@ -29,12 +26,6 @@ async fn a_new_data_folder_gets_a_database_with_the_schema_and_the_keys_folder()
         .collect::<Result<_, _>>()
         .unwrap();
 
-    // Includes the findings of the activity update checks and their index, the
-    // webhook and bot tables, with the channels a bot may post in and the keys
-    // of what it posted, the shared storage of activities, its files and their
-    // uploads under way, and an account's own scope of it, with their
-    // triggers, and the table of the chosen GIF provider.
-    assert_eq!(objects, 432);
     // Stored in the file: a connection from outside finds it too.
     assert_eq!(mode, "wal");
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);

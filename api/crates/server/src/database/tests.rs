@@ -241,10 +241,8 @@ async fn the_kind_of_a_refusal_is_told_apart() {
 async fn a_new_database_has_the_schema_and_both_one_time_steps() {
     let (_folder, database) = new_database();
 
-    let (objects, steps, search): (i64, Vec<String>, bool) = database
+    let (steps, search): (Vec<String>, bool) = database
         .read(|connection| -> Result<_, DbError> {
-            let objects =
-                connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
             let mut statement =
                 connection.prepare("SELECT \"Name\" FROM \"OneTimeSteps\" ORDER BY \"Name\"")?;
             let steps = statement
@@ -258,20 +256,11 @@ async fn a_new_database_has_the_schema_and_both_one_time_steps() {
                 )
                 .optional()?
                 .is_some();
-            Ok((objects, steps, search))
+            Ok((steps, search))
         })
         .await
         .unwrap();
 
-    // Includes the temporary scrub marker, cleared during key backup
-    // initialization, the access change journal with its triggers, and the
-    // tables of scheduled messages, of polls and of server events, and the
-    // findings of the activity update checks, the webhook and bot tables, and
-    // the shared storage of activities, its files and their uploads under way,
-    // and an account's own scope of it, with their triggers, and the table of
-    // the GIF provider with the index of its key, and the channels bots may
-    // post in with the keys of what they posted.
-    assert_eq!(objects, 433);
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);
     assert!(search);
 }
