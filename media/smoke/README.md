@@ -58,7 +58,7 @@ Run `node smoke.mjs udp tcp` against a freshly built SFU to verify direct media 
 | `j` | Publisher Opus `a=fmtp` parameters (128 kb/s mono mic, 160 kb/s stereo screen audio) are echoed and applied by the encoder |
 | `k` | Toggling camera off/on (`removeTrack` or `transceiver.stop()`) puts each new camera on the receiver's m-line that was just made `inactive`, and the SFU's offers to the receiver keep their m-line count |
 | `l` | 50-second continuous call remains connected past all internal inactivity timers |
-| `m` | Receive-only participant (`recvonly` initial offer) receives all published tracks |
+| `m` | Receive-only participant (`recvonly` initial offer) receives all published tracks; a microphone it publishes later is heard on the same session |
 | `n` | Simulated NAT with 1-in-15 packet loss in both directions recovers via per-leg NACK and RTX |
 | `o` | A page whose signals are held back for 14 s still gets the server's offer, which is not taken back meanwhile, answers it, and recovers with every track, without affecting other peers |
 | `p` | Selective receiver subscription: subscribing only to microphone mids forwards zero screen-video or screen-audio packets until subscribed, stops forwarding immediately on unsubscription, and resumes with a fresh PLI keyframe and contiguous RTP sequence numbers without SDP renegotiation |
