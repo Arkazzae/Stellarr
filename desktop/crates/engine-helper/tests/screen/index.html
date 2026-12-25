@@ -14,7 +14,8 @@
   // frame: the four corners red, green, blue and white, and in the middle a
   // block that turns yellow and cyan by turns, so that a picture that stopped
   // is told from one that goes on. `?webgl2`, `?webgpu` or `?2d` says what
-  // draws it.
+  // draws it. A press on the upper half asks for the page's own full screen
+  // or leaves it; one on the lower half asks for the pointer.
   const kind = location.search.slice(1).split("&")[0] || "2d";
   const log = (what, value) => console.log("probe " + what + " " + JSON.stringify(value));
   addEventListener("error", e => log("error", e.message));
@@ -103,6 +104,14 @@
   }
 
   addEventListener("resize", () => log("resize", [innerWidth, innerHeight, devicePixelRatio]));
+  document.addEventListener("fullscreenchange", () => log("fullscreen", Boolean(document.fullscreenElement)));
+  document.addEventListener("pointerlockchange", () => log("pointer", Boolean(document.pointerLockElement)));
+  addEventListener("pointerdown", async e => {
+    if (e.clientY > innerHeight / 2) await canvas.requestPointerLock();
+    else if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  });
+  addEventListener("keydown", e => log("key", [e.key, e.code]));
 
   let frames = 0;
   ({ webgl2, webgpu, "2d": flat })[kind]().then(draw => {

@@ -167,7 +167,7 @@ In full screen Stellarr keeps a small dock at the bottom edge: it shows for a mo
 
 Where the page draws no dock (older instances, and `stellarr dev` before `0.6.3`) `capabilities` lacks `"shell.dock"`, the dock stays `{ fullscreen: false, visible: false, held: false, height: 0 }` and `hold()` and `peek()` do nothing. *Since `0.6.3`*, `stellarr dev` draws the dock as Stellarr does, in full screen from its tools' menu.
 
-`"shell.keyboard"` in `capabilities` says the page offers the keyboard. Without it (no `input.keyboardLock`, an older instance, the paired preview, or the desktop app, which has no browser shortcuts and keeps Esc) `locked` stays `false` and `hold()` does nothing. See [the keyboard in games](media-and-publishing.md#the-keyboard-in-a-game).
+`"shell.keyboard"` in `capabilities` says the page offers the keyboard. Without it (no `input.keyboardLock`, an older instance or desktop app, or the paired preview) `locked` stays `false` and `hold()` does nothing. The desktop app locks the keyboard in full screen as a browser does; it has no browser shortcuts, so `hold()` changes nothing there. See [the keyboard in games](media-and-publishing.md#the-keyboard-in-a-game).
 
 ```ts
 const round = session.shell.dock.hold();

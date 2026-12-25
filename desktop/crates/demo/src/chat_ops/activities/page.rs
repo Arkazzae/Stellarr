@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use stellarr_client::chat_ops::activities::{
-    CERTIFICATE, Caller, Device, DockState, Lease, Page, Tile, dock_push, volume_push,
+    CERTIFICATE, Caller, Device, DockState, Lease, Page, Tile, shell_push, volume_push,
 };
 use stellarr_client::voice::level::Meter;
 use stellarr_client::voice::{Cameras, Picture, Shot, Showcase};
@@ -30,6 +30,8 @@ use stellarr_ui::paint::Fit;
 #[cfg(test)]
 mod device_tests;
 mod devices;
+#[cfg(test)]
+mod keyboard_tests;
 mod keys;
 mod pump;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
@@ -66,6 +68,9 @@ const TILE_RADIUS: u32 = 8;
 /// What a page copies reaches the system's clipboard, and what a player
 /// opens their browser, only this soon after the person last used it.
 const COPY_AFTER_INPUT: Duration = Duration::from_secs(5);
+
+/// What a release declares to have every key in full screen.
+const KEYBOARD: &str = "input.keyboardLock";
 
 /// Tells the host page to hand the keyboard to the activity's frame.
 const KEYS_PUSH: &str = r#"{"keys":true}"#;
@@ -198,8 +203,8 @@ pub(in crate::chat_ops) struct PageBody {
     seen: bool,
     volume: f32,
     dock: Dock,
-    /// What the page was last told of the dock.
-    pushed: Option<DockState>,
+    /// What the page was last told of the dock and the keyboard.
+    pushed: Option<(DockState, bool)>,
     /// The page loaded since its helper started.
     loaded: bool,
     focused: bool,
@@ -769,9 +774,9 @@ impl PageBody {
         }
     }
 
-    /// Tells the page what the app's dock is, when that changed. The page
-    /// keeps the edge only in full screen and only where the player did not
-    /// want the dock there always.
+    /// Tells the page what the app's dock is and whether every key is its
+    /// own, when either changed. The page keeps the edge only in full screen
+    /// and only where the player did not want the dock there always.
     fn push_dock(&mut self) {
         let told = self.loaded && !self.player;
         let Some(run) = self.run.as_ref().filter(|_| told) else {
@@ -786,11 +791,11 @@ impl PageBody {
             held: d.full && held && !d.always,
             height: if visible { d.height } else { 0 },
         };
-        if self.pushed != Some(state) {
+        if self.pushed != Some((state, d.locked)) {
             run.send(ToHelper::Push {
-                body: dock_push(state),
+                body: shell_push(state, d.locked),
             });
-            self.pushed = Some(state);
+            self.pushed = Some((state, d.locked));
         }
     }
 }
@@ -901,6 +906,9 @@ impl Body for PageBody {
     }
     fn raw_keys(&self) -> bool {
         self.focused && self.live().is_some()
+    }
+    fn locks_keyboard(&self) -> bool {
+        !self.player && self.page.permissions.iter().any(|p| p == KEYBOARD)
     }
     fn take_keys(&mut self) {
         if self.live().is_some() {

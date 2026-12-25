@@ -91,6 +91,16 @@ struct Press {
     synthetic: bool,
 }
 
+impl Press {
+    /// Esc at its own place: one moved to another key stays the app's.
+    fn escape(&self) -> bool {
+        self.code.as_deref() == Some(ESCAPE) && self.key == WKey::Named(NamedKey::Escape)
+    }
+}
+
+/// `KeyboardEvent.code` of Esc.
+const ESCAPE: &str = "Escape";
+
 /// What a key types with the layout, as the web's `KeyboardEvent.key` has
 /// it for keys that type; None for the rest.
 fn typed(key: &WKey) -> Option<String> {
@@ -322,10 +332,12 @@ impl Input {
     /// What the window's event means for the scene, in order. A target
     /// that wants keys as they are (`ChatScene::wants_raw_keys`) also gets
     /// each key going down and coming up as `Event::Raw`, before what the
-    /// press means; never Esc, Tab, a paste (which comes as `Event::Paste`
+    /// press means; never Tab, a paste (which comes as `Event::Paste`
     /// alone, whatever is on the clipboard), the call's shortcuts or keys
-    /// while an input method composes. Every key sent down comes up again,
-    /// at the latest when the window loses the focus.
+    /// while an input method composes. Esc goes so only where the scene
+    /// wants it (`ChatScene::wants_escape`), and then means nothing else
+    /// until it is let go. Every key sent down comes up again, at the latest
+    /// when the window loses the focus.
     pub fn route(&mut self, event: WindowEvent, scale: f64, hears: Option<Hears>) -> Vec<Event> {
         let press = match &event {
             WindowEvent::KeyboardInput {
@@ -357,6 +369,7 @@ impl Input {
         }
         let raw = matches!(&hears, Some(Hears::App(chat)) if chat.wants_raw_keys());
         let wants = press.is_some() && raw;
+        let escape = matches!(&hears, Some(Hears::App(chat)) if chat.wants_escape());
         let composing = self.composing;
         self.claimed = false;
         let meaning = self.route_one(event, scale, hears);
@@ -372,6 +385,9 @@ impl Input {
                 _ => String::new(),
             };
             return vec![Event::Paste(words)];
+        }
+        if let Some(out) = self.escape(&press, escape && !composing) {
+            return out;
         }
         let raw = self.raw(&press, wants && !composing);
         raw.into_iter().chain(meaning).collect()
@@ -419,10 +435,28 @@ impl Input {
         if !wants || press.synthetic || self.claimed || paste || app {
             return None;
         }
+        Some(self.raw_down(code, press))
+    }
+
+    /// Esc for a scene that wants it raw: the press as it is and no more, and
+    /// nothing of one still down after the scene took it back. None where it
+    /// means what Esc means.
+    fn escape(&mut self, press: &Press, wants: bool) -> Option<Vec<Event>> {
+        if !press.down || self.claimed || !press.escape() {
+            return None;
+        }
+        if wants && !press.synthetic {
+            return Some(vec![self.raw_down(ESCAPE.into(), press)]);
+        }
+        self.held.iter().any(|c| c == ESCAPE).then(Vec::new)
+    }
+
+    /// A key going down raw, which is to come up again.
+    fn raw_down(&mut self, code: String, press: &Press) -> Event {
         if !self.held.contains(&code) {
             self.held.push(code.clone());
         }
-        Some(self.raw_event(code, &press.key, true, press.repeat))
+        self.raw_event(code, &press.key, true, press.repeat)
     }
 
     fn raw_event(&self, code: String, key: &WKey, down: bool, repeat: bool) -> Event {
@@ -1069,6 +1103,40 @@ mod tests {
         input.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
         let chord = raw(input.raw(&press("KeyS", a(), true), true)).unwrap();
         assert_eq!(chord.modifiers, modifiers::CONTROL | modifiers::SHIFT);
+    }
+
+    /// While it is the activity's, a press goes to it alone; held on past
+    /// the end of that, it closes nothing until it is pressed anew.
+    #[test]
+    fn escape_goes_raw_only_where_the_scene_wants_it() {
+        let mut input = Input::default();
+        let esc = |down, repeat| Press {
+            repeat,
+            ..press("Escape", WKey::Named(NamedKey::Escape), down)
+        };
+        let goes = |input: &mut Input, press: &Press, wants| {
+            let out = input.escape(press, wants)?;
+            Some(out.into_iter().map(|e| raw(Some(e)).unwrap()).collect())
+        };
+        assert_eq!(goes(&mut input, &esc(true, false), false), None);
+        let one: Vec<RawKey> = goes(&mut input, &esc(true, false), true).unwrap();
+        assert!(matches!(&one[..], [k] if k.down && !k.repeat && k.code == "Escape"));
+        assert!(goes(&mut input, &esc(true, true), true).unwrap()[0].repeat);
+        assert_eq!(goes(&mut input, &esc(true, true), false), Some(Vec::new()));
+        assert!(!raw(input.raw(&esc(false, false), false)).unwrap().down);
+        assert_eq!(goes(&mut input, &esc(true, false), false), None);
+        // The call's own key, one the system made up, and Esc on another key.
+        input.claimed = true;
+        assert_eq!(goes(&mut input, &esc(true, false), true), None);
+        input.claimed = false;
+        let made = Press {
+            synthetic: true,
+            ..esc(true, false)
+        };
+        assert_eq!(goes(&mut input, &made, true), None);
+        let moved = press("CapsLock", WKey::Named(NamedKey::Escape), true);
+        assert_eq!(goes(&mut input, &moved, true), None);
+        assert!(input.held.is_empty());
     }
 
     #[test]

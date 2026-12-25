@@ -853,6 +853,7 @@ impl ChatScene {
         use Control::*;
         if self.call_key(&event)
             || self.pointer_event(&event)
+            || self.escape_event(&event, now_ms)
             || self.ring_key(&event)
             || self.consent_event(&event)
             || self.restart_event(&event)
