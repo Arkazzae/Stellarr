@@ -309,13 +309,15 @@ impl BotGatewayTiming {
     }
 }
 
-/// The limits on invoking a bot's commands (`sdk/BOT-CONTRACT.md`, section 5):
-/// the contract's numbers, which operators do not set. The Testing environment
-/// alone reads `Testing:BotInvocationRate` and `Testing:BotPendingPerApplication`,
-/// so that a test need not make hundreds of requests inside ten seconds, and
+/// The limits on invoking a bot's commands and on what a bot sends on its own
+/// (`sdk/BOT-CONTRACT.md`, section 5): the contract's numbers, which operators
+/// do not set. The Testing environment alone reads `Testing:BotInvocationRate`,
+/// `Testing:BotPendingPerApplication` and `Testing:BotMessageRate`, so that a
+/// test need not make hundreds of requests inside ten seconds, and
 /// `Testing:BotWindowMs`, `Testing:BotBreakerThreshold`,
-/// `Testing:BotBreakerPauseMs` and `Testing:BotBreakerLongestMs`, so that it
-/// need not wait for a window or a pause either.
+/// `Testing:BotBreakerPauseMs`, `Testing:BotBreakerLongestMs` and
+/// `Testing:BotMessageWindowMs`, so that it need not wait for a window or a
+/// pause either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BotDispatchLimits {
     /// How long an accepted invocation has to be answered.
@@ -336,6 +338,9 @@ pub struct BotDispatchLimits {
     pub breaker_pause: Duration,
     /// The longest the pause grows to.
     pub breaker_longest: Duration,
+    /// Messages one installation may send on its own in `message_window`.
+    pub message_rate: u32,
+    pub message_window: Duration,
 }
 
 impl BotDispatchLimits {
@@ -350,6 +355,8 @@ impl BotDispatchLimits {
             breaker_threshold: 5,
             breaker_pause: Duration::from_secs(60),
             breaker_longest: Duration::from_secs(10 * 60),
+            message_rate: 30,
+            message_window: Duration::from_secs(60),
         };
         if environment.is_testing() {
             if let Some(value) = config.number("Testing:BotInvocationRate")? {
@@ -374,6 +381,12 @@ impl BotDispatchLimits {
             }
             if let Some(value) = milliseconds("Testing:BotBreakerLongestMs")? {
                 limits.breaker_longest = value;
+            }
+            if let Some(value) = config.number("Testing:BotMessageRate")? {
+                limits.message_rate = u32::try_from(value.max(1)).unwrap_or(u32::MAX);
+            }
+            if let Some(value) = milliseconds("Testing:BotMessageWindowMs")? {
+                limits.message_window = value;
             }
         }
         Ok(limits)

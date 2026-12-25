@@ -5,9 +5,10 @@
 //! author to see why; once it goes, its files are orphans like any other.
 //! The accounts that author a webhook's or a bot's messages go when nothing
 //! refers to them any more, and only with automatic cleanup on. The idempotency
-//! keys of a webhook's posts once their five minutes are over, and the
-//! interactions of bots once they have ended and their receipt window has
-//! passed, go on every run: they are correctness and not retention.
+//! keys of a webhook's posts once their five minutes are over, those of a
+//! bot's messages after their day, and the interactions of bots once they have
+//! ended and their receipt window has passed, go on every run: they are
+//! correctness and not retention.
 
 use std::time::Duration;
 
@@ -88,7 +89,7 @@ const KINDS: [Kind; 9] = [
 /// the contract has housekeeping delete them once their window has passed (a
 /// declined interaction keeps the bot's reason until then), so they are
 /// correctness and not retention.
-const DUE: [Kind; 2] = [
+const DUE: [Kind; 3] = [
     // A key stops counting five minutes after it was written (the post that
     // finds it past that treats it as not there), so this only keeps the
     // table from growing.
@@ -96,6 +97,12 @@ const DUE: [Kind; 2] = [
         table: "WebhookIdempotencyKeys",
         expired: "\"CreatedAt\" < ?1",
         grace: crate::webhooks::IDEMPOTENCY_WINDOW,
+    },
+    // The same for the keys of what bots sent on their own.
+    Kind {
+        table: "BotMessageKeys",
+        expired: "\"CreatedAt\" < ?1",
+        grace: crate::bots::sends::KEY_WINDOW,
     },
     // An interaction of a bot that has ended. It still answers a repeat of its
     // request id and a retry of its reply for the receipt window of five

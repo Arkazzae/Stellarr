@@ -31,7 +31,8 @@ use crate::values::Timestamp;
 /// that no worker connects until the instance owner makes a new one in Cockpit.
 /// Disabling the bots would not do: enabling one again would bring back a token
 /// that was rotated, or handed to another operator, after the copy. Accepted
-/// revisions and operators stand as the copy has them.
+/// revisions and operators stand as the copy has them, and so do the channels
+/// an owner chose.
 ///
 /// Removed, since they only mean something half-way: open sign-in challenges,
 /// passkey sign-in ceremonies, desktop sign-ins with their approvals, and the
@@ -69,15 +70,17 @@ pub(crate) fn end_what_a_copy_may_bring_back(
     ] {
         tx.execute(statement, [])?;
     }
-    // The bots' side of a copy: no credential stands, and no interaction waits
-    // for an answer or may still be told it was answered. A copy from before
-    // the tables existed has neither.
+    // The bots' side of a copy: no credential stands, no interaction waits for
+    // an answer or may still be told it was answered, and no key answers for a
+    // message the copy may not have. A copy from before a table existed has
+    // none of its rows.
     for (table, statement) in [
         (
             "BotApps",
             "UPDATE \"BotApps\" SET \"CredentialHash\" = NULL WHERE \"CredentialHash\" IS NOT NULL",
         ),
         ("BotInteractions", "DELETE FROM \"BotInteractions\""),
+        ("BotMessageKeys", "DELETE FROM \"BotMessageKeys\""),
     ] {
         let present: bool = tx.query_row(
             "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -318,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn every_bot_credential_is_cleared_and_every_interaction_goes() {
+    fn every_bot_credential_is_cleared_and_every_interaction_and_key_goes() {
         let (_folder, mut connection) = open();
         let now = Timestamp::now();
         for (slug, credential) in [("dice", Some("h1")), ("poll", Some("h2")), ("idle", None)] {
@@ -349,6 +352,29 @@ mod tests {
                 )
                 .unwrap();
         }
+        let author = crate::values::Id::random();
+        connection
+            .execute(
+                "INSERT INTO \"BotInstallations\" (\"Id\", \"ServerId\", \"AppId\", \"AuthorId\", \"Version\", \"OperatorName\",
+                     \"OperatorUrl\", \"ActorKey\", \"InstalledById\", \"CreatedAt\")
+                 SELECT ?1, ?2, \"Id\", ?1, '1.0.0', 'Op', 'https://op.example', zeroblob(32), ?1, ?3
+                 FROM \"BotApps\" WHERE \"Slug\" = 'dice'",
+                params![author, server, now],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO \"BotInstallationMessageChannels\" (\"InstallationId\", \"ChannelId\") VALUES (?1, ?1)",
+                [author],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO \"BotMessageKeys\" (\"InstallationId\", \"Key\", \"ChannelId\", \"TextDigest\", \"MessageId\", \"CreatedAt\")
+                 VALUES (?1, 'k', ?1, 'd', ?1, ?2)",
+                params![author, now],
+            )
+            .unwrap();
         run(&mut connection, now);
         assert_eq!(
             count(
@@ -366,12 +392,26 @@ mod tests {
             count(&connection, "SELECT COUNT(*) FROM \"BotInteractions\""),
             0
         );
+        assert_eq!(
+            count(&connection, "SELECT COUNT(*) FROM \"BotMessageKeys\""),
+            0
+        );
+        assert_eq!(
+            count(
+                &connection,
+                "SELECT COUNT(*) FROM \"BotInstallationMessageChannels\""
+            ),
+            1,
+            "where a bot may post is the owner's choice and stands"
+        );
     }
 
     #[test]
     fn a_copy_from_before_the_bot_tables_existed_still_restores() {
         let (_folder, mut connection) = open();
         for table in [
+            "BotMessageKeys",
+            "BotInstallationMessageChannels",
             "BotInteractions",
             "BotInstallationChannels",
             "BotInstallations",

@@ -26,8 +26,9 @@ use stellarr_messages::{MessageKey, Messages};
 use super::catalog::{Party, conflict};
 use super::difference::{self, Difference};
 use super::interactions::Interaction;
-use super::manifest::{BotCommand, BotManifest};
-use super::store::{self, App, Held};
+use super::manifest::{BotCommand, BotManifest, RESPOND};
+use super::sends;
+use super::store::{self, App, Held, Purpose};
 use super::{events, hooks};
 use crate::auth::{Caller, fresh};
 use crate::http::{ApiError, ApiResult, Endpoints, Json, Path, json_response, no_content};
@@ -80,6 +81,8 @@ struct AppDto {
     /// Whether the instance's owner has the bot enabled; a bot that is not is
     /// listed only where it is installed, and exposes no command there.
     enabled: bool,
+    /// What the current revision asks for.
+    permissions: Vec<String>,
     commands: Vec<BotCommand>,
 }
 
@@ -97,7 +100,13 @@ struct Pending {
 #[serde(rename_all = "camelCase")]
 struct InstallationDto {
     id: Id,
+    /// Where its commands work.
     channel_ids: Vec<Id>,
+    /// Where it may post on its own.
+    message_channel_ids: Vec<Id>,
+    /// What the owner accepted that the current revision still asks for: the
+    /// permissions the installation has.
+    permissions: Vec<String>,
     version: String,
     operator: Party,
     state: &'static str,
@@ -117,7 +126,8 @@ struct Listing {
 
 /// What an installation waits for, if anything. An operator that is not the
 /// accepted one comes first: it is the one that sends the arguments to somebody
-/// the owner never approved.
+/// the owner never approved. `channels` is how many channels it has for what it
+/// may do ([`usable`]).
 pub(super) fn standing(
     held: &Held,
     app: &App,
@@ -136,6 +146,14 @@ pub(super) fn standing(
     }
 }
 
+/// How many of an installation's channels are of use to it: those of a
+/// permission it does not have count for nothing.
+fn usable(permissions: &[String], commands: usize, messages: usize) -> usize {
+    let has = |name: &str| permissions.iter().any(|held| held == name);
+    let of = |name: &str, channels: usize| if has(name) { channels } else { 0 };
+    of(RESPOND, commands) + of(sends::PERMISSION, messages)
+}
+
 /// The entry of one application on one server.
 fn present(
     db: &Connection,
@@ -150,29 +168,27 @@ fn present(
         None => None,
         Some(held) => {
             let channels = store::channels(db, held.id)?;
+            let message_channels = store::message_channels(db, held.id)?;
             let limit = store::limit(db, &held, &app, grace)?;
-            let pending = match limit {
-                Some(expires_at) => {
-                    let pinned = store::revision(db, app.id, &held.version)?
-                        .ok_or_else(|| {
-                            ApiError::internal(format!(
-                                "installation {} is pinned to a revision that is gone",
-                                held.id
-                            ))
-                        })?
-                        .manifest()?;
-                    Some(Pending {
-                        version: app.current_version.clone(),
-                        difference: difference::compare(&pinned, &current),
-                        expires_at,
-                    })
-                }
-                None => None,
-            };
+            let pinned = pinned_manifest(db, &held)?;
+            let permissions: Vec<String> = pinned
+                .permissions
+                .iter()
+                .filter(|permission| current.may(permission))
+                .cloned()
+                .collect();
+            let pending = limit.map(|expires_at| Pending {
+                version: app.current_version.clone(),
+                difference: difference::compare(&pinned, &current),
+                expires_at,
+            });
+            let count = usable(&permissions, channels.len(), message_channels.len());
             Some(InstallationDto {
                 id: held.id,
-                state: standing(&held, &app, limit, channels.len(), now),
+                state: standing(&held, &app, limit, count, now),
                 channel_ids: channels,
+                message_channel_ids: message_channels,
+                permissions,
                 version: held.version,
                 operator: Party {
                     name: held.operator_name,
@@ -199,6 +215,7 @@ fn present(
             version: app.current_version,
             online: hooks::is_online(state, app.id),
             enabled: app.enabled,
+            permissions: current.permissions,
             commands: current.commands,
         },
         installation,
@@ -225,20 +242,39 @@ fn require_owner(db: &Connection, server: Id, user: Id) -> Result<(), ApiError> 
     }
 }
 
-/// The text channels a request selects. Each has to be a text channel of this
-/// server; a repeated one counts once. An empty selection is refused when
-/// `required` (an installation needs a channel) and allowed otherwise (an
-/// installation may be left without one).
+/// The field of a request that selects the channels for `purpose`.
+fn field(purpose: Purpose) -> &'static str {
+    match purpose {
+        Purpose::Commands => "channelIds",
+        Purpose::Messages => "messageChannelIds",
+    }
+}
+
+/// The permission the channels for `purpose` are of use to.
+fn permission(purpose: Purpose) -> &'static str {
+    match purpose {
+        Purpose::Commands => RESPOND,
+        Purpose::Messages => sends::PERMISSION,
+    }
+}
+
+/// The text channels a request selects for `purpose`, none when it does not
+/// say. Each has to be a text channel of this server; a repeated one counts
+/// once. A bot whose `manifest` does not ask for the permission gets no channel
+/// for it.
 fn selected(
     db: &Connection,
     messages: &Messages,
     server: Id,
+    manifest: &BotManifest,
+    purpose: Purpose,
     ids: Option<Value>,
-    required: bool,
-) -> Result<Vec<ChannelPlace>, ApiError> {
-    let invalid = |key| field_problem("channelIds", messages, key, &[]);
-    let Some(Value::Array(ids)) = ids else {
-        return Err(invalid(MessageKey::BotChannelsInvalid));
+) -> Result<Option<Vec<ChannelPlace>>, ApiError> {
+    let invalid = |key| field_problem(field(purpose), messages, key, &[]);
+    let ids = match ids {
+        None => return Ok(None),
+        Some(Value::Array(ids)) => ids,
+        Some(_) => return Err(invalid(MessageKey::BotChannelsInvalid)),
     };
     let mut places: Vec<ChannelPlace> = Vec::new();
     for id in ids {
@@ -253,17 +289,26 @@ fn selected(
             places.push(place);
         }
     }
-    if required && places.is_empty() {
-        return Err(invalid(MessageKey::BotChannelsRequired));
+    if !places.is_empty() && !manifest.may(permission(purpose)) {
+        return Err(invalid(MessageKey::BotChannelsUnused));
     }
-    Ok(places)
+    if purpose == Purpose::Messages && places.len() > sends::MAX_CHANNELS {
+        return Err(field_problem(
+            field(purpose),
+            messages,
+            MessageKey::BotMessageChannelsTooMany,
+            &[("max", &sends::MAX_CHANNELS)],
+        ));
+    }
+    Ok(Some(places))
 }
 
 /// What a change leaves for after its commit.
 struct Done {
     entry: EntryDto,
-    /// The list of revisions in use changed.
-    revisions: bool,
+    /// The revisions in use, or where the bot may post, changed: its worker is
+    /// told.
+    worker: bool,
     /// The commands of the server's channels may have changed.
     commands: bool,
     /// The interactions the change ended `invalid`, whose invokers are told.
@@ -273,13 +318,13 @@ struct Done {
 /// Tells the rest of the feature what changed, after the commit.
 fn announce(state: &AppState, server: Id, app: Id, done: &Done) {
     hooks::tell_invokers(state, &done.ended);
-    if done.revisions {
-        hooks::revisions_changed(state, app);
+    if done.worker {
+        hooks::installations_changed(state, app);
     }
     if done.commands {
         events::commands_changed(state, &[server]);
     }
-    if done.revisions || done.commands {
+    if done.worker || done.commands {
         state.bot_revisions_alarm().ring();
     }
 }
@@ -316,6 +361,18 @@ fn manifest_of(db: &Connection, app: &App) -> Result<BotManifest, ApiError> {
     store::current(db, app)?.manifest()
 }
 
+/// The manifest of the revision the owner accepted.
+fn pinned_manifest(db: &Connection, held: &Held) -> Result<BotManifest, ApiError> {
+    store::revision(db, held.app, &held.version)?
+        .ok_or_else(|| {
+            ApiError::internal(format!(
+                "installation {} is pinned to a revision that is gone",
+                held.id
+            ))
+        })?
+        .manifest()
+}
+
 /// What this server can install, and what it has installed. An application is
 /// offered while it is enabled and paired; one that is installed stays listed
 /// in whatever state it is in.
@@ -350,11 +407,15 @@ async fn list(
 #[serde(rename_all = "camelCase")]
 pub struct Selection {
     channel_ids: Option<Value>,
+    /// Clients from before bots could post do not send it.
+    message_channel_ids: Option<Value>,
 }
 
-/// Installs the application on the server for the channels selected. The same
-/// channels again answer the installation that is there; other channels are a
-/// conflict, since changing them is an edit of its own.
+/// Installs the application on the server for the channels selected: those its
+/// commands work in and, apart from them, those it may post in on its own. It
+/// takes at least one of either. The same channels again answer the
+/// installation that is there; other channels are a conflict, since changing
+/// them is an edit of its own.
 async fn install(
     State(state): State<AppState>,
     caller: Caller,
@@ -374,10 +435,28 @@ async fn install(
         .write(move |tx| -> Result<Done, ApiError> {
             require_owner(tx, server, caller.user)?;
             let app = store::find(tx, app_id)?.ok_or_else(ApiError::not_found)?;
-            let wanted = selected(tx, &messages, server, request.channel_ids, true)?;
+            let manifest = manifest_of(tx, &app)?;
+            let select = |purpose, ids| selected(tx, &messages, server, &manifest, purpose, ids);
+            let commands = select(Purpose::Commands, request.channel_ids)?;
+            let posts = select(Purpose::Messages, request.message_channel_ids)?;
+            if commands.is_none() && posts.is_none() {
+                return Err(field_problem("channelIds", &messages, MessageKey::BotChannelsInvalid, &[]));
+            }
+            let wanted = [
+                (Purpose::Commands, commands.unwrap_or_default()),
+                (Purpose::Messages, posts.unwrap_or_default()),
+            ];
+            if wanted.iter().all(|(_, places)| places.is_empty()) {
+                let purpose = if manifest.may(RESPOND) { Purpose::Commands } else { Purpose::Messages };
+                return Err(field_problem(field(purpose), &messages, MessageKey::BotChannelsRequired, &[]));
+            }
             if let Some(held) = store::held(tx, server, app_id)? {
-                let have: HashSet<Id> = store::channels(tx, held.id)?.into_iter().collect();
-                let same = have.len() == wanted.len() && wanted.iter().all(|c| have.contains(&c.id));
+                let mut same = true;
+                for (purpose, places) in &wanted {
+                    let have: HashSet<Id> =
+                        store::channels_for(tx, held.id, *purpose)?.into_iter().collect();
+                    same &= have.len() == places.len() && places.iter().all(|c| have.contains(&c.id));
+                }
                 if !same {
                     return Err(conflict(
                         &messages,
@@ -388,7 +467,7 @@ async fn install(
                 }
                 return Ok(Done {
                     entry: entry_of(tx, &writing, server, app)?,
-                    revisions: false,
+                    worker: false,
                     commands: false,
                     ended: Vec::new(),
                 });
@@ -396,7 +475,6 @@ async fn install(
             if !(app.enabled && app.paired) {
                 return Err(conflict(&messages, MessageKey::BotUnavailable, &[], NOT_READY));
             }
-            let manifest = manifest_of(tx, &app)?;
             let id = Id::random();
             let mut key = [0u8; 32];
             aws_lc_rs::rand::fill(&mut key).expect("the system random number generator failed");
@@ -427,11 +505,15 @@ async fn install(
                     Timestamp::now()
                 ],
             )?;
-            for place in &wanted {
-                tx.execute(
-                    "INSERT INTO \"BotInstallationChannels\" (\"InstallationId\", \"ChannelId\") VALUES (?1, ?2)",
-                    params![id, place.id],
-                )?;
+            let mut changes = Vec::new();
+            for (purpose, places) in &wanted {
+                for place in places {
+                    store::add_channel(tx, id, *purpose, place.id)?;
+                }
+                if !places.is_empty() {
+                    let names = places.iter().map(|place| place.name.clone()).collect();
+                    changes.push(AuditChange::added(audited(*purpose), names));
+                }
             }
             let sentence = messages.get(
                 MessageKey::AuditBotInstalled,
@@ -444,14 +526,11 @@ async fn install(
                 "bot.install",
                 sentence,
                 (id, &manifest.name),
-                vec![AuditChange::added(
-                    "channels",
-                    wanted.iter().map(|place| place.name.clone()).collect(),
-                )],
+                changes,
             )?;
             Ok(Done {
                 entry: entry_of(tx, &writing, server, app)?,
-                revisions: true,
+                worker: true,
                 commands: true,
                 ended: Vec::new(),
             })
@@ -461,9 +540,12 @@ async fn install(
     Ok(json_response(StatusCode::OK, &done.entry))
 }
 
-/// Replaces the channels the installation may answer in. An empty selection is
-/// allowed: the installation stays, with no command, and waits for a channel.
-/// Every channel that is left out invalidates what is pending there.
+/// Replaces the channels the installation may answer in, those it may post in
+/// on its own, or both; a list the request does not name stays as it is, so
+/// that a client from before bots could post changes only what it shows. An
+/// empty selection is allowed: the installation stays, with no command or
+/// nowhere to post, and waits for a channel when it has none at all. Every
+/// channel that is left out of the first invalidates what is pending there.
 async fn edit_channels(
     State(state): State<AppState>,
     caller: Caller,
@@ -483,44 +565,34 @@ async fn edit_channels(
             require_owner(tx, server, caller.user)?;
             let app = store::find(tx, app_id)?.ok_or_else(ApiError::not_found)?;
             let held = store::held(tx, server, app_id)?.ok_or_else(ApiError::not_found)?;
-            let wanted = selected(tx, &messages, server, request.channel_ids, false)?;
-            let have = store::channels(tx, held.id)?;
-            let kept: HashSet<Id> = wanted.iter().map(|place| place.id).collect();
-            let removed: Vec<Id> = have.iter().copied().filter(|id| !kept.contains(id)).collect();
-            let added: Vec<&ChannelPlace> = wanted.iter().filter(|place| !have.contains(&place.id)).collect();
-            if removed.is_empty() && added.is_empty() {
+            let pinned = pinned_manifest(tx, &held)?;
+            let select = |purpose, ids| selected(tx, &messages, server, &pinned, purpose, ids);
+            let commands = select(Purpose::Commands, request.channel_ids)?;
+            let posts = select(Purpose::Messages, request.message_channel_ids)?;
+            if commands.is_none() && posts.is_none() {
+                return Err(field_problem("channelIds", &messages, MessageKey::BotChannelsInvalid, &[]));
+            }
+            let mut ended = Vec::new();
+            let mut changes = Vec::new();
+            let mut changed = |purpose, wanted| -> Result<bool, ApiError> {
+                let Some(change) = replace(tx, &held, purpose, wanted, &mut ended)? else {
+                    return Ok(false);
+                };
+                changes.push(change);
+                Ok(true)
+            };
+            let commands = changed(Purpose::Commands, commands)?;
+            let worker = changed(Purpose::Messages, posts)?;
+            if changes.is_empty() {
                 return Ok(Done {
                     entry: entry_of(tx, &writing, server, app)?,
-                    revisions: false,
-                    commands: false,
-                    ended: Vec::new(),
+                    worker,
+                    commands,
+                    ended,
                 });
-            }
-            let mut removed_names = Vec::new();
-            let mut ended = Vec::new();
-            for &channel in &removed {
-                ended.extend(hooks::invalidate_pending(
-                    tx,
-                    hooks::Scope::Channel {
-                        installation: held.id,
-                        channel,
-                    },
-                )?);
-                tx.execute(
-                    "DELETE FROM \"BotInstallationChannels\" WHERE \"InstallationId\" = ?1 AND \"ChannelId\" = ?2",
-                    params![held.id, channel],
-                )?;
-                removed_names.extend(channel_name(tx, channel)?);
-            }
-            for place in &added {
-                tx.execute(
-                    "INSERT INTO \"BotInstallationChannels\" (\"InstallationId\", \"ChannelId\") VALUES (?1, ?2)",
-                    params![held.id, place.id],
-                )?;
             }
             let name = manifest_of(tx, &app)?.name;
             let sentence = messages.get(MessageKey::AuditBotChannels, &[("name", &name)])?;
-            let added_names: Vec<String> = added.iter().map(|place| place.name.clone()).collect();
             record(
                 tx,
                 server,
@@ -528,23 +600,73 @@ async fn edit_channels(
                 "bot.channels",
                 sentence,
                 (held.id, &name),
-                vec![AuditChange {
-                    field: "channels".into(),
-                    added: (!added_names.is_empty()).then_some(added_names),
-                    removed: (!removed_names.is_empty()).then_some(removed_names),
-                    ..AuditChange::default()
-                }],
+                changes,
             )?;
             Ok(Done {
                 entry: entry_of(tx, &writing, server, app)?,
-                revisions: false,
-                commands: true,
+                worker,
+                commands,
                 ended,
             })
         })
         .await?;
     announce(&state, server, app_id, &done);
     Ok(json_response(StatusCode::OK, &done.entry))
+}
+
+/// What the audit calls the channels for `purpose`.
+fn audited(purpose: Purpose) -> &'static str {
+    match purpose {
+        Purpose::Commands => "channels",
+        Purpose::Messages => "messageChannels",
+    }
+}
+
+/// Makes `wanted` the installation's channels for `purpose` and answers the
+/// line of the audit for it: none when `wanted` is not given or is what is
+/// there. What is pending in a channel that commands no longer work in ends,
+/// and joins `ended`.
+fn replace(
+    tx: &Connection,
+    held: &Held,
+    purpose: Purpose,
+    wanted: Option<Vec<ChannelPlace>>,
+    ended: &mut Vec<Interaction>,
+) -> Result<Option<AuditChange>, ApiError> {
+    let Some(wanted) = wanted else {
+        return Ok(None);
+    };
+    let have = store::channels_for(tx, held.id, purpose)?;
+    let kept: HashSet<Id> = wanted.iter().map(|place| place.id).collect();
+    let gone: Vec<Id> = have.iter().copied().filter(|id| !kept.contains(id)).collect();
+    let new: Vec<&ChannelPlace> = wanted.iter().filter(|place| !have.contains(&place.id)).collect();
+    if gone.is_empty() && new.is_empty() {
+        return Ok(None);
+    }
+    let mut removed = Vec::new();
+    for channel in gone {
+        if purpose == Purpose::Commands {
+            ended.extend(hooks::invalidate_pending(
+                tx,
+                hooks::Scope::Channel {
+                    installation: held.id,
+                    channel,
+                },
+            )?);
+        }
+        store::remove_channel(tx, held.id, purpose, channel)?;
+        removed.extend(channel_name(tx, channel)?);
+    }
+    for place in &new {
+        store::add_channel(tx, held.id, purpose, place.id)?;
+    }
+    let added: Vec<String> = new.iter().map(|place| place.name.clone()).collect();
+    Ok(Some(AuditChange {
+        field: audited(purpose).into(),
+        added: (!added.is_empty()).then_some(added),
+        removed: (!removed.is_empty()).then_some(removed),
+        ..AuditChange::default()
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -564,6 +686,9 @@ pub struct Acceptance {
 /// Accepts what the owner was shown: the current revision, the operator the
 /// catalog records, or both. Either is refused as a conflict when it is no
 /// longer what is current, so an owner never accepts what they did not see.
+///
+/// A revision that no longer asks for a permission takes the channels chosen
+/// for it along, so that a later one that asks again starts with none.
 async fn accept(
     State(state): State<AppState>,
     caller: Caller,
@@ -612,13 +737,24 @@ async fn accept(
                 ));
             }
             let manifest = manifest_of(tx, &app)?;
-            let (mut revisions, mut commands) = (false, false);
+            let (mut worker, mut commands) = (false, false);
+            let mut ended = Vec::new();
             if request.version.is_some() && held.version != app.current_version {
                 tx.execute(
                     "UPDATE \"BotInstallations\" SET \"Version\" = ?2 WHERE \"Id\" = ?1",
                     params![held.id, app.current_version],
                 )?;
                 integrations::rename_author(tx, held.author, &manifest.name)?;
+                let mut changes = audit::only([AuditChange::changed(
+                    "version",
+                    Some(&held.version),
+                    Some(&app.current_version),
+                )]);
+                for purpose in [Purpose::Commands, Purpose::Messages] {
+                    if !manifest.may(permission(purpose)) {
+                        changes.extend(replace(tx, &held, purpose, Some(Vec::new()), &mut ended)?);
+                    }
+                }
                 let sentence = messages.get(
                     MessageKey::AuditBotAccepted,
                     &[("name", &manifest.name), ("version", &app.current_version)],
@@ -630,13 +766,9 @@ async fn accept(
                     "bot.accept",
                     sentence,
                     (held.id, &manifest.name),
-                    audit::only([AuditChange::changed(
-                        "version",
-                        Some(&held.version),
-                        Some(&app.current_version),
-                    )]),
+                    changes,
                 )?;
-                (revisions, commands) = (true, true);
+                (worker, commands) = (true, true);
             }
             if request.operator.is_some()
                 && (held.operator_name != app.operator_name || held.operator_url != app.operator_url)
@@ -671,13 +803,13 @@ async fn accept(
                         Some(&app.operator_name),
                     )]),
                 )?;
-                commands = true;
+                (worker, commands) = (true, true);
             }
             Ok(Done {
                 entry: entry_of(tx, &writing, server, app)?,
-                revisions,
+                worker,
                 commands,
-                ended: Vec::new(),
+                ended,
             })
         })
         .await?;
@@ -720,7 +852,7 @@ async fn uninstall(
         })
         .await?;
     hooks::tell_invokers(&state, &ended);
-    hooks::revisions_changed(&state, app_id);
+    hooks::installations_changed(&state, app_id);
     events::commands_changed(&state, &[server]);
     state.bot_revisions_alarm().ring();
     Ok(no_content())

@@ -22,8 +22,9 @@ pub(super) enum Command {
     Frame(String),
     /// Close with this code and reason.
     Close(u16, &'static str),
-    /// Read the list of revisions again and send it when it changed.
-    Revisions,
+    /// Read again what the worker is told of its installations (the revisions
+    /// in use and where it may post) and send what changed.
+    Look,
 }
 
 /// Whether an application has a worker, as the rest of the server asks.
@@ -188,6 +189,15 @@ impl Registry {
     /// The id of the live connection, if there is one.
     pub(super) fn live_id(&self, app: Id) -> Option<u64> {
         self.lock().get(&app)?.live.as_ref().map(|live| live.id)
+    }
+
+    /// Asks every live connection to read again what its worker is told.
+    pub(super) fn look_all(&self) {
+        for slot in self.lock().values() {
+            if let Some(live) = &slot.live {
+                let _ = live.commands.send(Command::Look);
+            }
+        }
     }
 
     /// Asks every live connection to close with `code`.

@@ -198,6 +198,8 @@ mod tests {
             breaker_threshold: 5,
             breaker_pause: Duration::from_secs(60),
             breaker_longest: Duration::from_secs(600),
+            message_rate: 30,
+            message_window: Duration::from_secs(60),
         }
     }
 

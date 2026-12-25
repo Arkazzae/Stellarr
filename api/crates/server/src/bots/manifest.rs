@@ -23,10 +23,13 @@ use crate::encoding::hex_upper;
 pub const MAX_BYTES: usize = 64 * 1024;
 /// The one protocol version this instance speaks.
 pub const PROTOCOL: u64 = 1;
+/// The permission that delivers commands; a manifest that declares any asks
+/// for it, and one that asks for it declares some.
+pub const RESPOND: &str = "commands.respond";
 /// What a manifest may ask for; `permissionNames` in `sdk/dev/bot-manifest.js`
-/// accepts the same.
-pub const PERMISSIONS: [&str; 1] = ["commands.respond"];
-/// At most this many commands, and at least one.
+/// accepts the same. The second is for messages the bot sends on its own.
+pub const PERMISSIONS: [&str; 2] = [RESPOND, super::sends::PERMISSION];
+/// At most this many commands.
 pub const MAX_COMMANDS: usize = 32;
 /// At most this many options to a command.
 pub const MAX_OPTIONS: usize = 8;
@@ -68,6 +71,13 @@ pub struct BotManifest {
     pub author: BotAuthor,
     pub permissions: Vec<String>,
     pub commands: Vec<BotCommand>,
+}
+
+impl BotManifest {
+    /// Whether the manifest asks for the permission.
+    pub fn may(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|asked| asked == permission)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -204,17 +214,27 @@ pub fn parse(bytes: &[u8]) -> Result<BotManifest, ManifestError> {
             }
         }
     }
-    // A manifest declares commands, and this capability is what delivers them.
-    if !permissions.iter().any(|p| p == "commands.respond") {
-        return Err(ManifestError::at("permissions", "must contain commands.respond"));
+    if permissions.is_empty() {
+        return Err(ManifestError::at(
+            "permissions",
+            format!("must list at least one of {}", PERMISSIONS.join(", ")),
+        ));
     }
     if permissions.iter().collect::<HashSet<_>>().len() != permissions.len() {
         return Err(ManifestError::at("permissions", "must not list a permission twice"));
     }
-    if !(1..=MAX_COMMANDS).contains(&raw.commands.len()) {
+    // This permission is what delivers commands, so neither is without the other.
+    if permissions.iter().any(|p| p == RESPOND) {
+        if !(1..=MAX_COMMANDS).contains(&raw.commands.len()) {
+            return Err(ManifestError::at(
+                "commands",
+                format!("between 1 and {MAX_COMMANDS} commands, found {}", raw.commands.len()),
+            ));
+        }
+    } else if !raw.commands.is_empty() {
         return Err(ManifestError::at(
-            "commands",
-            format!("between 1 and {MAX_COMMANDS} commands, found {}", raw.commands.len()),
+            "permissions",
+            format!("must contain {RESPOND} when there are commands"),
         ));
     }
     let mut commands = Vec::with_capacity(raw.commands.len());
@@ -391,7 +411,15 @@ mod tests {
         named(with(&|v| v["description"] = "é".repeat(121).into()), "description: must be at most 240");
         named(with(&|v| v["name"] = "a\u{7}".into()), "name: must not contain a control character");
         named(with(&|v| v["permissions"] = ["x"].into()), "permissions[0]: unsupported permission");
-        named(with(&|v| v["permissions"] = Value::Array(vec![])), "permissions: must contain commands.respond");
+        named(
+            with(&|v| v["permissions"] = Value::Array(vec![])),
+            "permissions: must list at least one of commands.respond, messages.send",
+        );
+        named(
+            with(&|v| v["permissions"] = ["messages.send"].into()),
+            "permissions: must contain commands.respond when there are commands",
+        );
+        named(with(&|v| v["commands"] = Value::Array(vec![])), "commands: between 1 and 32 commands, found 0");
         named(
             with(&|v| v["permissions"] = ["commands.respond", "commands.respond"].into()),
             "permissions: must not list a permission twice",

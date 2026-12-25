@@ -218,6 +218,27 @@ pub fn held_on(db: &Connection, server: Id) -> rusqlite::Result<Vec<Held>> {
     .collect()
 }
 
+/// Every installation of the application, on every server.
+pub fn held_of(db: &Connection, app: Id) -> rusqlite::Result<Vec<Held>> {
+    db.prepare(&format!(
+        "SELECT {HELD_COLUMNS} FROM \"BotInstallations\" WHERE \"AppId\" = ?1"
+    ))?
+    .query_map([app], held_from)?
+    .collect()
+}
+
+/// One installation of the application, by its id.
+pub fn held_by_id(db: &Connection, app: Id, id: Id) -> rusqlite::Result<Option<Held>> {
+    db.query_row(
+        &format!(
+            "SELECT {HELD_COLUMNS} FROM \"BotInstallations\" WHERE \"Id\" = ?1 AND \"AppId\" = ?2"
+        ),
+        params![id, app],
+        held_from,
+    )
+    .optional()
+}
+
 /// Every installation of every server.
 pub fn held_everywhere(db: &Connection) -> rusqlite::Result<Vec<Held>> {
     db.prepare(&format!("SELECT {HELD_COLUMNS} FROM \"BotInstallations\""))?
@@ -225,16 +246,96 @@ pub fn held_everywhere(db: &Connection) -> rusqlite::Result<Vec<Held>> {
         .collect()
 }
 
+/// The two lists of channels a server's owner keeps for an installation.
+/// Neither gives the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Where its commands can be invoked and answered.
+    Commands,
+    /// Where it may post on its own (`sends`).
+    Messages,
+}
+
+impl Purpose {
+    fn table(self) -> &'static str {
+        match self {
+            Purpose::Commands => "BotInstallationChannels",
+            Purpose::Messages => "BotInstallationMessageChannels",
+        }
+    }
+}
+
+/// The channels an installation has for `purpose`, in the order the server
+/// lists them.
+pub fn channels_for(
+    db: &Connection,
+    installation: Id,
+    purpose: Purpose,
+) -> rusqlite::Result<Vec<Id>> {
+    db.prepare(&format!(
+        "SELECT g.\"ChannelId\" FROM \"{}\" g
+         LEFT JOIN \"Channels\" c ON c.\"Id\" = g.\"ChannelId\"
+         WHERE g.\"InstallationId\" = ?1 ORDER BY c.\"Position\", g.\"ChannelId\"",
+        purpose.table()
+    ))?
+    .query_map([installation], |row| row.get(0))?
+    .collect()
+}
+
 /// The channels an installation may answer in, in the order the server lists
 /// them.
 pub fn channels(db: &Connection, installation: Id) -> rusqlite::Result<Vec<Id>> {
-    db.prepare(
-        "SELECT g.\"ChannelId\" FROM \"BotInstallationChannels\" g
-         LEFT JOIN \"Channels\" c ON c.\"Id\" = g.\"ChannelId\"
-         WHERE g.\"InstallationId\" = ?1 ORDER BY c.\"Position\", g.\"ChannelId\"",
-    )?
-    .query_map([installation], |row| row.get(0))?
-    .collect()
+    channels_for(db, installation, Purpose::Commands)
+}
+
+/// The channels an installation may post in on its own, whether or not its
+/// revision still lets it.
+pub fn message_channels(db: &Connection, installation: Id) -> rusqlite::Result<Vec<Id>> {
+    channels_for(db, installation, Purpose::Messages)
+}
+
+pub fn add_channel(
+    db: &Connection,
+    installation: Id,
+    purpose: Purpose,
+    channel: Id,
+) -> rusqlite::Result<()> {
+    db.execute(
+        &format!(
+            "INSERT INTO \"{}\" (\"InstallationId\", \"ChannelId\") VALUES (?1, ?2)",
+            purpose.table()
+        ),
+        params![installation, channel],
+    )?;
+    Ok(())
+}
+
+pub fn remove_channel(
+    db: &Connection,
+    installation: Id,
+    purpose: Purpose,
+    channel: Id,
+) -> rusqlite::Result<()> {
+    db.execute(
+        &format!(
+            "DELETE FROM \"{}\" WHERE \"InstallationId\" = ?1 AND \"ChannelId\" = ?2",
+            purpose.table()
+        ),
+        params![installation, channel],
+    )?;
+    Ok(())
+}
+
+/// Whether `hash` is still the application's credential and the application is
+/// enabled: what a connection that was let in with it asks again before it
+/// changes anything.
+pub fn credential_stands(db: &Connection, app: Id, hash: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM \"BotApps\"
+         WHERE \"Id\" = ?1 AND \"CredentialHash\" = ?2 AND \"IsEnabled\" = 1)",
+        params![app, hash],
+        |row| row.get(0),
+    )
 }
 
 /// When the first revision newer than `pinned` was approved: the moment the

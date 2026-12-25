@@ -269,8 +269,9 @@ async fn a_new_database_has_the_schema_and_both_one_time_steps() {
     // findings of the activity update checks, the webhook and bot tables, and
     // the shared storage of activities, its files and their uploads under way,
     // and an account's own scope of it, with their triggers, and the table of
-    // the GIF provider with the index of its key.
-    assert_eq!(objects, 427);
+    // the GIF provider with the index of its key, and the channels bots may
+    // post in with the keys of what they posted.
+    assert_eq!(objects, 433);
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);
     assert!(search);
 }
@@ -428,6 +429,44 @@ fn a_database_from_before_the_switch_for_kept_files_gets_it_and_its_activities_k
             .unwrap(),
         1
     );
+}
+
+#[test]
+fn a_database_from_before_bots_could_post_keeps_its_installations_and_lets_none_of_them_post() {
+    /// How many steps there were before the one that adds the tables; see
+    /// above.
+    const BEFORE: i64 = 26;
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER \"Channels_BotInstallationMessageChannels_AfterDelete\";
+         DROP TABLE \"BotInstallationMessageChannels\";
+         DROP TABLE \"BotMessageKeys\";",
+    )
+    .unwrap();
+    let (server, channel, _, author) = webhook_world(&db);
+    add_app(&db, "app-1", "dice", Some("hash")).unwrap();
+    add_installation(&db, "inst-1", &server, "app-1", &author).unwrap();
+    db.execute(
+        "INSERT INTO \"BotInstallationChannels\" (\"InstallationId\", \"ChannelId\") VALUES ('inst-1', ?1)",
+        [&channel],
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", BEFORE).unwrap();
+
+    drop(Database::open(&settings).unwrap());
+    let count = |table: &str| -> i64 {
+        db.query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(count("BotInstallations"), 1);
+    assert_eq!(count("BotInstallationChannels"), 1);
+    assert_eq!(count("BotInstallationMessageChannels"), 0);
+    assert_eq!(count("BotMessageKeys"), 0);
 }
 
 #[test]
@@ -1189,12 +1228,29 @@ fn deleting_things_takes_the_bot_rows_that_belong_to_them_and_leaves_the_rest() 
     add_installation(&db, "inst-2", &server, "app-2", &author).unwrap();
     select("inst-1", &[&channel, "channel-2"]);
     select("inst-2", &[&channel]);
+    let may_post = |installation: &str, id: &str| {
+        db.execute(
+            "INSERT INTO \"BotInstallationMessageChannels\" (\"InstallationId\", \"ChannelId\") VALUES (?1, ?2)",
+            [installation, id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO \"BotMessageKeys\" (\"InstallationId\", \"Key\", \"ChannelId\", \"TextDigest\", \"MessageId\", \"CreatedAt\")
+             VALUES (?1, ?2, ?2, 'd', 'm', ?3)",
+            params![installation, id, Timestamp::now()],
+        )
+        .unwrap();
+    };
+    may_post("inst-1", &channel);
+    may_post("inst-1", "channel-2");
 
     // A channel takes its own rows only.
     db.execute("DELETE FROM \"Channels\" WHERE \"Id\" = ?1", [&channel])
         .unwrap();
     assert_eq!(channels("inst-1"), ["channel-2"]);
     assert!(channels("inst-2").is_empty());
+    assert_eq!(count("BotInstallationMessageChannels"), 1);
+    assert_eq!(count("BotMessageKeys"), 2, "a key outlives the channel");
     assert_eq!(count("BotInstallations"), 2);
 
     // An installation goes and leaves its interactions.
@@ -1206,6 +1262,8 @@ fn deleting_things_takes_the_bot_rows_that_belong_to_them_and_leaves_the_rest() 
     .unwrap();
     assert_eq!(count("BotInteractions"), 1);
     assert_eq!(count("BotInstallationChannels"), 0);
+    assert_eq!(count("BotInstallationMessageChannels"), 0);
+    assert_eq!(count("BotMessageKeys"), 0);
 
     // An application takes its revisions and installations.
     db.execute("DELETE FROM \"BotApps\" WHERE \"Id\" = 'app-2'", [])

@@ -296,6 +296,7 @@ pub(super) async fn delete(
         })
         .await?;
     listing::gone(state.events(), people, served);
+    crate::bots::hooks::places_gone(&state);
     // Whoever sat in one of its voice rooms is taken out of it.
     crate::voice::unseat(&state, served, Some(rooms))
         .await

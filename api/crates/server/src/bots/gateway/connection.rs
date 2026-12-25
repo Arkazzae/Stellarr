@@ -22,7 +22,8 @@ use super::{
     WRITE_TIMEOUT,
 };
 use crate::bots::replies;
-use crate::database::DbError;
+use crate::bots::sends::{self, Destinations, DestinationsChanged};
+use crate::http::ApiError;
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 
@@ -118,9 +119,13 @@ enum Ending {
 struct Connection {
     state: AppState,
     app: Id,
+    /// The hash of the credential the connection was let in with.
+    hash: String,
     writer: Writer,
     last_sent: Instant,
+    /// What the worker was last told.
     revisions: Revisions,
+    destinations: Destinations,
 }
 
 impl Connection {
@@ -142,28 +147,50 @@ impl Connection {
         written
     }
 
-    /// Reads the revisions again and says so when they are not what the
-    /// worker was last told.
-    async fn tell_revisions(&mut self) -> bool {
+    async fn write_destinations(&mut self, frames: &[DestinationsChanged]) -> bool {
+        for frame in frames {
+            if !self.write(frame).await {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Reads the revisions and the destinations again and says so when either
+    /// is not what the worker was last told.
+    async fn tell_changes(&mut self) -> bool {
         let app = self.app;
         let fresh = self
             .state
             .database()
-            .read(move |db| -> Result<_, DbError> { Ok(lookup::revisions(db, app)?) })
+            .read(move |db| -> Result<_, ApiError> {
+                let destinations = sends::destinations(db, app, Timestamp::now())?;
+                Ok(lookup::revisions(db, app)?.map(|revisions| (revisions, destinations)))
+            })
             .await;
-        match fresh {
-            Ok(Some(revisions)) if revisions != self.revisions => {
-                let sent = self
-                    .write(&RevisionsChanged {
-                        kind: "revisions.changed",
-                        revisions: &revisions,
-                    })
-                    .await;
-                self.revisions = revisions;
-                sent
+        let (revisions, destinations) = match fresh {
+            Ok(Some(fresh)) => fresh,
+            Ok(None) => return true,
+            Err(error) => {
+                tracing::warn!("what a bot's worker is told could not be read: {error:?}");
+                return true;
             }
-            _ => true,
+        };
+        if revisions != self.revisions {
+            let sent = self
+                .write(&RevisionsChanged {
+                    kind: "revisions.changed",
+                    revisions: &revisions,
+                })
+                .await;
+            self.revisions = revisions;
+            if !sent {
+                return false;
+            }
         }
+        let news = sends::news(&self.destinations, &destinations);
+        self.destinations = destinations;
+        self.write_destinations(&news).await
     }
 
     async fn on_message(&mut self, bytes: &[u8]) -> Option<Ending> {
@@ -172,6 +199,13 @@ impl Connection {
             Ok(Incoming::Reply(frame)) => replies::on_reply(&self.state, self.app, frame).await,
             Ok(Incoming::Decline(frame)) => {
                 replies::on_decline(&self.state, self.app, frame).await
+            }
+            Ok(Incoming::Send(fields)) => {
+                let answer = sends::on_send(&self.state, self.app, &self.hash, &fields).await;
+                return match answer {
+                    Some(answer) if !self.write(&answer).await => Some(Ending::Gone),
+                    _ => None,
+                };
             }
             Err(Unreadable::Envelope) => {
                 return Some(Ending::Close(
@@ -228,7 +262,7 @@ pub(super) async fn serve(
         let now = Timestamp::now();
         state
             .database()
-            .write(move |tx| -> Result<_, DbError> {
+            .write(move |tx| -> Result<_, ApiError> {
                 let standing = lookup::settle(tx, app, &hash, now)?;
                 if standing != Standing::Good {
                     return Ok((standing, None));
@@ -236,20 +270,21 @@ pub(super) async fn serve(
                 let Some(revisions) = lookup::revisions(tx, app)? else {
                     return Ok((Standing::Void, None));
                 };
-                Ok((standing, Some((revisions, lookup::grace_days(tx)?))))
+                let destinations = sends::destinations(tx, app, now)?;
+                Ok((standing, Some((revisions, destinations, lookup::grace_days(tx)?))))
             })
             .await
     };
-    let (revisions, grace_days) = match settled {
+    let (revisions, destinations, grace_days) = match settled {
         // Rotated or disabled between the lookup and now: the change had no
         // connection to close yet.
         Ok((Standing::Void, _) | (Standing::Good, None)) => {
             return refuse(sender, receiver, UNAUTHORIZED, "unauthorized").await;
         }
         Ok((Standing::Disabled, _)) => return refuse(sender, receiver, DISABLED, "disabled").await,
-        Ok((Standing::Good, Some((revisions, days)))) => (revisions, days),
+        Ok((Standing::Good, Some(found))) => found,
         Err(error) => {
-            tracing::warn!("a bot connection could not be settled: {error}");
+            tracing::warn!("a bot connection could not be settled: {error:?}");
             return refuse(sender, receiver, INTERNAL, "internal error").await;
         }
     };
@@ -263,9 +298,11 @@ pub(super) async fn serve(
     let mut connection = Connection {
         state: state.clone(),
         app,
+        hash,
         writer: sender,
         last_sent: Instant::now(),
         revisions,
+        destinations,
     };
 
     let told = connection.revisions.clone();
@@ -278,9 +315,11 @@ pub(super) async fn serve(
         max_frame_bytes: MAX_FRAME_BYTES,
         revision_grace_days: grace_days,
         revisions: &told,
-        features: [],
+        features: [sends::PERMISSION],
     };
-    let mut ending = if connection.write(&ready).await {
+    let whole = sends::whole(&connection.destinations);
+    let greeted = connection.write(&ready).await && connection.write_destinations(&whole).await;
+    let mut ending = if greeted {
         None
     } else {
         Some(Ending::Gone)
@@ -299,8 +338,8 @@ pub(super) async fn serve(
                     Some(Command::Frame(text)) => {
                         (!connection.write_text(text.as_bytes()).await).then_some(Ending::Gone)
                     }
-                    Some(Command::Revisions) => {
-                        (!connection.tell_revisions().await).then_some(Ending::Gone)
+                    Some(Command::Look) => {
+                        (!connection.tell_changes().await).then_some(Ending::Gone)
                     }
                     Some(Command::Close(code, reason)) => Some(Ending::Close(code, reason)),
                     None => Some(Ending::Close(INTERNAL, "internal error")),

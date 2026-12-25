@@ -4651,6 +4651,8 @@
     "AuditBotRemoved": "removed the bot {name} ({slug}) and its installations",
     "BotChannelsInvalid": "Every selected channel must be a text channel of this server.",
     "BotChannelsRequired": "Select at least one text channel of this server to install the bot.",
+    "BotChannelsUnused": "This bot does not ask for what these channels are for, so it gets none.",
+    "BotMessageChannelsTooMany": "Select at most {max} channels the bot may post in.",
     "BotInstalledElsewhere": "This bot is already installed on this server with other channels. Change its channels instead.",
     "BotUnavailable": "This bot cannot be installed now: it is disabled or its worker has not connected yet.",
     "BotVersionMoved": "Version {version} is the current one now, not the version you were shown. Review it again.",

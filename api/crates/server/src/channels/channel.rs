@@ -417,6 +417,7 @@ pub async fn delete(
         Answer::Refused(refusal) => Err(refusal.into_error(&messages)?),
         Answer::Done(told) => {
             access_changed::announce(state.events(), server, told);
+            crate::bots::hooks::places_gone(&state);
             // Whoever sat in the channel is taken out of it, now that it is gone.
             crate::voice::unseat(&state, server, Some(vec![channel_id]))
                 .await

@@ -25,6 +25,9 @@
 //! caller who missed `CommandFinished` reads the end, `timeouts` the worker
 //! `bot-interactions` that ends what nobody answered, and `breaker` what the
 //! instance does about a worker that answers nothing.
+//!
+//! `sends` is what a bot posts on its own, in the channels its server's owner
+//! chose for that, and how its worker is told which those are.
 
 mod arguments;
 mod breaker;
@@ -44,6 +47,7 @@ pub mod manifest;
 mod outcome;
 pub mod replies;
 pub mod revisions;
+pub mod sends;
 mod store;
 pub mod timeouts;
 
