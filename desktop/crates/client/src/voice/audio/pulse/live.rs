@@ -98,7 +98,11 @@ impl Drop for Made {
     }
 }
 fn make_default(speaker: &str) {
-    pactl(&["set-default-sink", speaker]);
+    // PipeWire answers before its session manager is up, and until then it
+    // refuses to change the default.
+    wait("a server that sets the default", || {
+        tool(&["pactl", "set-default-sink", speaker]).is_ok()
+    });
     wait("the default", || pactl(&["get-default-sink"]) == speaker);
 }
 
