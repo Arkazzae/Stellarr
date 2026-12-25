@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { BotApp, BotEntry, BotInstallation, BotPending, BotsPort } from "@/ports";
+import { ANSWERS, type BotApp, type BotEntry, type BotInstallation, type BotPending, type BotsPort } from "@/ports";
 
 /** The text channels of the server the bot tests are about. */
 export const BOT_CHANNELS = [
@@ -21,6 +21,7 @@ export function botApp(overrides: Partial<BotApp> = {}): BotApp {
     version: "1.0.0",
     online: true,
     enabled: true,
+    permissions: [ANSWERS],
     commands: [
       {
         name: "roll",
@@ -40,7 +41,9 @@ export function availableBot(overrides: Partial<BotApp> = {}): BotEntry {
 export function installation(overrides: Partial<BotInstallation> = {}): BotInstallation {
   return {
     id: "n-1",
+    permissions: [ANSWERS],
     channelIds: ["c-games"],
+    messageChannelIds: [],
     version: "1.0.0",
     operator: DICE_CLUB,
     state: "active",
@@ -53,7 +56,7 @@ export function installation(overrides: Partial<BotInstallation> = {}): BotInsta
 export function pending(overrides: Partial<BotPending> = {}): BotPending {
   return {
     version: "1.1.0",
-    difference: { kind: "consent", changes: [{ what: "command.added", command: "coin", option: null }] },
+    difference: { kind: "consent", changes: [{ what: "command.added", command: "coin", option: null, permission: null }] },
     expiresAt: "2026-12-20T12:00:00Z",
     ...overrides,
   };

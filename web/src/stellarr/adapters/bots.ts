@@ -8,8 +8,8 @@ import type { BotsPort } from "@/ports";
 export function createBotsAdapter(api: BotApiClient): BotsPort {
   return {
     list: () => api.listBots(),
-    install: (appId, channelIds) => api.installBot(appId, channelIds),
-    setChannels: (appId, channelIds) => api.setBotChannels(appId, channelIds),
+    install: (appId, channels) => api.installBot(appId, channels),
+    setChannels: (appId, channels) => api.setBotChannels(appId, channels),
     accept: (appId, acceptance) => api.acceptBot(appId, acceptance),
     uninstall: (appId) => api.uninstallBot(appId),
   };

@@ -109,6 +109,7 @@ const FIELD_LABEL: Record<string, MessageKey> = {
   glyph: "srv.audit.f.glyph",
   trim: "srv.audit.f.trim",
   channels: "srv.audit.f.channels",
+  messageChannels: "srv.audit.f.messageChannels",
   version: "srv.audit.f.version",
   operator: "srv.audit.f.operator",
 };

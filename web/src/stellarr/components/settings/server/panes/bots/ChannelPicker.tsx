@@ -1,6 +1,8 @@
 import { useLanguage } from "@/state/hooks";
 
 export interface ChannelPickerProps {
+  /** What the channels are chosen for. */
+  label: string;
   /** The server's text channels. */
   channels: readonly { id: string; name: string }[];
   selected: ReadonlySet<string>;
@@ -8,14 +10,14 @@ export interface ChannelPickerProps {
   disabled?: boolean;
 }
 
-/** Which text channels a bot may answer in: one checkbox for each, none ticked until the owner ticks it. */
-export function ChannelPicker({ channels, selected, onChange, disabled = false }: ChannelPickerProps) {
+/** Which text channels a bot may do one thing in: one checkbox for each, none ticked until the owner ticks it. */
+export function ChannelPicker({ label, channels, selected, onChange, disabled = false }: ChannelPickerProps) {
   const { t } = useLanguage();
 
   if (channels.length === 0) return <p className="set-note">{t("srv.bots.noChannels")}</p>;
 
   return (
-    <div role="group" aria-label={t("srv.bots.channels")}>
+    <div role="group" aria-label={label}>
       {channels.map((channel) => (
         <label className="sec-row" key={channel.id}>
           <input

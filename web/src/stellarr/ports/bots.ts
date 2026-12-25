@@ -50,12 +50,18 @@ export interface BotChange {
   command: string | null;
   /** The option it is about, when it is about one. */
   option: string | null;
+  /** The permission it is about, when it is about one. */
+  permission: string | null;
 }
 
 export interface BotDifference {
   kind: BotDifferenceKind;
   changes: BotChange[];
 }
+
+/** The permission to answer commands, and the one to post messages nobody asked for. */
+export const ANSWERS = "commands.respond";
+export const POSTS = "messages.send";
 
 /** An admitted bot as its current revision describes it. */
 export interface BotApp {
@@ -74,6 +80,8 @@ export interface BotApp {
    * is enabled again.
    */
   enabled: boolean;
+  /** What the bot asks for: `ANSWERS`, `POSTS`, or both. */
+  permissions: string[];
   commands: ManifestCommand[];
 }
 
@@ -93,7 +101,12 @@ export interface BotPending {
 
 export interface BotInstallation {
   id: string;
+  /** What the bot may do here now, of what its owner accepted. */
+  permissions: string[];
+  /** Where its commands work. */
   channelIds: string[];
+  /** Where it may post messages of its own. */
+  messageChannelIds: string[];
   /** The revision the owner accepted. */
   version: string;
   /** The operator the owner accepted. */
@@ -105,6 +118,12 @@ export interface BotInstallation {
 export interface BotEntry {
   app: BotApp;
   installation: BotInstallation | null;
+}
+
+/** The channels an owner chooses, apart for each thing a bot may do in them. A list that is left out is not touched. */
+export interface BotChannels {
+  channelIds?: readonly string[];
+  messageChannelIds?: readonly string[];
 }
 
 /** What an owner accepts: the revision and/or the operator they were shown. */
@@ -141,10 +160,10 @@ export class BotRefusedError extends Error {
 export interface BotsPort {
   /** What this server can install and what it has installed; the owner's alone. */
   list(): Promise<BotEntry[]>;
-  /** Installs for the channels chosen (at least one); asks for a fresh second step. */
-  install(appId: string, channelIds: readonly string[]): Promise<BotEntry>;
-  /** Replaces the channels; none is allowed. */
-  setChannels(appId: string, channelIds: readonly string[]): Promise<BotEntry>;
+  /** Installs for the channels chosen (at least one of either kind); asks for a fresh second step. */
+  install(appId: string, channels: BotChannels): Promise<BotEntry>;
+  /** Replaces the channels of the kinds given; none is allowed. */
+  setChannels(appId: string, channels: BotChannels): Promise<BotEntry>;
   /** Accepts the revision and/or the operator that were shown; asks for a fresh second step. */
   accept(appId: string, acceptance: BotAcceptance): Promise<BotEntry>;
   uninstall(appId: string): Promise<void>;

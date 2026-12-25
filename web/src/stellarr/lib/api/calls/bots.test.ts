@@ -25,9 +25,19 @@ const ENTRY = {
     version: "1.0.0",
     online: true,
     enabled: true,
+    permissions: ["commands.respond", "messages.send"],
     commands: [],
   },
-  installation: { id: "n1", channelIds: ["c1"], version: "1.0.0", operator: PARTY, state: "active", pending: null },
+  installation: {
+    id: "n1",
+    permissions: ["commands.respond", "messages.send"],
+    channelIds: ["c1"],
+    messageChannelIds: ["c2"],
+    version: "1.0.0",
+    operator: PARTY,
+    state: "active",
+    pending: null,
+  },
 };
 
 const problem = (status: number, body: unknown) =>
@@ -44,7 +54,7 @@ describe("the bot routes", () => {
     },
     {
       name: "an install with the channels chosen",
-      run: () => calls.installBot("a1", ["c1", "c2"]),
+      run: () => calls.installBot("a1", { channelIds: ["c1", "c2"] }),
       method: "POST",
       url: "/api/admin/bots/a1/install",
       body: { channelIds: ["c1", "c2"] },
@@ -52,10 +62,26 @@ describe("the bot routes", () => {
     },
     {
       name: "an edit of the channels, with none allowed",
-      run: () => calls.setBotChannels("a1", []),
+      run: () => calls.setBotChannels("a1", { channelIds: [] }),
       method: "PUT",
       url: "/api/admin/bots/a1/channels",
       body: { channelIds: [] },
+      answer: ENTRY,
+    },
+    {
+      name: "an install for messages of the bot's own alone",
+      run: () => calls.installBot("a1", { messageChannelIds: ["c2"] }),
+      method: "POST",
+      url: "/api/admin/bots/a1/install",
+      body: { messageChannelIds: ["c2"] },
+      answer: ENTRY,
+    },
+    {
+      name: "an edit of the channels it posts in, which leaves the others out",
+      run: () => calls.setBotChannels("a1", { messageChannelIds: ["c2"] }),
+      method: "PUT",
+      url: "/api/admin/bots/a1/channels",
+      body: { messageChannelIds: ["c2"] },
       answer: ENTRY,
     },
     {
@@ -99,7 +125,7 @@ describe("the bot routes", () => {
   it("reads what an install answers", async () => {
     fetchMock.mockResolvedValue(jsonResponse(ENTRY));
 
-    await expect(calls.installBot("a1", ["c1"])).resolves.toMatchObject({
+    await expect(calls.installBot("a1", { channelIds: ["c1"] })).resolves.toMatchObject({
       app: { id: "a1" },
       installation: { id: "n1", state: "active" },
     });
@@ -121,7 +147,7 @@ describe("a refused bot change", () => {
     const error = await run().catch((cause: unknown) => cause);
     return error instanceof BotRefusedError ? error.reason : error;
   };
-  const install = () => calls.installBot("a1", ["c1"]);
+  const install = () => calls.installBot("a1", { channelIds: ["c1"] });
   const accept = () => calls.acceptBot("a1", { version: "1.1.0" });
 
   it("names an install of a bot that is not available, and one that is installed with other channels", async () => {
@@ -138,11 +164,15 @@ describe("a refused bot change", () => {
     const body = { errors: { channelIds: ["Choose at least one text channel"] } };
 
     expect(await reasonOf(problem(400, body), install)).toBe("channels");
-    expect(await reasonOf(problem(400, body), () => calls.setBotChannels("a1", ["nope"]))).toBe("channels");
+    expect(await reasonOf(problem(400, body), () => calls.setBotChannels("a1", { channelIds: ["nope"] }))).toBe("channels");
+    const posting = { errors: { messageChannelIds: ["Choose text channels of this server"] } };
+    expect(await reasonOf(problem(400, posting), () => calls.setBotChannels("a1", { messageChannelIds: ["nope"] }))).toBe(
+      "channels",
+    );
   });
 
   it("names a bot that is gone, from an edit, an accept and an uninstall", async () => {
-    expect(await reasonOf(problem(404, {}), () => calls.setBotChannels("a1", []))).toBe("gone");
+    expect(await reasonOf(problem(404, {}), () => calls.setBotChannels("a1", { channelIds: [] }))).toBe("gone");
     expect(await reasonOf(problem(404, {}), accept)).toBe("gone");
     expect(await reasonOf(problem(404, {}), () => calls.uninstallBot("a1"))).toBe("gone");
   });
@@ -187,7 +217,7 @@ describe("the bots port of the runtime", () => {
       realtime: new FakeRealtimeClient(),
       bots: {
         listBots: async () => [],
-        installBot: async () => ({ app: { ...ENTRY.app, author: PARTY, operator: PARTY, commands: [] }, installation: null }),
+        installBot: async () => ({ app: ENTRY.app, installation: null }),
         setBotChannels: async () => {
           throw new Error("unused");
         },

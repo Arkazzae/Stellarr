@@ -258,7 +258,7 @@ export function ServerSettingsDialog({ open, initialPane, data, reload }: Server
               onShow: bots.load,
               // Refused for want of a fresh second step, the page offers to confirm it
               // and nothing changed: the pane hears that as no answer.
-              onInstall: (appId, channelIds) => withFreshSecondStep(() => bots.install(appId, channelIds), t),
+              onInstall: (appId, channels) => withFreshSecondStep(() => bots.install(appId, channels), t),
               onChannels: bots.setChannels,
               onAccept: (appId, acceptance) => withFreshSecondStep(() => bots.accept(appId, acceptance), t),
               onUninstall: bots.uninstall,

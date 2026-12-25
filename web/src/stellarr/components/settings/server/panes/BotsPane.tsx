@@ -4,7 +4,7 @@ import { Button } from "@stellarr/ui";
 import { useConfirm } from "@/components/primitives/ConfirmDialog";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import type { MessageKey } from "@/i18n";
-import { BotRefusedError, type BotAcceptance, type BotEntry } from "@/ports";
+import { BotRefusedError, type BotAcceptance, type BotChannels, type BotEntry } from "@/ports";
 import { useLanguage } from "@/state/hooks";
 
 import { BotInstallReview } from "./bots/BotInstallReview";
@@ -16,13 +16,13 @@ export interface BotsPaneProps {
   entries: readonly BotEntry[] | null;
   /** The first read failed, so there is no list. */
   failed: boolean;
-  /** The server's text channels, which a bot can answer in. */
+  /** The server's text channels, which are the ones a bot can work in. */
   channels: readonly { id: string; name: string }[];
   /** Reads the list. Asked once when the pane opens, and again to retry. */
   onShow: () => void;
   /** Resolves to nothing when the person was sent to confirm a second step instead. */
-  onInstall: (appId: string, channelIds: string[]) => Promise<BotEntry | undefined>;
-  onChannels: (appId: string, channelIds: string[]) => Promise<BotEntry>;
+  onInstall: (appId: string, channels: BotChannels) => Promise<BotEntry | undefined>;
+  onChannels: (appId: string, channels: BotChannels) => Promise<BotEntry>;
   /** Resolves to nothing when the person was sent to confirm a second step instead. */
   onAccept: (appId: string, acceptance: BotAcceptance) => Promise<BotEntry | undefined>;
   onUninstall: (appId: string) => Promise<void>;
@@ -78,17 +78,17 @@ export function BotsPane({ entries, failed, channels, onShow, onInstall, onChann
     }
   };
 
-  const install = (entry: BotEntry, channelIds: string[]) =>
+  const install = (entry: BotEntry, chosen: BotChannels) =>
     act(async () => {
-      const made = await onInstall(entry.app.id, channelIds);
+      const made = await onInstall(entry.app.id, chosen);
       if (made === undefined) return;
       setView({ kind: "list" });
       setNotice({ key: "srv.bots.done.installed", values: { name: isolate(entry.app.name) }, error: false });
     });
 
-  const saveChannels = (entry: BotEntry, channelIds: string[]) =>
+  const saveChannels = (entry: BotEntry, chosen: BotChannels) =>
     act(async () => {
-      await onChannels(entry.app.id, channelIds);
+      await onChannels(entry.app.id, chosen);
       setNotice({ key: "srv.bots.done.channels", values: { name: isolate(entry.app.name) }, error: false });
     });
 
@@ -130,7 +130,7 @@ export function BotsPane({ entries, failed, channels, onShow, onInstall, onChann
           app={current.app}
           channels={channels}
           busy={busy}
-          onInstall={(channelIds) => void install(current, channelIds)}
+          onInstall={(chosen) => void install(current, chosen)}
           onCancel={() => setView({ kind: "list" })}
         />
       </>
@@ -143,11 +143,10 @@ export function BotsPane({ entries, failed, channels, onShow, onInstall, onChann
       <>
         {feedback}
         <BotManage
-          key={installed.installation.channelIds.join(",")}
           entry={installed}
           channels={channels}
           busy={busy}
-          onChannels={(channelIds) => void saveChannels(current, channelIds)}
+          onChannels={(chosen) => void saveChannels(current, chosen)}
           onAccept={(acceptance) => void accept(current, acceptance)}
           onUninstall={() => void uninstall(current)}
           onBack={() => {

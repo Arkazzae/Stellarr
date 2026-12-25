@@ -590,7 +590,7 @@ fn what_a_bot_s_card_says_is_selected_like_a_status() {
     clicks(&mut scene, word, 2);
     assert_eq!(copied(&mut scene).as_deref(), Some("komendy"));
     clicks(&mut scene, word, 3);
-    let note = "Odpowiada na komendy. Nie jest członkiem serwera.\n\n";
+    let note = "Program, który odpowiada na komendy albo publikuje wiadomości. Nie jest członkiem serwera.\n\n";
     assert_eq!(copied(&mut scene).as_deref(), Some(note));
 }
 
@@ -636,7 +636,7 @@ fn ctrl_a_beside_a_card_s_field_takes_the_messages_and_its_words() {
     };
     let anchor = Anchor::Fixed(Rect::new(300, 200, 40, 40));
     scene.show_posted("bot".into(), posted, anchor);
-    let words = "Odpowiada na komendy. Nie jest członkiem serwera.\n\nWczytywanie…";
+    let words = "Program, który odpowiada na komendy albo publikuje wiadomości. Nie jest członkiem serwera.\n\nWczytywanie…";
     assert_eq!(all(&mut scene).as_deref(), Some(words));
 }
 

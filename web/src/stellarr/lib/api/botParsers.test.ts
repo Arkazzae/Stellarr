@@ -16,6 +16,7 @@ const app = (extra: Record<string, unknown> = {}) => ({
   operator: party,
   version: "1.0.0",
   online: true,
+  permissions: ["commands.respond"],
   commands: [
     {
       name: "roll",
@@ -28,7 +29,9 @@ const app = (extra: Record<string, unknown> = {}) => ({
 
 const installation = (extra: Record<string, unknown> = {}) => ({
   id: "n1",
+  permissions: ["commands.respond"],
   channelIds: ["c1"],
+  messageChannelIds: [],
   version: "1.0.0",
   operator: party,
   state: "active",
@@ -50,11 +53,16 @@ describe("a bot of the catalog as the server writes it", () => {
   });
 
   it("reads an installation with its channels, the revision and the operator its owner accepted, and its state", () => {
-    const entry = parseBotEntry({ app: app(), installation: installation({ channelIds: ["c1", "c2"] }) }, "entry");
+    const permissions = ["commands.respond", "messages.send"];
+    const wire = installation({ permissions, channelIds: ["c1", "c2"], messageChannelIds: ["c3"] });
+    const entry = parseBotEntry({ app: app({ permissions }), installation: wire }, "entry");
 
+    expect(entry.app.permissions).toEqual(permissions);
     expect(entry.installation).toEqual({
       id: "n1",
+      permissions,
       channelIds: ["c1", "c2"],
+      messageChannelIds: ["c3"],
       version: "1.0.0",
       operator: party,
       state: "active",
@@ -84,7 +92,10 @@ describe("a bot of the catalog as the server writes it", () => {
     expect(parseBotEntry({ app: app(), installation: wire }, "entry").installation?.pending).toEqual({
       version: "1.1.0",
       expiresAt: "2026-12-20T12:00:00Z",
-      difference: { kind: "consent", changes: [{ what: "option.added", command: "roll", option: "sides" }] },
+      difference: {
+        kind: "consent",
+        changes: [{ what: "option.added", command: "roll", option: "sides", permission: null }],
+      },
     });
   });
 
@@ -93,6 +104,14 @@ describe("a bot of the catalog as the server writes it", () => {
     expect(parseBotEntry({ app: app({ enabled: true }), installation: null }, "entry").app.enabled).toBe(true);
     expect(parseBotEntry({ app: app(), installation: null }, "entry").app.enabled).toBe(true);
     expect(() => parseBotEntry({ app: app({ enabled: "no" }), installation: null }, "entry")).toThrow(ApiError);
+  });
+
+  it("reads a server from before bots could post as one whose bots answer commands and nothing else", () => {
+    const old = { permissions: undefined, messageChannelIds: undefined };
+    const entry = parseBotEntry({ app: app(old), installation: installation(old) }, "entry");
+
+    expect(entry.app.permissions).toEqual(["commands.respond"]);
+    expect(entry.installation).toMatchObject({ permissions: ["commands.respond"], messageChannelIds: [] });
   });
 
   it("refuses an entry with no app, a command with a type it does not know, or an app with no online flag", () => {
@@ -122,7 +141,13 @@ describe("the differences of a revision", () => {
   ])("reads %s", (what) => {
     const difference = parseBotDifference({ kind: "consent", changes: [change(what)] }, "difference");
 
-    expect(difference.changes).toEqual([{ what, command: null, option: null }]);
+    expect(difference.changes).toEqual([{ what, command: null, option: null, permission: null }]);
+  });
+
+  it("reads which permission came or went", () => {
+    const wire = { kind: "consent", changes: [change("permission.added", { permission: "messages.send" })] };
+
+    expect(parseBotDifference(wire, "difference").changes[0]?.permission).toBe("messages.send");
   });
 
   it("tells the three scopes of a description apart by the command and the option it names", () => {
