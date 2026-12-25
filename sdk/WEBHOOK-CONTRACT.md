@@ -17,7 +17,7 @@ A CI job posts "Version 1.4 deployed" to #releases with one HTTPS request. The i
 
 ## 2. Integration-authored messages
 
-A webhook post and a bot reply are both messages that no member wrote. This section defines them once.
+A webhook post, a bot's reply and a message a bot posts of its own accord ([bot contract, section 5](BOT-CONTRACT.md#messages-of-its-own), *Proposed on 2026-12-25*) are all messages that no member wrote. This section defines them once.
 
 **Author row (*Decided*).** `Messages.AuthorId` is a `RESTRICT` foreign key to `Users`, and permissions are evaluated only for enabled members of a server. An integration therefore gets an author row of the kind the Discord import already creates for its placeholders: an account with `Origin` set (`webhook` or `bot`; the only value today is `discord`), disabled, without a password or an address, a member of no server, and found by nobody (a friend request, a conversation, an invitation, a block or an `@mention` answers as for an account that is not there).
 
@@ -26,7 +26,7 @@ A webhook post and a bot reply are both messages that no member wrote. This sect
 - Deleting the webhook or installation deletes the row when it authored nothing. Otherwise the row stays, with its last display name, for as long as a message refers to it. Once its last message is gone, housekeeping deletes the row, on an instance whose automatic cleanup is on (*Implemented*). A reinstall or a new webhook gets a new row.
 - *Alternative:* a real server member with a bot flag, excluded route by route from member lists, mentions, direct messages, roles and moderation. It costs an exclusion in every such route and a test for each.
 
-**Message marker (*Decided*).** The stored message carries an integration marker (kind, and for a bot reply the invoker and command, see the bot contract). Server and client both act on it:
+**Message marker (*Decided*).** The stored message carries an integration marker (kind, and for a bot reply the invoker and command, see the bot contract; a message a bot posts of its own accord has neither). Server and client both act on it:
 
 | Concern | Behaviour |
 | --- | --- |
