@@ -260,10 +260,9 @@ fn a_card_is_one_stop_and_gives_its_page_the_keys() {
     assert!(!c.wants_raw_keys());
     assert_eq!(c.focus.focused, Some(stop));
     c.event(Event::Text("k".into()), 0);
-    // Tab goes from the card to the next one, past the page's own stops.
+    // Tab goes neither into the page nor to the next card.
     c.event(Event::Tab { reverse: false }, 0);
-    let next = c.focus.focused;
-    assert!(matches!(next, Some(Control::Preview(1, k)) if next != Some(stop) && k > 0));
+    assert!(c.focus.focused == Some(stop) && !c.wants_raw_keys());
     // A press gives the page the keys at once; one beside it takes them.
     let (_, stage) = card(&c);
     press(&mut c, stage);

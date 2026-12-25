@@ -111,7 +111,7 @@ impl ChatScene {
     pub(crate) fn note_input(&mut self, e: &Event) {
         match e {
             Event::Down | Event::Secondary => self.rail_keyboard(false),
-            Event::Tab { .. } | Event::Key(_) => self.rail_keyboard(true),
+            Event::Key(_) => self.rail_keyboard(true),
             _ => {}
         }
     }

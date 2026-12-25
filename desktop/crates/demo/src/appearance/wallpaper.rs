@@ -232,7 +232,7 @@ mod tests {
 
         for (key, asked) in [(Key::Escape, false), (Key::Enter, true)] {
             c.looks_action(Knob::Remove);
-            c.event(Event::Tab { reverse: false }, 0);
+            crate::accessibility::read_to_end(&mut c);
             c.event(Event::Key(key), 0);
             let request = picture(&mut c);
             assert_eq!(request == Some(Request::Wallpaper(None)), asked);

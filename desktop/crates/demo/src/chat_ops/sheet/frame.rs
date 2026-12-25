@@ -4,10 +4,10 @@
 use super::typing::words_in;
 use super::*;
 use crate::appearance::rows::{self as set, Words, px, snap};
-use crate::chat_ops::card::{Area, Entry, tabbed, turned};
+use crate::chat_ops::card::{Area, Entry, turned};
 use crate::controls::{Choice, Place, State, Well};
 use crate::dialog::VIEW_IN;
-use crate::editor::{Stretch, paint_grip};
+use crate::editor::{Stretch, paint_grip, tab_field};
 use crate::settings_frame::{
     Danger, Dragged, FINGER, PaneList, PaneTab, SaveBar, Scroller, SettingsShell,
 };
@@ -123,7 +123,7 @@ pub(super) struct Frame {
     pub list: PaneList,
     pub body: Rect,
     pub save: Option<Rect>,
-    /// Targets in tab order; the flag marks those that scroll with the pane.
+    /// Targets in reading order; the flag marks those that scroll with the pane.
     pub targets: Vec<(Rect, Hit, bool)>,
     pub tabs: Vec<(Rect, Pane)>,
     pub paint: Vec<Paint>,
@@ -223,21 +223,14 @@ impl Frame {
             _ => false,
         })
     }
-    /// Where Tab goes from `from`: of a permission's three answers only to the
-    /// one given.
-    fn next(&self, from: Option<&Hit>, reverse: bool) -> Option<&(Rect, Hit, bool)> {
-        let given = |r: Rect| {
-            let is = |p: &Paint| matches!(p, Paint::Segment(at, _, _, true) if *at == r);
-            self.paint.iter().any(is)
-        };
-        let open = |i: usize| {
-            let (r, h, _) = &self.targets[i];
-            let stops = !matches!(h, Hit::Act(Act::Grant(..))) || given(*r);
-            stops && self.reaches(h) && !self.off(*r)
-        };
-        let at = from.and_then(|from| self.targets.iter().position(|(_, h, _)| h == from));
-        let next = tabbed(self.targets.len(), at, reverse, open)?;
-        self.targets.get(next)
+    /// The text field Tab goes to from `from`.
+    fn next(&self, c: &ChatScene, from: Option<&Hit>, reverse: bool) -> Option<&(Rect, Hit, bool)> {
+        let entries = self.paint.iter().filter_map(|p| p.entry(c));
+        let written: Vec<_> = entries.map(|(_, entry)| entry.hit).collect();
+        let open = |(r, h, _): &&(Rect, Hit, bool)| self.reaches(h) && !self.off(*r);
+        let order = self.targets.iter().filter(open).map(|(_, h, _)| h);
+        let next = tab_field(order, |h| written.contains(h), from.as_ref(), reverse)?;
+        self.targets.iter().find(|(_, h, _)| h == next)
     }
     /// The answer an arrow, Home or End gives instead of `from`, one of a
     /// permission's three.
@@ -871,9 +864,6 @@ impl ChatScene {
         if let Some(by) = self.sheet.paged.take() {
             self.page_sheet(by, now_ms);
         }
-        if self.sheet.focus.is_some() {
-            self.sheet.past.clone_from(&self.sheet.focus);
-        }
         self.flush_sheet();
         true
     }
@@ -953,7 +943,7 @@ impl ChatScene {
                 }
             }
             Event::Tab { reverse } => {
-                if let Some((r, h, scrolls)) = f.next(self.sheet.keyed_from(), *reverse) {
+                if let Some((r, h, scrolls)) = f.next(self, self.sheet.focus.as_ref(), *reverse) {
                     self.reach_sheet_stop(&f, *r, h.clone(), *scrolls)
                 }
             }

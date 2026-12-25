@@ -97,8 +97,8 @@ pub(in crate::chat_ops) enum Failure {
 /// What the UI hears of once, in order.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Note {
-    /// The page's focus left past its last stop (true) or its first.
-    Left(bool),
+    /// The page's focus left past its last stop or its first.
+    Left,
     /// The page asks to see the dock a moment.
     Peek,
     /// A download was saved under this name.
@@ -532,7 +532,7 @@ impl Pump {
                 .shared
                 .change(|s| std::mem::replace(&mut s.list, at) != at),
             FromHelper::Bridge { id, body } => self.bridge(engine, id, body),
-            FromHelper::TakeFocus { next } => self.shared.note(Note::Left(next)),
+            FromHelper::TakeFocus { .. } => self.shared.note(Note::Left),
             FromHelper::Downloaded { name, .. } => self.shared.note(Note::Saved(name)),
             FromHelper::PointerLock(on) => self.shared.note(Note::PointerLock(on)),
             FromHelper::Fullscreen(on) => self.shared.note(Note::Fullscreen(on)),

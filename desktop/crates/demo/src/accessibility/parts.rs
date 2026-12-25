@@ -192,8 +192,7 @@ fn the_window_reads_part_by_part_in_the_pages_order() {
     assert!(place(&Target::Shell(History)) < log && log < place(&Target::Shell(Input)));
 }
 
-/// The rail ends with its foot, the call's dock and the account, for a reader
-/// and for Tab alike.
+/// The rail ends with its foot, the call's dock and the account.
 #[test]
 fn the_rails_foot_comes_after_its_channels() {
     use Control::*;
@@ -201,30 +200,12 @@ fn the_rails_foot_comes_after_its_channels() {
     c.activate(Voice(0));
     c.voice_update(stellarr_client::voice::Update::Connected(1));
     c.leave_call_view();
-    let read = |c: &ChatScene| -> Vec<Control> {
-        let tree = Snapshot::new(1., None, Some(c));
-        let shell = tree.items.iter().filter_map(|i| match i.target {
-            Target::Shell(c) if Part::of(c, false) == Part::Rail => Some(c),
-            _ => None,
-        });
-        shell.collect()
-    };
-    let walked = {
-        let (mut all, mut at) = (vec![], c.next(None, false));
-        while let Some(k) = at.filter(|k| !all.contains(k)) {
-            all.push(k);
-            at = c.next(Some(k), false);
-        }
-        all.retain(|&k| Part::of(k, false) == Part::Rail);
-        all
-    };
-    let all = read(&c);
-    for list in [&all, &walked] {
-        let at = |k: Control| list.iter().position(|&c| c == k);
-        let rows = list
-            .iter()
-            .rposition(|k| matches!(k, Channel(_) | Voice(_)));
-        let (hang, account) = (at(Call(crate::shell::Call::Hang)), at(AccountMenu));
-        assert!(rows.is_some() && rows < hang && hang < account, "{list:?}");
-    }
+    let mut list = crate::accessibility::reading_order(&c);
+    list.retain(|&c| Part::of(c, false) == Part::Rail);
+    let at = |k: Control| list.iter().position(|&c| c == k);
+    let rows = list
+        .iter()
+        .rposition(|k| matches!(k, Channel(_) | Voice(_)));
+    let (hang, account) = (at(Call(crate::shell::Call::Hang)), at(AccountMenu));
+    assert!(rows.is_some() && rows < hang && hang < account, "{list:?}");
 }

@@ -1,8 +1,8 @@
-//! The reader's keyboard, as the web's thread panel has it: Tab walks the
-//! header's buttons, what the messages have to press, as the channel's do,
-//! the way back down, the chips' buttons, **Pokaż** on the bar of scheduled
-//! replies, the plus, the field, the field's buttons and Send, and Enter or
-//! Space presses the button with the ring as a click would.
+//! The reader's keyboard. A screen reader finds the web's thread panel in it:
+//! the header's buttons, what the messages have to press, as the channel's
+//! do, the way back down, the chips' buttons, **Pokaż** on the bar of
+//! scheduled replies, the plus, the field, the field's buttons and Send. Enter
+//! or Space presses the button it stands on as a click would.
 use super::reader::ThreadBox;
 use super::*;
 use crate::accessibility::groups::{Groups, toolbar};
@@ -21,14 +21,6 @@ use stellarr_client::chat_ops::Attachment;
 const HEAD: usize = 2;
 
 impl ChatScene {
-    /// The reader's stops in the web panel's order. `None` is the field,
-    /// which takes the typing.
-    fn thread_stops(&self, laid: &ThreadBox) -> Vec<Option<Hit>> {
-        let mut stops = self.thread_frame(laid);
-        let rows = self.thread_row_stops().into_iter();
-        stops.splice(HEAD..HEAD, rows.map(|(c, _)| Some(Hit::Entry(c))));
-        stops
-    }
     /// What the messages on screen have to press, first to last.
     pub(crate) fn thread_row_stops(&self) -> Vec<(Control, Rect)> {
         let mut stops = vec![];
@@ -166,36 +158,8 @@ impl ChatScene {
         if !self.panel.focused {
             return None;
         }
-        if let Event::Tab { reverse } = e {
-            let laid = self.thread_box(r);
-            let stops = self.thread_stops(&laid);
-            let n = stops.len();
-            let on = self.thread_keyed().map(Hit::Entry).or(self.panel.stop);
-            let row = |stop: &Option<Hit>| match stop {
-                Some(Hit::Entry(c)) => transcript::row_control(*c),
-                _ => None,
-            };
-            // What left its message, as a vote's button does, leaves the
-            // keyboard at the message.
-            let left = || stops.iter().position(|s| row(s) == row(&on));
-            // A recording took the place of the button that began it and of
-            // the field. The keys go on from there.
-            let taped = |s: &Option<Hit>| matches!(s, Some(Hit::Tool(Control::Tape(_))));
-            let tape = || {
-                let first = stops.iter().position(taped)?;
-                Some(if *reverse { first } else { first - 1 })
-            };
-            let at = stops.iter().position(|s| *s == on);
-            let at = at.or_else(tape).or_else(left).unwrap_or(0);
-            // The thread is one stop in the page's ring, as the channel's
-            // panel is.
-            let edge = if *reverse { 0 } else { n - 1 };
-            if at == edge && self.tab_out_of_panel(*reverse) {
-                return Some(true);
-            }
-            let by = if *reverse { n - 1 } else { 1 };
-            self.thread_go(stops[(at + by) % n]);
-            return Some(true);
+        if matches!(e, Event::Tab { .. }) {
+            return Some(false);
         }
         let stop = self.panel.stop?;
         if let (Event::Key(key), Hit::Entry(Control::Clip(n, i, part))) = (e, stop)
@@ -402,17 +366,6 @@ impl ChatScene {
             self.thread_go(Some(Hit::Entry(c)));
         }
         there
-    }
-    /// Tab from the page lands on the reader's first stop, Shift+Tab on
-    /// its last.
-    pub(crate) fn tab_into_thread(&mut self, reverse: bool) -> bool {
-        let laid = self.thread_box(self.thread_rect());
-        let stops = self.thread_stops(&laid);
-        let Some(&stop) = (if reverse { stops.last() } else { stops.first() }) else {
-            return false;
-        };
-        self.thread_go(stop);
-        true
     }
     /// A reader moved the focus to the `i`th stop round the messages.
     pub(crate) fn focus_thread_stop(&mut self, i: usize) -> bool {

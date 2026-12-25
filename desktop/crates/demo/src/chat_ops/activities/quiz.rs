@@ -1,7 +1,7 @@
 //! The quiz, drawn the way the Orbita example draws itself in the web
 //! client: one column of at most 32rem with the score, the question, a
 //! full-width button per answer, and who plays.
-use super::body::{Body, Tab};
+use super::body::Body;
 use super::*;
 use stellarr_client::chat_ops::activities::Board;
 
@@ -145,17 +145,15 @@ impl Body for Quiz {
         self.players = presence.players.clone();
         self.offline = presence.offline;
     }
-    fn tab(&mut self, _area: Rect, reverse: bool) -> Tab {
+    fn tab(&mut self, _area: Rect, reverse: bool) {
         let n = self.labels().len();
-        let next = match (self.focus, reverse) {
+        self.focus = match (self.focus, reverse) {
             _ if n == 0 => None,
             (None, false) => Some(0),
             (None, true) => Some(n - 1),
-            (Some(i), false) => (i + 1 < n).then_some(i + 1),
-            (Some(i), true) => i.checked_sub(1),
+            (Some(i), false) => Some((i + 1) % n),
+            (Some(i), true) => Some((i + n - 1) % n),
         };
-        self.focus = next;
-        if next.is_some() { Tab::Took } else { Tab::Left }
     }
     fn blur(&mut self) {
         self.focus = None;

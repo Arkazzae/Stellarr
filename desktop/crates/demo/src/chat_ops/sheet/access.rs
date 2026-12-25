@@ -1,6 +1,6 @@
 //! Server, channel and section settings and their dialogs for assistive
 //! technology. While the sheet takes the input it is all the tree holds: a
-//! dialog named as the sheet is, then every control it offers in Tab order,
+//! dialog named as the sheet is, then every control it offers in the page's order,
 //! named from the same layout that is drawn.
 use super::*;
 use crate::accessibility::groups::{Group, Groups};
@@ -37,8 +37,8 @@ impl ChatScene {
         Some(self.emoji_place(area, false))
     }
 
-    /// The controls a reader reaches, in the order Tab walks them: only the
-    /// items of an open menu.
+    /// The controls a reader reaches, in their order: only the items of an
+    /// open menu.
     fn sheet_stops(f: &Frame) -> Vec<(Rect, Hit, bool)> {
         f.targets
             .iter()

@@ -140,7 +140,7 @@ pub(super) struct Parts {
     /// What runs inside is not there yet: its space stands empty, as a frame
     /// of the web's does while its page loads.
     pub(super) loading: bool,
-    /// What can be pressed, in the order Tab visits it.
+    /// What can be pressed, in the order a reader finds it.
     pub(super) targets: Vec<(Target, Rect)>,
 }
 impl Parts {
@@ -498,20 +498,6 @@ impl ChatScene {
     pub(crate) fn window_held(&self) -> bool {
         self.activity.sessions.both().any(|s| s.drag.is_some())
     }
-    /// The stops in the order Tab visits them: the body, then the app's.
-    pub(super) fn session_order(&self, side: Side, parts: &Parts) -> Vec<Target> {
-        let mut order = vec![];
-        if parts.open() {
-            order.push(Target::Body);
-        }
-        let all = parts.all().into_iter().map(|(t, _)| t);
-        order.extend(all.filter(|t| *t != Target::Size));
-        // The dock is there for the keyboard while it is down, and comes up.
-        if self.mode_on(side) == Some(Mode::Full) && parts.dock.is_none() {
-            order.extend(self.dock_on(side).1.into_iter().map(|(t, _)| t));
-        }
-        order
-    }
     pub(super) fn session_event(&mut self, side: Side, event: &Event) -> bool {
         let Some(mode) = self.mode_on(side) else {
             return false;
@@ -532,7 +518,6 @@ impl ChatScene {
             _ => self.pointer,
         };
         let hit = pointer.and_then(|xy| self.session_hit(&parts, xy));
-        let order = self.session_order(side, &parts);
         let area = self.window_area();
         let g_h = self.geometry.h as i32;
         let track = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
@@ -722,9 +707,11 @@ impl ChatScene {
                     s.body.blur();
                 }
             }
-            Event::Tab { reverse } if !order.is_empty() => {
-                tab(s, &order, content, *reverse);
-                self.reveal_setting(side);
+            // The app's own controls are not walked with it; what runs has it.
+            Event::Tab { reverse } => {
+                if parts.open() && s.focus.is_none_or(|t| t == Target::Body) {
+                    s.body.tab(content, *reverse);
+                }
             }
             Event::Key(Key::Enter | Key::Submit) if s.focus.is_some_and(|f| f != Target::Body) => {
                 fire = s.focus
@@ -1131,32 +1118,6 @@ fn card_button(s: &Session, t: Target) -> Option<Button<'static>> {
         _ => return None,
     };
     Some(Button::new(look, label).small())
-}
-/// Tab through the app's stops, into the body and out of it again.
-fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
-    let n = order.len();
-    if s.focus == Some(Target::Body) && s.body.tab(content, reverse) == Tab::Took {
-        return;
-    }
-    let mut at = s.focus.and_then(|f| order.iter().position(|t| *t == f));
-    for _ in 0..n {
-        let next = match (at, reverse) {
-            (None, false) => 0,
-            (None, true) => n - 1,
-            (Some(i), false) => (i + 1) % n,
-            (Some(i), true) => (i + n - 1) % n,
-        };
-        at = Some(next);
-        if order[next] != Target::Body {
-            s.focus = Some(order[next]);
-            return;
-        }
-        s.body.blur();
-        if s.body.tab(content, reverse) == Tab::Took {
-            s.focus = Some(Target::Body);
-            return;
-        }
-    }
 }
 /// The line over the content while the room is out of reach or has said
 /// something, the same over every kind of activity.

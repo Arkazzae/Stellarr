@@ -653,7 +653,7 @@ mod tests {
     }
 
     /// Each day of the month is a button of a group, as on the web: one that
-    /// can be chosen by a reader's press, though Tab has a single stop there.
+    /// can be chosen by a reader's press.
     #[test]
     fn a_reader_has_every_day_of_the_month() {
         use accesskit::{Action as Request, AriaCurrent, Toggled};
@@ -734,14 +734,9 @@ mod tests {
                     .iter()
                     .all(|i| *i.target() != Target::Shell(Control::Input))
             );
-            // Tab to Zaplanuj and press it: the draft has its time, nothing
+            // Zaplanuj is pressed: the draft has its time, nothing
             // goes and the words stay.
-            for _ in 0..8 {
-                if scene.later_when().unwrap().focus == Spot::Confirm {
-                    break;
-                }
-                scene.event(Event::Tab { reverse: false }, 0);
-            }
+            crate::accessibility::read_to(&mut scene, web!("composer.schedule.confirm"));
             key(&mut scene, Key::Enter);
             assert!(scene.later_when().is_none());
             assert!(scene.take_action().is_none());
@@ -1065,9 +1060,9 @@ mod tests {
             } else {
                 (Control::DropTime, Control::Attach)
             };
-            scene.focus.focused = Some(first);
-            scene.event(Event::Tab { reverse: false }, 0);
-            assert_eq!(scene.focus.focused, Some(then));
+            let order = crate::accessibility::reading_order(&scene);
+            let at = |c| order.iter().position(|&k| k == c);
+            assert!(at(first).is_some() && at(first) < at(then));
             // A press on the × drops the time and goes back to the words.
             let (_, remove) = scene.channel_time_chip().unwrap();
             let (x, y) = (

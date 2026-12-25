@@ -141,7 +141,7 @@ impl ChatScene {
         }
         match self.shown_person() {
             Some(u) => self.person_controls(u, out),
-            None => self.nearby_controls(out, false),
+            None => self.nearby_controls(out),
         }
     }
     /// Overlay controls in hit order, with the scrim last. None when nothing
@@ -379,7 +379,7 @@ impl ChatScene {
             p.home.profile = None;
         }
         if let Some(focus) = self.social.home.focus.clone()
-            && !self.stops(&self.social_buttons()).contains(&focus)
+            && !self.still_there(&focus)
         {
             self.social.home.focus = None;
         }

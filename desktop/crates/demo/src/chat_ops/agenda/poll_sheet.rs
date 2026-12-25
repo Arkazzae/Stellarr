@@ -3,6 +3,7 @@
 //! several answers may be chosen. Answers left empty are not sent.
 use super::*;
 use crate::controls::{Choice as Offer, Pick as Picked, Place, Select, Spot, State};
+use crate::editor::tab_field;
 use crate::social::EmojiPicker;
 use crate::transcript::custom_code;
 use fields::{Column, INPUT, Paper, TEXT, Well, edit, inside, laid, one_line, put, typed, units};
@@ -468,7 +469,7 @@ impl ChatScene {
             pointer: self.pointer,
         })
     }
-    /// The parts Tab goes through. Moving and removing show on the answer
+    /// The parts that can be used. Moving and removing show on the answer
     /// under the pointer or with the keyboard, and take it only there.
     fn poll_order(&self, paper: &Paper<Part>) -> Vec<Part> {
         let Some(sheet) = self.poll_sheet() else {
@@ -609,16 +610,6 @@ impl ChatScene {
                     sheet.take_off(i);
                     self.tools.nonce = new_message_id();
                 }
-                return true;
-            }
-            // "Bez emoji" comes before the search, as on the web's page. The
-            // keys are on it while they are away from the grid.
-            Event::Tab { reverse } if sheet.picker.away() => {
-                sheet.picker.come_back(place, *reverse);
-                return true;
-            }
-            Event::Tab { reverse } if g.none.is_some() && sheet.picker.ends(place, *reverse) => {
-                sheet.picker.rest();
                 return true;
             }
             Event::Key(_) | Event::Text(_) | Event::Preedit(_) if sheet.picker.away() => {
@@ -787,16 +778,15 @@ impl ChatScene {
             Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if composing => {}
             Event::Key(Key::Escape) => self.close_poll(),
             Event::Tab { reverse } => {
-                let order = self.poll_order(&paper);
-                let n = order.len();
-                let next = match (order.iter().position(|p| *p == focus), reverse) {
-                    (Some(i), false) => (i + 1) % n,
-                    (Some(i), true) => (i + n - 1) % n,
-                    (None, _) => 0,
+                let sheet = self.poll_sheet().unwrap();
+                let field = |p: &Part| sheet.draft(*p).is_some();
+                let next = tab_field(self.poll_order(&paper), field, Some(&focus), *reverse);
+                let Some(next) = next else {
+                    return true;
                 };
                 let sheet = self.poll_sheet_mut().unwrap();
-                sheet.focus = order[next];
-                if let Some(d) = sheet.draft_mut(order[next]) {
+                sheet.focus = next;
+                if let Some(d) = sheet.draft_mut(next) {
                     d.anchor = Some(0);
                     d.caret = d.body.len();
                 }
@@ -1114,9 +1104,14 @@ mod tests {
     fn key(c: &mut ChatScene, key: Key) {
         c.event(Event::Key(key), 0);
     }
-    fn tab(c: &mut ChatScene) -> Part {
-        c.event(Event::Tab { reverse: false }, 0);
+    fn tab(c: &mut ChatScene, reverse: bool) -> Part {
+        c.event(Event::Tab { reverse }, 0);
         sheet(c).focus
+    }
+    /// As a reader goes to it.
+    fn reach(c: &mut ChatScene, part: Part) {
+        assert!(c.focus_poll_form(access::Stop::Of(part)), "{part:?}");
+        assert_eq!(sheet(c).focus, part);
     }
     fn to(c: &mut ChatScene, part: Part) {
         let r = c.poll_paper().unwrap().rect(part).unwrap();
@@ -1173,16 +1168,20 @@ mod tests {
         key(&mut c, Key::Enter);
         assert_eq!(sheet(&c).focus, Part::Answer(2));
         assert!(c.poll_order(&c.poll_paper().unwrap()).contains(&Part::Send));
-        // Through what the row has, and on to the time.
-        let row = [Part::Grip(2), Part::Remove(2), Part::Add, Part::Duration];
-        assert_eq!(row.map(|_| tab(&mut c)), row);
+        // Tab goes round the question and the answers, past what they have
+        // beside them, and on to the next of them from a button.
+        assert_eq!(tab(&mut c, false), Part::Question);
+        assert_eq!(tab(&mut c, true), Part::Answer(2));
+        assert_eq!(tab(&mut c, true), Part::Answer(1));
+        reach(&mut c, Part::Remove(1));
+        assert_eq!(tab(&mut c, false), Part::Answer(2));
+        reach(&mut c, Part::Duration);
         key(&mut c, Key::Enter);
         key(&mut c, Key::Down);
         key(&mut c, Key::Enter);
-        assert_eq!(tab(&mut c), Part::Multiple);
+        reach(&mut c, Part::Multiple);
         write(&mut c, " ");
-        assert_eq!(tab(&mut c), Part::Cancel);
-        assert_eq!(tab(&mut c), Part::Send);
+        reach(&mut c, Part::Send);
         key(&mut c, Key::Enter);
         let Some(Action::Chat(0, op)) = c.take_action() else {
             panic!("the poll goes out")
@@ -1280,7 +1279,7 @@ mod tests {
         assert_eq!(words(&c)[0], "v");
         // A button has no words, nor has the message field under the sheet.
         c.focus.focused = Some(Control::Input);
-        while matches!(tab(&mut c), Part::Question | Part::Answer(_)) {}
+        reach(&mut c, Part::Multiple);
         assert!(!c.typing() && c.ime_position().is_none());
     }
     #[test]
@@ -1322,7 +1321,7 @@ mod tests {
         assert!(one.focus(None, Some(&mut c)));
         key(&mut c, Key::Enter);
         assert!(sheet(&c).answers[1].emoji.is_some() && !sheet(&c).picker.is_open());
-        // "Bez emoji" stands before the search for the keyboard as well.
+        // "Bez emoji" stands before the search; Tab stays in the search.
         press(&mut c, Part::Emoji(1));
         let held = |c: &ChatScene| {
             let tree = crate::accessibility::Snapshot::new(1., None, Some(c)).items;
@@ -1331,10 +1330,9 @@ mod tests {
             one.filter(|_| held.next().is_none())
         };
         c.event(Event::Tab { reverse: true }, 0);
-        assert_eq!(held(&c).as_deref(), Some(web!("composer.poll.noEmoji")));
-        c.event(Event::Tab { reverse: false }, 0);
         assert_eq!(held(&c).as_deref(), Some(web!("emoji.search")));
-        c.event(Event::Tab { reverse: true }, 0);
+        assert!(c.focus_poll_form(access::Stop::Off));
+        assert_eq!(held(&c).as_deref(), Some(web!("composer.poll.noEmoji")));
         key(&mut c, Key::Enter);
         assert!(sheet(&c).answers[1].emoji.is_none() && !sheet(&c).picker.is_open());
     }

@@ -381,14 +381,13 @@ fn solo_pill_search_and_categories() {
     click(&mut c, last);
     assert_eq!(c.activity.picker.as_deref().unwrap().group, 5);
     shot(&c, "picker-categories-320");
-    // Tab to the first category moves the row back.
+    // The search keeps Tab; a reader on the first category moves the row back.
     c.activity.picker.as_deref_mut().unwrap().focus = Some(picker::Target::Search);
     assert!(c.typing(), "its letters are no talk key");
     c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(
-        c.activity.picker.as_deref().unwrap().focus,
-        Some(picker::Target::Group(0))
-    );
+    let focus = |c: &ChatScene| c.activity.picker.as_deref().unwrap().focus;
+    assert_eq!(focus(&c), Some(picker::Target::Search));
+    assert!(c.focus_picker(picker::Target::Group(0)));
     assert_eq!(c.activity.picker.as_deref().unwrap().shift, 0);
 }
 
@@ -1565,19 +1564,16 @@ impl Body for Probe {
     fn holds_edge(&self) -> bool {
         self.log.1.load(std::sync::atomic::Ordering::Relaxed)
     }
-    fn tab(&mut self, _: Rect, reverse: bool) -> Tab {
-        self.focus = match (self.focus, reverse) {
-            (None, false) => Some(0),
-            (None, true) => self.stops.checked_sub(1),
-            (Some(i), false) => (i + 1 < self.stops).then_some(i + 1),
-            (Some(i), true) => i.checked_sub(1),
-        };
+    fn tab(&mut self, _: Rect, reverse: bool) {
+        let last = self.stops.saturating_sub(1);
+        self.focus = Some(match (self.focus, reverse) {
+            (None, false) => 0,
+            (None, true) | (Some(0), true) => last,
+            (Some(i), true) => i - 1,
+            (Some(i), false) if i < last => i + 1,
+            (Some(_), false) => 0,
+        });
         self.log.push(format!("focus {:?}", self.focus));
-        if self.focus.is_some() {
-            Tab::Took
-        } else {
-            Tab::Left
-        }
     }
     fn blur(&mut self) {
         self.focus = None
@@ -1675,8 +1671,7 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
         View::Update("room-1".into(), state(hosting, board())),
     );
     assert!(log.has("presence host=true offline=false"));
-    // Tab goes in at the first stop, through the body, and out to the bar;
-    // going back enters at the last stop.
+    // Tab goes in at the first stop, through the body and round it.
     let s = c.one_mut().unwrap();
     s.focus = None;
     s.focused = true;
@@ -1686,8 +1681,7 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     c.event(Event::Text("x".into()), 0);
     assert!(log.has("input Text(\"x\")"));
     c.event(Event::Tab { reverse: false }, 0);
-    let s = c.one().unwrap();
-    assert!(s.focus.is_some_and(|f| f != window::Target::Body));
+    assert_eq!(log.last("focus"), Some("focus Some(0)".into()));
     c.event(Event::Tab { reverse: true }, 0);
     assert_eq!(log.last("focus"), Some("focus Some(1)".into()));
     assert_eq!(c.one().unwrap().focus, Some(window::Target::Body));
@@ -1954,10 +1948,8 @@ fn loading_waits_for_the_body_then_a_failure_offers_a_reload() {
     assert!(named(&c, "Wczytywanie…"));
     assert!(session_target(&c, window::Target::Retry).is_none());
     // Nothing inside takes the keyboard or the pointer while it loads.
-    assert!(
-        !c.session_order(c.one_side(), &parts)
-            .contains(&window::Target::Body)
-    );
+    c.event(Event::Tab { reverse: false }, 0);
+    assert!(!log.has("focus Some(0)"));
     shot(&c, "loading-1280");
     assert_eq!(c.activity_deadline(), Some(1000 + LOAD_MS));
     let now = 1000 + LOAD_MS;
@@ -2492,31 +2484,25 @@ fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
     assert!(!c.shell.stage.slot.keys && c.shell.media_focus == Some(Control::Slot));
     assert!(!log.has("input Key(Escape)") && c.stage_panel());
     assert_ne!(c.one().unwrap().focus, Some(T::Body));
-    // From the slot Tab reaches its tools before the call's controls, and
-    // its way out after them.
+    // Its tools stand before the call's controls, and its way out after them.
     let order: Vec<_> = c.media_buttons().into_iter().map(|b| b.0).collect();
     let at = |k: Control| order.iter().position(|c| *c == k).unwrap();
     let part = |t: T| Control::Act(ActivityPart(t));
     assert!(at(Control::Slot) < at(part(T::Sound)));
     assert!(at(part(T::Settings)) < at(Control::MicToggle));
     assert!(at(Control::Hangup) < at(part(T::Leave)));
-    // The dots on the tiles beside it lie between the two, as on the web.
-    let dots = at(part(T::Sound)) - at(Control::Slot) - 1;
-    for _ in 0..dots {
-        c.event(Event::Tab { reverse: false }, 0);
-        assert!(matches!(c.shell.media_focus, Some(Control::TileMore(_))));
-    }
+    // Tab goes to none of them from the slot.
     c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.shell.media_focus, Some(part(T::Sound)));
+    assert_eq!(c.shell.media_focus, Some(Control::Slot));
+    c.focus_stage(part(T::Sound));
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.one().unwrap().muted);
     assert_eq!(log.last("volume"), Some("volume 0".into()));
-    c.event(Event::Tab { reverse: false }, 0);
+    c.focus_stage(part(T::Settings));
     c.event(Event::Text(" ".into()), 0);
     assert!(c.one().unwrap().settings);
-    // The settings' rows follow it; the arrows set the game's level.
-    c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.shell.media_focus, Some(part(T::Volume)));
+    // The arrows set the game's level.
+    c.focus_stage(part(T::Volume));
     c.event(Event::Key(Key::Left), 0);
     assert_eq!(c.one().unwrap().volume, 99);
     shot(&c, "stage-settings-1280");
@@ -2654,10 +2640,9 @@ fn your_own_activity_has_a_row_in_the_rail_footer() {
     let list_end = c.geometry.rail.y + c.geometry.rail.height as i32;
     assert!(row.y > list_end && row.y + row.height as i32 <= c.geometry.h as i32 - 78);
     assert!(cross.x >= row.x + row.width as i32 && row.intersection(cross).is_none());
-    assert_eq!(
-        c.next(Some(Control::RailActivity), false),
-        Some(Control::RailActivityClose)
-    );
+    let order = crate::accessibility::reading_order(&c);
+    let pair = [Control::RailActivity, Control::RailActivityClose];
+    assert!(order.windows(2).any(|w| w == pair));
     assert!(named(&c, "Orbita, W oknie") && named(&c, "Zamknij Orbita"));
     shot(&c, "rail-dock-1280");
     // In its window the row minimises it; in the background it shows it.

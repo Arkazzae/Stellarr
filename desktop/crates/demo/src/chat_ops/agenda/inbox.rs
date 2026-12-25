@@ -1072,20 +1072,6 @@ impl ChatScene {
                     .saturating_add_signed(sign * page)
                     .min(layout.limit)
             }
-            Event::Tab { reverse } => {
-                let spots = inbox.spots();
-                let at = focus.and_then(|f| spots.iter().position(|s| *s == f));
-                let n = spots.len().max(1);
-                let next = match (at, *reverse) {
-                    (None, false) => 0,
-                    (None, true) => n - 1,
-                    (Some(a), false) => (a + 1) % n,
-                    (Some(a), true) => (a + n - 1) % n,
-                };
-                if let Some(spot) = spots.get(next).copied() {
-                    self.focus_inbox(spot)
-                }
-            }
             Event::Key(k @ (Key::Up | Key::Down)) => {
                 // Up and Down walk the rows.
                 let rows: Vec<Spot> = inbox
@@ -1426,7 +1412,7 @@ mod tests {
             None,
         );
         assert_eq!(badge(c.inbox().unwrap().unread), "99+");
-        c.event(Event::Tab { reverse: false }, 0);
+        crate::accessibility::read_to(&mut c, web!("notifications.markAllRead"));
         assert_eq!(c.inbox().unwrap().focus, Some(Spot::MarkAll));
         c.event(Event::Key(Key::Down), 0);
         assert_eq!(c.inbox().unwrap().focus, Some(Spot::Row(0)));

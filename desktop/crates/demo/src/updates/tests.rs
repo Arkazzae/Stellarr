@@ -92,10 +92,14 @@ fn a_ready_version_has_a_row_over_your_activity_and_the_rail_gives_it_room() {
     let list_end = c.geometry.rail.y + c.geometry.rail.height as i32;
     assert!(row.y > list_end && row.y + row.height as i32 <= activity.y);
     assert!(cross.x >= row.x + row.width as i32 && row.intersection(cross).is_none());
-    // Tab goes over it in that order, and a reader hears both lines.
-    let next = |from| c.next(Some(from), false);
-    assert_eq!(next(Control::RailUpdate), Some(Control::RailUpdateClose));
-    assert_eq!(next(Control::RailUpdateClose), Some(Control::RailActivity));
+    // A reader finds it in that order, and hears both lines.
+    let order = crate::accessibility::reading_order(&c);
+    let foot = [
+        Control::RailUpdate,
+        Control::RailUpdateClose,
+        Control::RailActivity,
+    ];
+    assert!(order.windows(3).any(|w| w == foot));
     let names = names(&c);
     for name in ["Restart, Version 0.3.0 is ready", "Not now"] {
         assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
@@ -143,7 +147,7 @@ fn a_restart_that_cuts_something_off_asks_first() {
     assert_eq!(c.take_update_press(), None);
     // And the other one restarts.
     press(&mut c, Control::RailUpdate);
-    c.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut c);
     c.event(Event::Key(Key::Enter), 0);
     assert!(!c.restart_asked());
     assert_eq!(c.take_update_press(), Some(UpdatePress::Restart));
@@ -333,7 +337,7 @@ fn the_settings_button_and_the_switch_ask_the_app() {
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.take_update_press(), Some(UpdatePress::Go));
     // The switch turns at the press.
-    c.event(Event::Tab { reverse: false }, 0);
+    c.event(Event::Key(Key::Down), 0);
     c.event(Event::Key(Key::Enter), 0);
     let off = Some(UpdatePress::Automatic(false));
     assert_eq!(c.take_update_press(), off);

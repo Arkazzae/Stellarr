@@ -651,11 +651,12 @@ mod tests {
         click(&mut scene, Control::Call(Call::Menu(Menu::Camera)));
         click(&mut scene, SoundToggle);
         assert!(scene.shell.pop.menu.is_none() && scene.voice.as_ref().unwrap().deaf);
-        // Keyboard: Tab comes in at the choice in force and stays, an arrow
-        // moves on: economy, balanced, sharp and ultra.
+        // Keyboard: an arrow comes in at the choice in force, Tab moves
+        // nothing, and the next one moves on: economy, balanced, sharp and
+        // ultra.
         click(&mut scene, Control::Call(Call::Menu(Menu::Screen)));
-        for _ in 0..3 {
-            scene.event(Event::Tab { reverse: false }, 0);
+        for e in [Event::Key(Key::Down), Event::Tab { reverse: false }] {
+            scene.event(e, 0);
             let at = Some(Control::Call(Call::Pick(30)));
             assert_eq!(scene.shell.media_focus, at);
         }
@@ -889,8 +890,6 @@ mod tests {
         assert_eq!(scene.shell.pop.menu, Some(Menu::Mic));
         click(&mut scene, Control::Call(Call::Pick(12)));
         assert_eq!(scene.voice.as_ref().unwrap().choice(4), 2);
-        let next = scene.next(Some(Control::Call(Call::Pick(14))), false);
-        assert_ne!(next, Some(Control::Call(Call::Pop)));
         let v = scene.geometry.viewport;
         click_at(&mut scene, v.x + v.width as i32 / 2, v.y + 40);
         assert!(scene.shell.pop.menu.is_none());

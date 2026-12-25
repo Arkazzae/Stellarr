@@ -138,7 +138,7 @@ impl ChatScene {
         }
         let field = &mut self.social.field;
         let long = field.body.len();
-        let typed = field.type_code(&event, &mut self.shell.release_tab);
+        let typed = field.type_code(&event);
         if field.body.len() != long {
             self.talk_rewritten()
         }
@@ -156,7 +156,7 @@ mod tests {
     use super::super::composer::{dm_plain, dm_press};
     use super::super::tests::page;
     use super::*;
-    use crate::accessibility::Snapshot;
+    use crate::accessibility::{Snapshot, Target};
     use Control::*;
     use accesskit::Toggled;
 
@@ -211,22 +211,23 @@ mod tests {
     }
 
     #[test]
-    fn the_keyboard_leaves_code_after_escape() {
+    fn tab_indents_code_whatever_came_before() {
         let mut scene = dm_plain(1280, 800);
         dm_press(&mut scene, Button::Write(CodeMode));
         write(&mut scene, "a");
         key(&mut scene, Key::Escape);
         tab(&mut scene);
-        assert_eq!(scene.social.field.body, "a");
-        // The web's order: the language, the ×, the field and what stands after it.
-        assert!(scene.social.home.focus == Some(Button::Write(CodeMode)));
-        scene.event(Event::Tab { reverse: true }, 0);
-        assert!(scene.social.home.focus == Some(Button::Input));
-        key(&mut scene, Key::Escape);
-        scene.event(Event::Tab { reverse: true }, 0);
-        assert!(scene.social.home.focus == Some(Button::Write(CodeOff)));
-        scene.event(Event::Tab { reverse: true }, 0);
-        assert!(scene.social.home.focus == Some(Button::Write(Language)));
+        assert_eq!(scene.social.field.body, "a  ");
+        assert!(scene.dm_pastes());
+        // The web's order: the language, the ×, the field and what follows it.
+        let all = scene.social_buttons();
+        let tree = Snapshot::new(1., None, Some(&scene)).items;
+        let at = |b| {
+            let own = Target::Social(all.iter().position(|c| c.0 == b).unwrap());
+            tree.iter().position(|i| *i.target() == own).unwrap()
+        };
+        let [language, off, mode] = [Language, CodeOff, CodeMode].map(|c| at(Button::Write(c)));
+        assert!(language < off && off < at(Button::Input) && at(Button::Input) < mode);
     }
 
     #[test]

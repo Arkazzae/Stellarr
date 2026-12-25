@@ -50,7 +50,7 @@ pub(super) enum At {
     /// An answer of the question that is open.
     Answer(crate::controls::Stop),
     Bar(Bar),
-    /// A stop inside the body, by its place in its Tab order.
+    /// A stop inside the body, by its place in its own order.
     Inside(usize),
 }
 
@@ -209,8 +209,8 @@ impl ChatScene {
             self.accessible_session(tree, s, mode, &parts)
         }
     }
-    /// Moves the keyboard to a place in the activity, as Tab would, so that
-    /// Enter presses it. False for a place that is not there now.
+    /// Moves the keyboard to a place in the activity, so that Enter presses
+    /// it. False for a place that is not there now.
     pub(crate) fn focus_activity(&mut self, Stop { side, at }: Stop) -> bool {
         // On the stage, or in front.
         let reached = match side {
@@ -266,7 +266,7 @@ impl ChatScene {
         let Some(s) = self.activity.sessions.on_mut(side) else {
             return false;
         };
-        // Full screen's dock comes up for the keyboard, as it does for Tab.
+        // Full screen's dock comes up for the keyboard.
         let there = s.end.is_none()
             && !matches!(t, Bar::Body | Bar::Size)
             && (docked || parts.targets.iter().any(|(k, _)| *k == t));

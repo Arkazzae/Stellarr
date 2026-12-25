@@ -182,7 +182,6 @@ fn a_private_conversation_opens_without_its_caret() {
     dm_press(&mut c, row("dm"));
     assert!(!c.typing());
     // By keyboard, the row is still where it was pressed.
-    c.event(Event::Tab { reverse: false }, 0);
     c.social.home.focus = Some(row("b"));
     c.event(Event::Key(Key::Enter), 0);
     c.take_action();

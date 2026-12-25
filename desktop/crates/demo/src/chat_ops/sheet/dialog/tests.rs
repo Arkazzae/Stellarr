@@ -477,11 +477,10 @@ fn a_long_slice_scrolls_under_the_servers_name() {
     let c = card(&s);
     assert!(c.max > 0 && c.wheel.height == 380);
     let name = line(&s, "Ognisko");
-    // The plus of a category far down is reached by Tab and shown.
+    // The plus of a category far down is shown once a reader goes to it.
     let far = Hit::Act(Act::Move(Some("g1".into()), "text"));
-    while s.sheet.focus.as_ref() != Some(&far) {
-        s.event(Event::Tab { reverse: false }, 0);
-    }
+    let k = c.stops.iter().position(|stop| stop.hit == far).unwrap();
+    assert!(s.server_sheet_focus(k));
     let c = card(&s);
     let r = c.find(&far).unwrap().at;
     assert!(r.y >= c.view.y && foot(r) <= foot(c.view));
@@ -524,7 +523,7 @@ fn the_page_keys_move_the_list_once_the_field_is_left() {
     let c = card(&s);
     let page = smooth::page_step(c.view.height) as i32;
     assert!(page < c.max);
-    s.event(Event::Tab { reverse: false }, 0);
+    s.sheet.focus = Some(Hit::Close);
     for (key, at) in [
         (Key::End, c.max),
         (Key::PageUp, c.max - page),

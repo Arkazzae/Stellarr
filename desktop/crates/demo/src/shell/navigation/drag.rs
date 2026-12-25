@@ -546,15 +546,26 @@ impl ChatScene {
         self.focus.pressed = None;
     }
 
-    pub(in crate::shell) fn reveal_rail(&mut self, c: Control) {
+    pub(crate) fn reveal_rail(&mut self, c: Control) {
         if let Some(r) = self.rail_rect(c) {
             self.reveal_box(r.y, r.height.min(self.rail_sizes().row) as i32);
+        }
+    }
+    /// The same for a reader, with what stands beside it.
+    pub(crate) fn read_rail(&mut self, c: Control) {
+        if let Some(r) = self.rail_rect(c) {
+            let height = r.height.min(self.rail_sizes().row) as i32;
+            let rail = self.geometry.rail;
+            self.pull_rail(into_view_beside(rail.y, rail.height as i32, r.y, height));
         }
     }
     /// Scrolls just far enough for a box of the screen to be in the rail.
     fn reveal_box(&mut self, top: i32, height: i32) {
         let rail = self.geometry.rail;
-        let delta = into_view(rail.y, rail.height as i32, top, height);
+        self.pull_rail(into_view(rail.y, rail.height as i32, top, height));
+    }
+    fn pull_rail(&mut self, delta: i32) {
+        let rail = self.geometry.rail;
         let max = (self.nav(|_, _| {}) - rail.height as i32).max(0);
         self.shell.rail_y = (self.shell.rail_y + delta).clamp(0, max);
     }
@@ -657,17 +668,13 @@ impl ChatScene {
             }
             _ => {
                 let drop = if keyboard {
-                    space || matches!(e, Event::Key(Key::Enter) | Event::Tab { .. })
+                    space || matches!(e, Event::Key(Key::Enter))
                 } else {
                     matches!(e, Event::Up)
                 };
                 let cancel = matches!(
                     e,
-                    Event::Key(Key::Escape)
-                        | Event::Leave
-                        | Event::Blur
-                        | Event::Down
-                        | Event::Tab { .. }
+                    Event::Key(Key::Escape) | Event::Leave | Event::Blur | Event::Down
                 );
                 if !drop && !cancel {
                     return d.active;

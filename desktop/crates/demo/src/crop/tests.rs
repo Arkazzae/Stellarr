@@ -174,7 +174,7 @@ fn the_pointer_carries_the_picture() {
 }
 
 #[test]
-fn the_keyboard_does_all_of_it() {
+fn the_keys_do_all_of_it() {
     let mut c = chosen(1440, 900, &File::picture(900, 600));
     // The picture has the keyboard first.
     key(&mut c, Key::Left);
@@ -182,13 +182,12 @@ fn the_keyboard_does_all_of_it() {
     key(&mut c, Key::Right);
     c.event(Event::Extend(Key::Right), 0);
     assert_eq!(part(&c).0, 120.);
-    let tab = |c: &mut ChatScene, reverse| {
-        c.event(Event::Tab { reverse }, 0);
-        card(c).focus
-    };
+    // Tab leaves the picture its arrows.
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(card(&c).focus, Picture);
     // The slider is an `input` on the web, where no single key is a shortcut.
     assert!(!c.typing());
-    assert_eq!(tab(&mut c, false), Zoom);
+    assert!(c.crop_focus(Zoom));
     assert!(c.typing());
     let zoom = |c: &ChatScene| card(c).framing.unwrap().zoom;
     key(&mut c, Key::Up);
@@ -198,12 +197,11 @@ fn the_keyboard_does_all_of_it() {
     assert_eq!(zoom(&c), 300);
     key(&mut c, Key::Home);
     assert_eq!((zoom(&c), part(&c).0), (100, 120.));
-    assert_eq!(tab(&mut c, false), Centre);
+    assert!(c.crop_focus(Centre));
     assert!(!c.typing());
     c.event(Event::Text(" ".into()), 0);
     assert_eq!(part(&c).0, 150.);
-    assert_eq!([tab(&mut c, false), tab(&mut c, false)], [Cancel, Save]);
-    assert_eq!([tab(&mut c, false), tab(&mut c, true)], [Picture, Save]);
+    assert!(c.crop_focus(Save));
     key(&mut c, Key::Enter);
     let (_, place, picture) = sent(&mut c);
     let opened = card(&c).opened.as_ref().unwrap();
@@ -303,8 +301,7 @@ fn a_file_that_cannot_be_shown_says_so_in_the_card() {
         assert!(!card(&c).can(stop));
         click(&mut c, stop);
     }
-    c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(card(&c).focus, Cancel);
+    assert!(!c.crop_focus(Save) && c.crop_focus(Cancel));
     assert!(c.take_action().is_none());
     key(&mut c, Key::Enter);
     assert!(c.crop_card().is_none());
@@ -340,7 +337,7 @@ fn a_short_window_scrolls_to_what_has_the_keyboard() {
         r.intersection(l.body) == Some(r)
     };
     assert!(!seen(&c, Zoom));
-    c.event(Event::Tab { reverse: false }, 0);
+    assert!(c.crop_focus(Zoom));
     assert!(seen(&c, Zoom));
     c.event(Event::Scroll(-900), 0);
     assert_eq!(layout(&c).top, layout(&c).body.y);

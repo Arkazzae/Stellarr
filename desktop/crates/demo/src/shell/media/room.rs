@@ -307,18 +307,8 @@ impl ChatScene {
                 self.slot_pointer_left();
                 return false;
             }
-            // The rest of the window goes first until its last stop.
-            Event::Tab { reverse } if !alone && !keyed && !pop => {
-                if !self.rest_ends(*reverse) {
-                    return false;
-                }
-                // Back past its first, a call that rings stands between.
-                let left = *reverse && !dm && self.focus.focused.is_some();
-                if left && self.tab_into_ring(true) {
-                    return true;
-                }
-                self.drop_rest_keys();
-            }
+            // Code in a field beside the call takes it.
+            Event::Tab { .. } if !alone && !keyed && !pop => return false,
             // Escape in the chat beside the call is the chat's.
             Event::Key(Key::Escape) if dm && !alone && self.social_typing() => return false,
             Event::Key(Key::Enter | Key::Submit | Key::Menu) if elsewhere => return false,
@@ -396,46 +386,6 @@ impl ChatScene {
             self.dm_drop_keys();
         }
     }
-    /// The next Tab in the rest of the window would go round to its first
-    /// stop, so the stage comes instead.
-    fn rest_ends(&self, reverse: bool) -> bool {
-        if self.social.open {
-            return self.dm_ring_ends(reverse);
-        }
-        let at = self.focus.focused;
-        at.is_none() || self.next(at, reverse) == self.next(None, reverse)
-    }
-    /// Tab past the stage's last stop. A call that rings stands after it, as
-    /// at the end of the web's page, and then the rest of the window; the
-    /// conversations have its buttons among their own. In full screen there
-    /// is no rest, so the call comes either way round. False while the stage
-    /// is all there is.
-    pub(super) fn tab_out(&mut self, reverse: bool) -> bool {
-        let rings = if self.stage_alone() {
-            !self.in_popout()
-        } else {
-            !reverse && !self.social.open
-        };
-        if rings && self.tab_into_ring(reverse) {
-            self.shell.media_focus = None;
-            return true;
-        }
-        self.tab_to_rest(reverse)
-    }
-    /// The rest of the window takes the keyboard at its first stop, or at
-    /// its last. False while the stage is all there is.
-    pub(crate) fn tab_to_rest(&mut self, reverse: bool) -> bool {
-        if self.stage_alone() {
-            return false;
-        }
-        self.shell.media_focus = None;
-        if self.social.open {
-            self.dm_tab_in(reverse);
-        } else {
-            self.focus_shown(self.next(None, reverse));
-        }
-        true
-    }
     /// Whether the stage has this control now.
     pub(crate) fn stage_has(&self, c: Control) -> bool {
         self.media_buttons().iter().any(|b| b.0 == c)
@@ -446,6 +396,28 @@ impl ChatScene {
             self.drop_rest_keys();
         }
         self.shell.media_focus = Some(c);
+        self.follow_keyboard();
+    }
+    /// A tile a reader went to comes into view with something of the ones
+    /// beside it.
+    pub(crate) fn bring_read_tile(&mut self, c: Control) {
+        let (Tile(i) | TileMore(Some(i)), Some(v)) = (c, self.voice.as_ref()) else {
+            return;
+        };
+        let l = self.stage_layout(v, self.stage_area(v));
+        let tile = l.tiles.iter().find(|t| t.0 == i && l.focused != Some(i));
+        let Some(&(_, r)) = tile else { return };
+        let by = if l.across {
+            into_view_beside(l.area.x, l.area.width as i32, r.x, r.width as i32)
+        } else {
+            let tall = l.port.y + l.port.height as i32 - l.area.y;
+            into_view_beside(l.area.y, tall, r.y, r.height as i32)
+        };
+        let from = self.shell.stage.scroll.clamp(0, l.max_scroll);
+        let to = (from + by).clamp(0, l.max_scroll);
+        if to != from {
+            self.scroll_stage(to)
+        }
     }
     /// The keyboard leaves the stage for a control of the rest of the window.
     pub(crate) fn drop_stage_keys(&mut self) {
@@ -856,46 +828,6 @@ pub(super) mod tests {
         assert!(!scene.stage_shown());
         assert!(scene.controls().iter().any(|b| b.0 == Input));
         assert_eq!(scene.room().draft.body, draft);
-    }
-
-    /// Tab goes through the stage and through the rest of the window in one
-    /// round, the same way back.
-    #[test]
-    fn tab_goes_round_the_window_and_the_stage() {
-        let mut scene = call(1280, 800, 3);
-        scene.focus.focused = None;
-        let mut walk = |reverse| {
-            let mut stops = vec![];
-            loop {
-                scene.event(Event::Tab { reverse }, 0);
-                let stop = match (scene.shell.media_focus, scene.focus.focused) {
-                    (Some(c), None) => (true, c),
-                    (None, Some(c)) => (false, c),
-                    both => panic!("{both:?}"),
-                };
-                if stops.first() == Some(&stop) {
-                    return stops;
-                }
-                stops.push(stop);
-                assert!(stops.len() < 300, "never comes round");
-            }
-        };
-        let there = walk(false);
-        for want in [
-            (true, Tile(0)),
-            (true, Hangup),
-            (false, Channel(0)),
-            (false, Roster),
-        ] {
-            assert!(there.contains(&want), "{want:?} in {there:?}");
-        }
-        let turns = there.windows(2).filter(|p| p[0].0 != p[1].0).count();
-        assert_eq!(turns, 1, "one stretch each: {there:?}");
-        let mut back = walk(true);
-        back.reverse();
-        let first = back.iter().position(|s| *s == there[0]).unwrap();
-        back.rotate_left(first);
-        assert_eq!(back, there);
     }
 
     /// The private messages put the call's view out of sight, not away.

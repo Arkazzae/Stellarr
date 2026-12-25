@@ -334,7 +334,9 @@ fn the_ring_is_the_keyboards_alone() {
     assert_eq!(c.focus.focused, Some(Control::Poll(0, Part::Answer(0))));
     assert_eq!(c.poll_place(0).focus, None, "a click draws no ring");
     c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.poll_place(0).focus, Some(Part::Answer(1)));
+    assert_eq!(c.poll_place(0).focus, None, "nor does Tab");
+    c.event(Event::Key(Key::Right), 0);
+    assert_eq!(c.poll_place(0).focus, Some(Part::Answer(0)));
 }
 
 #[test]

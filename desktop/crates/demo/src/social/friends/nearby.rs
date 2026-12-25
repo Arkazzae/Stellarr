@@ -75,11 +75,11 @@ impl ChatScene {
             .filter(|(_, r)| whole || r.intersection(view).is_some())
             .collect()
     }
-    pub(in crate::social) fn nearby_controls(&self, out: &mut Controls, whole: bool) {
+    pub(in crate::social) fn nearby_controls(&self, out: &mut Controls) {
         let Some(view) = self.nearby_view() else {
             return;
         };
-        for (u, r) in self.nearby_rows(whole) {
+        for (u, r) in self.nearby_rows(false) {
             // The button lies over the end of the row that opens the card.
             let write = self.write_place(r);
             let main = Rect::new(r.x + 8, r.y, (write.x - r.x - 8) as u32, r.height);
@@ -87,8 +87,7 @@ impl ChatScene {
                 (Button::Near(u.id.clone()), main, ""),
                 (Button::WriteNear(u.id.clone()), write, "thread"),
             ] {
-                let r = if whole { Some(r) } else { r.intersection(view) };
-                if let Some(r) = r {
+                if let Some(r) = r.intersection(view) {
                     out.push((b, r, t))
                 }
             }

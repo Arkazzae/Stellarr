@@ -1,13 +1,11 @@
-//! The conversation field's keyboard, as the web's composer has it: Tab
-//! goes from the plus, and the draft's time when it has one, to the field
-//! and on to the field's buttons and Send, and a paste brings files when the
-//! field has the keyboard.
+//! The conversation field among its controls, and whether a paste there
+//! brings files.
 use super::*;
 
 /// The places of `buttons` in the web's order for the conversation field:
 /// the field comes right after the plus. The hit list keeps the field last
-/// so the buttons drawn over it win a press; only the keyboard's order
-/// moves it.
+/// so the buttons drawn over it win a press; only the order a screen reader
+/// finds them in moves it.
 pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
     let mut order: Vec<usize> = (0..buttons.len()).collect();
     if composing
@@ -34,47 +32,6 @@ pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
 }
 
 impl ChatScene {
-    /// Tab's stops on this side in their order, and where the keyboard is
-    /// among them.
-    pub(super) fn dm_ring(
-        &self,
-        controls: &[(Button, Rect, &'static str)],
-    ) -> (Vec<Button>, Option<usize>) {
-        let stops = self.stops(controls);
-        let ring: Vec<_> = field_order(&stops.iter().collect::<Vec<_>>(), self.dm_composing())
-            .into_iter()
-            .map(|i| stops[i].clone())
-            .collect();
-        // The conversation's field holds the keyboard by itself, though what
-        // answers a ringing call comes before it.
-        let home = &self.social.home;
-        let own = self.dm_composing() && ring.first() != Some(&Button::Answer);
-        let field = home.typing || self.field_has_keys() && (self.chat_open() || own);
-        let from = (home.focus.as_ref())
-            .or(home.find.then_some(&Button::Find))
-            .or(field.then_some(&Button::Input));
-        let at = ring.iter().position(|b| Some(b) == from);
-        (ring, at)
-    }
-    pub(super) fn dm_tab_to(&mut self, b: Button) {
-        self.focus_on(b)
-    }
-    /// The next Tab would go round to the first stop.
-    pub(crate) fn dm_ring_ends(&self, reverse: bool) -> bool {
-        let (ring, at) = self.dm_ring(&self.social_buttons());
-        at.is_none_or(|i| if reverse { i == 0 } else { i + 1 == ring.len() })
-    }
-    /// Tab comes in at the first stop, or Shift+Tab at the last.
-    pub(crate) fn dm_tab_in(&mut self, reverse: bool) {
-        let (ring, _) = self.dm_ring(&self.social_buttons());
-        let stop = if reverse { ring.last() } else { ring.first() };
-        if let Some(b) = stop.cloned() {
-            self.dm_tab_to(b)
-        }
-    }
-}
-
-impl ChatScene {
     /// Whether a paste in the conversation brings files: the field has the
     /// keyboard and takes them as a drop would.
     pub(crate) fn dm_pastes(&self) -> bool {
@@ -92,17 +49,14 @@ mod tests {
     use crate::accessibility::{Snapshot, Target};
 
     #[test]
-    fn tab_goes_from_the_plus_to_the_field_and_names_follow_the_web() {
+    fn the_field_keeps_the_keyboard_and_names_follow_the_web() {
         let mut scene = super::super::composer::dm_plain(960, 640);
-        scene.social.home.focus = Some(Button::Browse);
-        scene.event(Event::Tab { reverse: false }, 0);
-        assert!(scene.social.home.focus == Some(Button::Input));
+        scene.focus_on(Button::Input);
         assert!(scene.dm_pastes());
         // Also once something is written in it.
         scene.event(Event::Text("Hej".into()), 0);
         scene.event(Event::Tab { reverse: false }, 0);
-        assert!(scene.social.home.focus == Some(Button::Write(Control::Format)));
-        assert!(!scene.dm_pastes());
+        assert!(scene.dm_pastes() && scene.social.field.body == "Hej");
         let tree = Snapshot::new(1., None, Some(&scene));
         let label = |b: Button| {
             let i = scene
@@ -123,7 +77,6 @@ mod tests {
         assert!(plus < field && field < emoji);
         assert!(name.starts_with("Napisz do @"), "{name}");
         assert_eq!(emoji_name, web!("emoji.open"));
-        scene.event(Event::Tab { reverse: true }, 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(
             scene.take_action(),

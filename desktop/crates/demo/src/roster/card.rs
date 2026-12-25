@@ -814,7 +814,7 @@ impl ChatScene {
             r.y + 22,
         ))
     }
-    /// The controls the Tab key stops at: a link over two lines is one.
+    /// The controls a reader stops at: a link over two lines is one.
     fn card_stops(l: &Layout) -> Vec<&Button> {
         let mut stops: Vec<&Button> = vec![];
         for (_, b) in &l.buttons {
@@ -915,22 +915,6 @@ impl ChatScene {
                 self.drop_card();
                 return true;
             }
-            Event::Tab { reverse } => {
-                let stops = Self::card_stops(&l);
-                let n = stops.len();
-                if n > 0 {
-                    let at = stops.iter().position(|b| Some(*b) == c.active.as_ref());
-                    let next = match (at, reverse) {
-                        (Some(i), false) => (i + 1) % n,
-                        (Some(i), true) => (i + n - 1) % n,
-                        (None, false) => 0,
-                        (None, true) => n - 1,
-                    };
-                    let next = stops[next].clone();
-                    self.card_reach(&l, next);
-                }
-                return true;
-            }
             Event::Key(Key::Enter | Key::Submit) if editing => Button::Send,
             Event::Key(Key::Enter | Key::Submit) => match &c.active {
                 Some(b) if l.buttons.iter().any(|(_, found)| found == b) => b.clone(),
@@ -969,7 +953,11 @@ impl ChatScene {
                 }
                 return true;
             }
-            Event::Text(_) | Event::Preedit(_) | Event::Extend(_) | Event::Key(_) => return true,
+            Event::Text(_)
+            | Event::Preedit(_)
+            | Event::Extend(_)
+            | Event::Key(_)
+            | Event::Tab { .. } => return true,
         };
         self.answer_card(press);
         true

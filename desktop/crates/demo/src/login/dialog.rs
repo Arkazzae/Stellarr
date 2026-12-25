@@ -189,7 +189,7 @@ impl Login {
         self.rest();
         self.scroll = at;
     }
-    /// The cross, then what the page has, as Tab goes.
+    /// The cross, then what the page has, as it is read.
     pub(super) fn dialog_hits(&self) -> Vec<Hit> {
         let sheet = self.sheet();
         let mut pen = self.pen(None, sheet.x, sheet.w);

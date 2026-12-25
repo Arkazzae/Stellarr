@@ -389,14 +389,8 @@ mod tests {
         scene
     }
     fn enter(scene: &mut ChatScene, control: Control) {
-        for _ in 0..200 {
-            scene.event(Event::Tab { reverse: false }, 0);
-            if scene.shell.media_focus.or(scene.focus.focused) == Some(control) {
-                scene.event(Event::Key(Key::Enter), 0);
-                return;
-            }
-        }
-        panic!("missing {control:?}");
+        crate::accessibility::read_control(scene, control);
+        scene.event(Event::Key(Key::Enter), 0);
     }
     #[test]
     fn voice_talk_releases_on_blur() {

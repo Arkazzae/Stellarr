@@ -1092,11 +1092,19 @@ impl ChatScene {
                 self.choose(i);
                 return true;
             }
-            Event::Key(Key::Down) | Event::Tab { reverse: false } => {
-                t.selected = (t.selected + 1) % t.choices.len()
-            }
-            Event::Key(Key::Up) | Event::Tab { reverse: true } => {
+            Event::Key(Key::Down) => t.selected = (t.selected + 1) % t.choices.len(),
+            Event::Key(Key::Up) => {
                 t.selected = (t.selected + t.choices.len() - 1) % t.choices.len()
+            }
+            Event::Tab { reverse } => {
+                let field = |i: &usize| matches!(t.choices[*i].1, Pick::Field(_));
+                let next = crate::editor::tab_field(
+                    0..t.choices.len(),
+                    field,
+                    Some(&t.selected),
+                    *reverse,
+                );
+                t.selected = next.unwrap_or(t.selected)
             }
             Event::Scroll(d) => {
                 t.selected = t

@@ -225,7 +225,7 @@ impl ChatScene {
         self.settle_side();
     }
     /// Typing goes to the conversation's field while nothing else holds the
-    /// focus. As on web, it takes a press on the field, or Tab, first, and
+    /// focus. As on web, it takes a press on the field first, and
     /// an open drawer took the focus with the press that opened it. A step's
     /// card over either has the code's field.
     pub(super) fn field_has_keys(&self) -> bool {
@@ -239,8 +239,8 @@ impl ChatScene {
             Place::Column | Place::Drawer => keys,
         }
     }
-    /// A press on the field, or Tab, gives it the keyboard; one on anything
-    /// else takes it.
+    /// A press on the field gives it the keyboard; one on anything else takes
+    /// it.
     pub(crate) fn give_field_keys(&mut self, keys: bool) {
         self.shell.beside.keys = keys;
     }

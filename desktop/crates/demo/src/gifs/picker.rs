@@ -377,20 +377,6 @@ impl ChatScene {
                     .take()
                     .filter(|&t| Some(t) == self.pointer.and_then(|xy| g.hit(p, xy)))
             }
-            Event::Tab { reverse } => {
-                let mut seq = vec![Target::Search, Target::Close];
-                seq.extend((0..p.items.len()).map(Target::Tile));
-                if p.failed {
-                    seq.push(Target::Again)
-                }
-                if b.provider.as_ref().unwrap().attribution.is_some() {
-                    seq.push(Target::Credit)
-                }
-                let i = seq.iter().position(|t| *t == p.focus).unwrap_or(0);
-                p.focus = seq[(i + if *reverse { seq.len() - 1 } else { 1 }) % seq.len()];
-                p.ring = true;
-                g.reveal(p)
-            }
             // Space presses a button, as Enter does. The credit is a link.
             Event::Text(s) if s == " " && p.focus != Target::Search => {
                 fire = Some(p.focus).filter(|&t| t != Target::Credit)
@@ -849,7 +835,7 @@ fn click_targets_page_and_motion_lifecycle() {
             assert!(!controls.iter().any(|(k, _)| *k == Control::Gif));
             click(&mut c, rect(Control::Attach));
             c.event(Event::Text("gif".into()), 0);
-            c.event(Event::Tab { reverse: false }, 0);
+            assert!(c.focus_command_sheet(crate::suggestions::Stop::Entry(0)));
             c.event(Event::Key(Key::Enter), 0);
         } else {
             let gif = rect(Control::Gif);

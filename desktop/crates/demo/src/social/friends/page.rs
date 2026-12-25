@@ -187,14 +187,11 @@ impl ChatScene {
         }
         out
     }
-    /// The body's controls, cut to what shows of them, or with `whole` where
-    /// the keyboard can take them.
-    pub(super) fn page_controls(&self, out: &mut Controls, whole: bool) {
+    /// The body's controls, cut to what shows of them.
+    pub(super) fn page_controls(&self, out: &mut Controls) {
         let view = self.page_view();
-        out.extend(self.page_items(whole).into_iter().filter_map(|(b, r, t)| {
-            let r = if whole { r } else { r.intersection(view)? };
-            Some((b, r, t))
-        }));
+        let items = self.page_items(false).into_iter();
+        out.extend(items.filter_map(|(b, r, t)| Some((b, r.intersection(view)?, t))));
     }
     /// A control's full place in the body, in view or not.
     pub(in crate::social) fn page_place(&self, b: &Button) -> Option<Rect> {

@@ -644,7 +644,7 @@ fn a_servers_icon_is_framed_before_it_is_sent() {
         first.map(str::to_owned)
     };
     assert_eq!(names(&s).as_deref(), Some(web!("avatar.crop")));
-    s.event(Event::Tab { reverse: true }, 0);
+    crate::accessibility::read_to_end(&mut s);
     s.event(Event::Key(Key::Enter), 0);
     let Some(Action::Chat(0, Op::Tagged(tag, op))) = s.take_action() else {
         panic!("nothing was sent")

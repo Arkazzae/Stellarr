@@ -361,10 +361,6 @@ impl ChatScene {
                 _ => {}
             },
             Event::Scroll(by) if over == Some(Spot::Text) => editor.roll(*by, card.room()),
-            Event::Tab { reverse } => {
-                let i = SPOTS.iter().position(|s| *s == editor.on).unwrap_or(0);
-                editor.on = SPOTS[(i + if *reverse { 3 } else { 1 }) % 4];
-            }
             Event::Key(Key::Escape) => answer = Some(Spot::No),
             _ if editor.on == Spot::Text => {
                 let copied = editor.written(e, card.room());

@@ -472,8 +472,11 @@ mod tests {
         }));
     }
 
+    /// A reader finds only the rows on the screen. The one it goes to brings
+    /// what stands beside it into view, so it gets to every row.
     #[test]
-    fn tab_reaches_every_row_and_brings_it_into_view() {
+    fn a_reader_gets_to_the_rows_scrolled_out_of_view() {
+        use crate::accessibility::{Target, read_through};
         // The members as faces only, and whole.
         for width in [1280, 1440] {
             let mut s = scene(40);
@@ -481,27 +484,25 @@ mod tests {
             s.servers((0..30).map(|i| format!("Serwer {i}")).collect(), 0);
             let people = (0..40).map(|i| (format!("o{i}"), format!("Osoba {i}"), i < 20));
             s.members(people.collect());
-            for reverse in [false, true] {
-                let mut seen = std::collections::HashSet::new();
-                for _ in 0..400 {
-                    s.event(Event::Tab { reverse }, 0);
-                    let c = s.focus.focused.unwrap();
-                    let clip = match c {
-                        Channel(_) => s.geometry.rail,
-                        Server(_) => s.server_clip(),
-                        Person(_) => {
-                            let top = s.roster_top();
-                            Rect::new(0, top, width, 600 - top as u32)
-                        }
-                        _ => continue,
-                    };
-                    let (_, r) = s.controls().into_iter().find(|p| p.0 == c).unwrap();
-                    let (end, last) = (r.y + r.height as i32, clip.y + clip.height as i32);
-                    assert!(r.y >= clip.y && end <= last, "{c:?} {r:?} {clip:?}");
-                    seen.insert(format!("{c:?}"));
+            s.voice = Some(stellarr_client::voice::fixture());
+            s.activate(Voice(0));
+            s.voice_update(stellarr_client::voice::Update::Connected(1));
+            s.voice.as_mut().unwrap().fixture_crowd(13, 0);
+            s.refresh();
+            let mut rows = vec![];
+            s.nav(|c, _| rows.push(c));
+            assert!(rows.len() > 40 + 13, "{rows:?}");
+            let mut walk = |own: &dyn Fn(Control) -> bool, all: usize| {
+                for back in [false, true] {
+                    s.focus.focused = None;
+                    let of = |t: &Target| matches!(t, Target::Shell(c) if own(*c));
+                    let names = read_through(&mut s, back, of);
+                    assert_eq!(names.len(), all, "{width} {back} {names:?}");
                 }
-                assert_eq!(seen.len(), 40 + 30 + 40, "{width} {reverse}");
-            }
+            };
+            walk(&|c| matches!(c, Server(_)), 30);
+            walk(&|c| matches!(c, Person(_)), 40);
+            walk(&|c| rows.contains(&c), rows.len());
         }
     }
 }

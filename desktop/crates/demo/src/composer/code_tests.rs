@@ -95,12 +95,10 @@ fn the_head_comes_before_the_code_and_its_cross_ends_it() {
         c.activate(CodeMode);
         c.focus.focused = Some(Input);
         write(&mut c, "a");
-        key(&mut c, Key::Escape);
-        tab(&mut c, true);
-        assert_eq!(c.focus.focused, Some(CodeOff));
-        tab(&mut c, true);
-        assert_eq!(c.focus.focused, Some(Control::Language));
-        tab(&mut c, false);
+        let order = crate::accessibility::reading_order(&c);
+        let at = |k| order.iter().position(|&c| c == k).unwrap();
+        assert!(at(Control::Language) < at(CodeOff) && at(CodeOff) < at(Input));
+        crate::accessibility::read_control(&mut c, CodeOff);
         key(&mut c, Key::Enter);
         assert!(!c.room().draft.is_code());
         assert_eq!(c.room().draft.body, "a");

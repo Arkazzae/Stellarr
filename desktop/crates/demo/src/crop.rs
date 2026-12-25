@@ -28,7 +28,7 @@ const ZOOM: Range = Range {
 /// The height of the browser's own slider.
 const SLIDER: u32 = 16;
 
-/// What takes the keyboard, in the order Tab walks it.
+/// What takes the keyboard, in the order a reader finds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stop {
     Picture,
@@ -97,18 +97,6 @@ impl Card {
             Picture => true,
             Cancel => self.sent.is_none(),
             _ => self.sent.is_none() && self.framing.is_some(),
-        }
-    }
-    /// The way to the next stop that can be used.
-    fn tab(&mut self, reverse: bool) {
-        let mut stops: Vec<Stop> = self.stops().collect();
-        if reverse {
-            stops.reverse()
-        }
-        let at = stops.iter().position(|s| *s == self.focus);
-        stops.rotate_left(at.map_or(0, |i| i + 1));
-        if let Some(next) = stops.into_iter().find(|s| self.can(*s)) {
-            self.focus = next
         }
     }
     /// The picture is carried by `x` and `y`, in widths of the window.
@@ -531,7 +519,6 @@ impl ChatScene {
                 let to = i64::from(card.scroll.clamp(0, l.most)).saturating_add(*by);
                 card.scroll = to.clamp(0, l.most.into()) as i32
             }
-            Event::Tab { reverse } => card.tab(*reverse),
             Event::Key(Key::Escape) => pressed = Some(Cancel),
             Event::Key(Key::Enter) => pressed = Some(card.focus),
             Event::Text(text) if text == " " => pressed = Some(card.focus),
@@ -549,10 +536,6 @@ impl ChatScene {
                 _ => {}
             },
             _ => {}
-        }
-        if matches!(e, Event::Tab { .. }) {
-            let stop = card.focus;
-            self.show_crop_stop(stop)
         }
         if let Some(stop) = pressed {
             self.press_crop(stop)

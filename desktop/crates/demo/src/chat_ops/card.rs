@@ -7,7 +7,7 @@ use crate::accessibility::{Snapshot, Target};
 use crate::accessibility::{groups::Groups, states::refuse, typed::Wrap, words::Word};
 use crate::appearance::rows::{px, snap};
 use crate::controls::{Button, Look, Place, Screen, State, Well};
-use crate::editor::Under;
+use crate::editor::{Under, tab_field};
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::{BAR, Bar};
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
@@ -22,24 +22,6 @@ pub(crate) use hold::{Heard, Hold};
 /// What a phone's fields are typed in, as light as the text around them.
 pub(crate) const BIG: Face = Face::new(16, 400);
 
-/// The stop Tab goes to from the one at `from` of `n`, round the ends and past
-/// what is not `open`.
-pub(crate) fn tabbed(
-    n: usize,
-    from: Option<usize>,
-    reverse: bool,
-    open: impl Fn(usize) -> bool,
-) -> Option<usize> {
-    let next = |i: usize| (if reverse { i + n - 1 } else { i + 1 }) % n;
-    let first = match from {
-        Some(i) => next(i),
-        None if reverse => n.checked_sub(1)?,
-        None => 0,
-    };
-    std::iter::successors(Some(first), |i| Some(next(*i)))
-        .take(n)
-        .find(|i| open(*i))
-}
 /// The choice of `n` an arrow, Home or End goes to from the one at `at`, round
 /// the ends.
 pub(crate) fn turned(at: usize, n: usize, key: Key) -> Option<usize> {
@@ -837,8 +819,7 @@ pub(crate) struct Stop<H> {
     pub scrolls: bool,
     /// The list inside the view that it scrolls with first.
     pub list: Option<Rect>,
-    /// One of the choices of this name on the web: the arrows walk them, and
-    /// Tab stops only at the chosen one.
+    /// One of the choices of this name on the web, which the arrows walk.
     pub group: &'static str,
     pub said: Said,
 }
@@ -857,7 +838,7 @@ impl<H> Stop<H> {
     }
 }
 
-/// A placed dialog. Its stops are in the order Tab walks them.
+/// A placed dialog. Its stops are in the order a screen reader finds them.
 #[derive(Clone)]
 pub(crate) struct Card<H> {
     pub at: Rect,
@@ -916,21 +897,11 @@ impl<H: Clone + PartialEq> Card<H> {
     pub fn find(&self, hit: &H) -> Option<&Stop<H>> {
         self.stops.iter().find(|t| t.hit == *hit)
     }
-    /// The next stop Tab reaches from `from`.
+    /// The text field Tab goes to from `from`.
     pub fn next(&self, from: Option<&H>, reverse: bool) -> Option<&Stop<H>> {
-        // A group is reached at its chosen one, or else at its first.
-        let of = |name| self.stops.iter().filter(move |t| t.group == name && !t.off);
-        let picked = |t: &&Stop<H>| {
-            let on = |t: &&Stop<H>| t.said.on == Some(true);
-            t.group.is_empty()
-                || of(t.group)
-                    .find(on)
-                    .or_else(|| of(t.group).next())
-                    .is_some_and(|first| first.hit == t.hit)
-        };
-        let at = from.and_then(|h| self.stops.iter().position(|t| t.hit == *h));
-        let open = |i: usize| self.stops.get(i).is_some_and(|t| !t.off && picked(&t));
-        self.stops.get(tabbed(self.stops.len(), at, reverse, open)?)
+        let order = self.stops.iter().filter(|t| !t.off).map(|t| &t.hit);
+        let field = |h: &&H| self.entry(h).is_some();
+        self.find(tab_field(order, field, from.as_ref(), reverse)?)
     }
     /// The choice an arrow, Home or End picks from `from`, round the ends.
     pub fn turn(&self, from: &H, key: Key) -> Option<&Stop<H>> {

@@ -206,7 +206,7 @@ pub(super) struct Paper<P> {
     pub scroll: u32,
     pub phone: bool,
     words: Vec<Words>,
-    /// From top to bottom, in the order of Tab.
+    /// From top to bottom.
     pub parts: Vec<(P, Rect)>,
     rests: Vec<(P, i32)>,
 }

@@ -26,7 +26,7 @@ const LEVELS: Range = Range {
     step: 1,
 };
 
-/// The panel's controls, in the order Tab takes them.
+/// The panel's controls, in the order a reader finds them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Part {
     /// Back to More's list.
@@ -488,15 +488,6 @@ impl ChatScene {
             Event::Blur | Event::Leave => {
                 self.shell.board.panel.held = None;
                 false
-            }
-            Event::Tab { reverse } => {
-                let focus = self.shell.board.panel.focus;
-                let at = l.parts.iter().position(|(p, _)| Some(*p) == focus);
-                let (n, step) = (l.parts.len(), if *reverse { l.parts.len() - 1 } else { 1 });
-                let next = at.map_or(if *reverse { n - 1 } else { 0 }, |i| (i + step) % n);
-                self.board_take_keys();
-                self.board_reach(&l, l.parts[next].0);
-                true
             }
             Event::Key(Key::Escape) => {
                 let elsewhere = self.board_typing_elsewhere();

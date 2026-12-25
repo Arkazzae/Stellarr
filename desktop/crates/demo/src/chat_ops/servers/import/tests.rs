@@ -80,6 +80,12 @@ fn wizard(c: &ChatScene) -> &Wizard {
 fn laid(c: &ChatScene) -> Laid {
     c.import_laid().unwrap()
 }
+/// A reader moves the keyboard to it.
+fn read_to(c: &mut ChatScene, hit: Hit) {
+    let stops = laid(c).card.stops;
+    let k = stops.iter().position(|stop| stop.hit == hit);
+    assert!(c.import_focus(k.expect("in the wizard")) && wizard(c).focus == Some(hit));
+}
 fn has(c: &ChatScene, hit: Hit) -> bool {
     laid(c).card.find(&hit).is_some()
 }
@@ -607,16 +613,11 @@ fn channels_and_history_share_a_row_only_where_there_is_room() {
     assert!(kept.x < list.x && kept.y > list.y + list.height as i32);
 }
 #[test]
-fn the_keyboard_shows_every_channel_and_the_wheel_scrolls_what_it_is_over() {
+fn a_reader_is_shown_every_channel_and_the_wheel_scrolls_what_it_is_over() {
     let mut c = opened(390, 700);
     chosen(&mut c, 40);
     let last = Hit::Channel(39);
-    for _ in 0..200 {
-        c.event(Event::Tab { reverse: false }, 0);
-        if wizard(&c).focus == Some(last) {
-            break;
-        }
-    }
+    read_to(&mut c, last);
     let (all, at) = (laid(&c), place(&c, last));
     let list = all.list;
     assert!(wizard(&c).focus == Some(last));
@@ -682,14 +683,10 @@ fn how_much_history_is_one_choice_for_the_keyboard() {
     let mut c = opened(1280, 800);
     chosen(&mut c, 1);
     click(&mut c, Hit::Channel(0));
-    c.event(Event::Tab { reverse: false }, 0);
-    // None is chosen, and Tab still comes to them.
-    assert!(wizard(&c).focus == Some(Hit::Kept(Kept::Structure)));
+    // None is chosen, and a reader still comes to them.
+    read_to(&mut c, Hit::Kept(Kept::Structure));
     key(&mut c, Key::Down);
     assert!(wizard(&c).kept == Some(Kept::All));
-    c.event(Event::Tab { reverse: false }, 0);
-    assert!(wizard(&c).focus == Some(Hit::Threads));
-    c.event(Event::Tab { reverse: true }, 0);
     assert!(wizard(&c).focus == Some(Hit::Kept(Kept::All)));
 }
 #[test]

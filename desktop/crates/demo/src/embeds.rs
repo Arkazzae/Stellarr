@@ -1427,15 +1427,7 @@ mod tests {
         c.event(Event::Up, 0);
         assert_eq!(c.take_action(), None);
         sync(&mut c, &[linked(0)]);
-        // The preview is a stop of its message, before the composer's.
-        let mut at = None;
-        for _ in 0..40 {
-            at = c.next(at, true);
-            if at == Some(key) {
-                break;
-            }
-        }
-        assert_eq!(at, Some(key));
+        assert!(crate::accessibility::reading_order(&c).contains(&key));
         c.focus.focused = Some(key);
         c.event(Event::Key(Key::Enter), 0);
         assert_eq!(c.take_action(), Some(Action::OpenWeb(card().url)));

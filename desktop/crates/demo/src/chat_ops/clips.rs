@@ -1138,7 +1138,7 @@ impl ChatScene {
         true
     }
     /// Every input while a video fills the window. Escape or the button
-    /// leaves; Tab walks its controls.
+    /// leaves.
     pub(crate) fn clip_viewer_event(&mut self, event: &Event) -> bool {
         let Some(of) = self.clips.full.as_ref().map(|full| full.of.clone()) else {
             return false;
@@ -1146,24 +1146,8 @@ impl ChatScene {
         if self.clip_screen_event(event) {
             return true;
         }
-        match event {
-            Event::Key(Key::Escape) => self.clip_full(&of),
-            Event::Tab { reverse } => {
-                let order: Vec<Part> = self.clip_screen_parts().iter().map(|p| p.0).collect();
-                if let Some(full) = &mut self.clips.full
-                    && !order.is_empty()
-                {
-                    let k = full.focus.and_then(|p| order.iter().position(|q| *q == p));
-                    let next = match (k, reverse) {
-                        (None, false) => 0,
-                        (None, true) => order.len() - 1,
-                        (Some(k), false) => (k + 1) % order.len(),
-                        (Some(k), true) => (k + order.len() - 1) % order.len(),
-                    };
-                    full.focus = Some(order[next]);
-                }
-            }
-            _ => {}
+        if let Event::Key(Key::Escape) = event {
+            self.clip_full(&of)
         }
         true
     }

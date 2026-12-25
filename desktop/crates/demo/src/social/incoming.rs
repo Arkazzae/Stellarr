@@ -452,25 +452,6 @@ mod tests {
     }
 
     #[test]
-    fn tab_reaches_the_card_over_a_conversation_and_over_the_lists() {
-        for w in [360, 768, 1440] {
-            for lists in [false, true] {
-                let mut scene = ringing_over(set("off"), set("off"));
-                scene.resize(w, 640);
-                if lists {
-                    scene.social.leave_conversation();
-                }
-                let (stops, _) = scene.dm_ring(&scene.social_buttons());
-                let decline = Button::Run(Op::Decline("dm".into()));
-                for b in [Button::Answer, decline] {
-                    let times = stops.iter().filter(|s| **s == b).count();
-                    assert_eq!(times, 1, "{w} {lists}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn a_declined_call_stays_away_until_its_caller_hangs_up() {
         let mut scene = ringing_over(set("off"), set("off"));
         let (.., decline) = scene.banner().unwrap();
@@ -644,7 +625,10 @@ mod tests {
         let named = |name: &str| tree.items.iter().any(|i| i.node.label() == Some(name));
         assert!(named("Połączenie od Maja Nowak"));
         assert!(named(web!("dm.answer")) && named(web!("dm.decline")));
+        // Tab goes nowhere; a reader goes to its button.
         scene.event(Event::Tab { reverse: false }, 0);
+        assert!(scene.social.home.focus != Some(Button::Answer));
+        crate::accessibility::read_to(&mut scene, web!("dm.answer"));
         assert!(scene.social.home.focus == Some(Button::Answer));
         scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));

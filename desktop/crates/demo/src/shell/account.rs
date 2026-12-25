@@ -49,7 +49,7 @@ fn choice_label(i: u8) -> &'static str {
     }
 }
 
-/// The panel's controls, in the order Tab takes them.
+/// The panel's controls, in the order a reader finds them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Part {
     Emoji,
@@ -754,7 +754,6 @@ impl ChatScene {
                 p.scroll = (p.scroll + d.clamp(-640, 640) as i32).clamp(0, l.most);
                 None
             }
-            Event::Tab { reverse } => self.account_tab(&l, reverse),
             Event::Key(Key::Escape) => {
                 self.rail_keyboard(true);
                 self.close_account(true);
@@ -806,32 +805,6 @@ impl ChatScene {
         let mut list = vec![];
         self.account_controls(&mut list);
         list[0].1
-    }
-    /// Tab goes from the row through the panel to the gear, and back.
-    fn account_tab(&mut self, l: &Laid, reverse: bool) -> Option<Event> {
-        self.rail_keyboard(true);
-        let stops: Vec<Part> = l.parts().map(|(p, _)| p).collect();
-        let at = match self.shell.account.focus {
-            Some(part) => {
-                let i = stops.iter().position(|p| *p == part).unwrap_or(0);
-                if reverse {
-                    i.checked_sub(1)
-                } else {
-                    Some(i + 1).filter(|&i| i < stops.len())
-                }
-            }
-            None => match self.shell_focus() {
-                Some(AccountMenu) if !reverse => Some(0),
-                Some(Admin) if reverse => Some(stops.len() - 1),
-                _ => return Some(Event::Tab { reverse }),
-            },
-        };
-        self.account_take_focus();
-        self.shell.account.focus = at.map(|i| stops[i]);
-        if at.is_none() {
-            self.set_rail_focus(Some(if reverse { AccountMenu } else { Admin }));
-        }
-        None
     }
     fn account_key(&mut self, e: Event, l: &Laid, now: u64) {
         let p = &mut self.shell.account;

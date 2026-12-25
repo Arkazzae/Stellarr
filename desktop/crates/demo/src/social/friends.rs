@@ -238,16 +238,15 @@ impl ChatScene {
             (tab, r)
         })
     }
-    /// The page's own controls in reading order; with `whole` those out of
-    /// view too, for the keyboard.
-    pub(super) fn friends_controls(&self, out: &mut Controls, whole: bool) {
+    /// The page's own controls in reading order.
+    pub(super) fn friends_controls(&self, out: &mut Controls) {
         if self.phone() {
             let r = Rect::new(self.room_span().0 + 12, 10, 32, 32);
             out.push((Button::Drawer, r, "list"));
         }
         let strip = self.strip_view();
         for (tab, r) in self.tabs() {
-            if let Some(shown) = r.intersection(strip).or(whole.then_some(r)) {
+            if let Some(shown) = r.intersection(strip) {
                 out.push((Button::Tab(tab), shown, tab_name(tab)))
             }
         }
@@ -259,7 +258,7 @@ impl ChatScene {
             self.add_place(),
             web!("friends.addFriend"),
         ));
-        self.page_controls(out, whole);
+        self.page_controls(out);
     }
     pub(super) fn draw_friends(&self, s: &mut Surface) {
         self.draw_page(s);

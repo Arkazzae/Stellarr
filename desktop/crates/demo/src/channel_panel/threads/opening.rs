@@ -124,7 +124,13 @@ impl ChatScene {
         };
         let row = self.rail_row_of_thread(i, id).map(|n| ThreadRow(i, n));
         if let Some(row) = row.filter(|_| self.rail_shown()) {
-            return self.focus_shown(Some(row));
+            let was = self.shell.rail_y;
+            self.focus.focused = Some(row);
+            self.reveal_rail(row);
+            if was != self.shell.rail_y {
+                self.refresh()
+            }
+            return;
         }
         let button = from.filter(|c| matches!(c, Control::Thread(_)));
         self.focus.focused = button.filter(|_| !self.room_covered());

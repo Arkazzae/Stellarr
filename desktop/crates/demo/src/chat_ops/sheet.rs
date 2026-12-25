@@ -368,9 +368,6 @@ pub(crate) struct Sheet {
     /// The question over the sheet. Nothing is sent until it is answered.
     confirm: Option<Confirm<Act>>,
     focus: Option<Hit>,
-    /// What had the focus last. Tab goes on from there once nothing has it, as
-    /// in a browser.
-    past: Option<Hit>,
     pressed: Option<Hit>,
     scroll: i32,
     /// How far the textarea in the pane is scrolled: there is one at most.
@@ -456,10 +453,6 @@ impl Sheet {
     }
     fn dirty(&self) -> bool {
         self.form.dirty()
-    }
-    /// Where Tab goes on from.
-    fn keyed_from(&self) -> Option<&Hit> {
-        self.focus.as_ref().or(self.past.as_ref())
     }
     /// Why the last change was refused, among the pane's rows.
     fn refused(&self, b: &mut Vec<panes::Block>) {

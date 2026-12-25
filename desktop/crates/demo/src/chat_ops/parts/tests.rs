@@ -171,12 +171,7 @@ fn a_file_is_saved_from_its_button_without_a_dialog() {
     );
     assert!(!c.tools.is_open());
     // The keyboard reaches it, and a reader hears what it does.
-    let mut at = None;
-    let reached = (0..40).any(|_| {
-        at = c.next(at, true);
-        at == Some(button.0)
-    });
-    assert!(reached);
+    assert!(crate::accessibility::reading_order(&c).contains(&button.0));
     let stops = crate::chat_ops::saves::stop_words();
     assert!(read(&c, format!("{stops}: plan.bin")));
 }

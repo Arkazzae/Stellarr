@@ -376,8 +376,8 @@ impl ChatScene {
         }
         d.wave = Some(Arc::new(wave));
         self.sheet.scroll = 0;
-        // The web's focus is on the title: Tab goes on from under "back".
-        (self.sheet.focus, self.sheet.past) = (None, Some(Hit::Back));
+        // The web's focus is on the title.
+        self.sheet.focus = None;
     }
     /// A recording that could not be read: the list comes back with why.
     pub(super) fn wave_failed(&mut self) {

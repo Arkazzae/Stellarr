@@ -134,11 +134,10 @@ fn the_bar_makes_room_over_the_field_and_goes_with_the_last() {
         .1;
     assert!(cancel.y + (cancel.height as i32) < frame(c.geometry.field).y);
     assert!(c.format_rects().iter().all(|(_, r)| r.y + 32 < cancel.y));
-    // Tab reaches it after the reply's cancel, before the field's own.
-    assert_eq!(
-        c.next(Some(Control::Cancel), false),
-        Some(Control::ShowScheduled)
-    );
+    // It is read after the reply's cancel, before the field's own.
+    let order = crate::accessibility::reading_order(&c);
+    let pair = [Control::Cancel, Control::ShowScheduled];
+    assert!(order.windows(2).any(|w| w == pair));
     let list = c.controls();
     let place = |k| list.iter().position(|p| p.0 == k).unwrap();
     assert!(place(Control::ShowScheduled) < place(Control::Attach));

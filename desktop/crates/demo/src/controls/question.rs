@@ -487,7 +487,6 @@ impl Asking {
                 let by = (*by).clamp(-i64::from(l.over), i64::from(l.over)) as i32;
                 self.scroll = Some((l.scroll + by).clamp(0, l.over));
             }
-            Event::Tab { reverse } => self.step(q, *reverse),
             Event::Key(Key::Escape) => return q.dismissed(),
             Event::Key(Key::Enter | Key::Submit) => {
                 return match self.at {
@@ -514,27 +513,6 @@ impl Asking {
             _ => {}
         }
         Reply::Used
-    }
-    fn step(&mut self, q: &Question, back: bool) {
-        let all = [
-            (Stop::Field, q.field.is_some()),
-            (Stop::No, true),
-            (Stop::Yes, !q.yes.is_empty()),
-        ];
-        let stops: Vec<_> = (all.into_iter())
-            .filter(|&(stop, there)| there && !q.stopped(stop))
-            .map(|(stop, _)| stop)
-            .collect();
-        let Some(last) = stops.len().checked_sub(1) else {
-            return;
-        };
-        let here = stops.iter().position(|&stop| stop == self.at);
-        self.at = stops[match (here, back) {
-            (Some(0), true) | (None, true) => last,
-            (Some(i), true) => i - 1,
-            (Some(i), false) if i < last => i + 1,
-            _ => 0,
-        }];
     }
 }
 impl Line<'_> {
@@ -888,10 +866,15 @@ mod tests {
         use Answer::*;
         let l = ASK.laid(WIDE);
         let mut asking = Asking::new(false);
+        // Tab does not take it to "yes", where only a reader puts it.
+        for (at, answer) in [(Stop::No, No), (Stop::Yes, Yes)] {
+            asking.at = at;
+            asking.hear(&ASK, &l, None, &Event::Tab { reverse: false });
+            let submit = Event::Key(Key::Submit);
+            let answered = asking.hear(&ASK, &l, None, &submit);
+            assert_eq!(answered, Reply::Answered(answer));
+        }
         let mut hear = |at, e| asking.hear(&ASK, &l, at, &e);
-        assert_eq!(hear(None, Event::Key(Key::Submit)), Reply::Answered(No));
-        hear(None, Event::Tab { reverse: false });
-        assert_eq!(hear(None, Event::Key(Key::Submit)), Reply::Answered(Yes));
         let (no, yes) = (middle(l.no), middle(l.yes.unwrap()));
         hear(yes, Event::Down);
         assert_eq!(hear(no, Event::Up), Reply::Used);
@@ -917,11 +900,8 @@ mod tests {
         assert_eq!(asking.hear(&TYPED, &l, None, &text), Reply::Field);
         let enter = Event::Key(Key::Submit);
         assert_eq!(asking.hear(&TYPED, &l, None, &enter), Reply::Used);
-        // "Yes" cannot be pressed yet, so Tab goes round without it.
-        let tab = Event::Tab { reverse: false };
-        asking.hear(&TYPED, &l, None, &tab);
-        assert_eq!(asking.at, Stop::No);
-        asking.hear(&TYPED, &l, None, &tab);
+        // The field keeps the keyboard.
+        asking.hear(&TYPED, &l, None, &Event::Tab { reverse: false });
         assert_eq!(asking.at, Stop::Field);
         let mut filled = TYPED;
         filled.field.as_mut().unwrap().needs = Needs::Match(true);

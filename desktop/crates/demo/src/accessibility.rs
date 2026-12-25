@@ -91,20 +91,19 @@ pub(super) enum Target {
     Scheduled(chat_ops::agenda::ScheduledStop),
     EventForm(chat_ops::agenda::EventStop),
     PollForm(chat_ops::agenda::PollStop),
-    /// A control of an event's window or of the list of events, in the order
-    /// of Tab.
+    /// A control of an event's window or of the list of events, by its place
+    /// from the top.
     Meeting(usize),
     /// A step of a security change over the sheet, and its control by position.
     SecurityStep,
     SecurityStepControl(usize),
     /// The question before a security change, and its answers.
     SecurityQuestion(Option<crate::controls::Stop>),
-    /// A dialog of the encryption pane, and its control by its place in the
-    /// Tab order.
+    /// A dialog of the encryption pane, and its control by its place in it.
     EncryptionDialog,
     EncryptionStop(usize),
     /// Server, channel or section settings or one of their dialogs, and a
-    /// control of it by its place in the Tab order.
+    /// control of it by its place in it.
     ServerSheet,
     SheetStop(usize),
     /// The card that frames a picture over either settings, and its controls.
@@ -393,6 +392,7 @@ impl Item {
                 if chat.stage_panel() && !chat.menu_here() && chat.stage_has(*c) =>
             {
                 chat.focus_stage(*c);
+                chat.bring_read_tile(*c);
             }
             (Target::Shell(c), None, Some(chat))
                 if !chat.dragging_rail()
@@ -405,6 +405,7 @@ impl Item {
                 chat.drop_stage_keys();
                 chat.focus.focused = Some(*c);
                 chat.focus.pressed = None;
+                chat.bring_read_row(*c);
             }
             (Target::Panel(t), None, Some(chat))
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
@@ -454,6 +455,63 @@ pub(crate) fn press_by_reader(c: &mut ChatScene, on: Control) {
     assert!(item.node.supports_action(Request::Click), "{on:?}");
     assert!(item.focus(None, Some(c)), "{on:?}");
     c.event(item.press(), 0);
+}
+
+/// A reader moves the keyboard to the last thing of that name.
+#[cfg(test)]
+pub(crate) fn read_to(c: &mut ChatScene, name: &str) {
+    let items = Snapshot::new(1., None, Some(c)).items;
+    let mut named = items.iter().rev().filter(|i| i.node.label() == Some(name));
+    assert!(named.any(|i| i.focus(None, Some(c))), "no {name}");
+}
+/// A reader moves the keyboard to the window's own control.
+#[cfg(test)]
+pub(crate) fn read_control(c: &mut ChatScene, on: Control) {
+    let items = Snapshot::new(1., None, Some(c)).items;
+    let mut of = items.iter().filter(|i| i.target == Target::Shell(on));
+    assert!(of.any(|i| i.focus(None, Some(c))), "no {on:?}");
+}
+/// A reader moves the keyboard to the last button there is: a question's yes,
+/// a card's save.
+#[cfg(test)]
+pub(crate) fn read_to_end(c: &mut ChatScene) {
+    let items = Snapshot::new(1., None, Some(c)).items;
+    let mut buttons = items.iter().rev().filter(|i| i.node.role() == Role::Button);
+    assert!(buttons.next().is_some_and(|i| i.focus(None, Some(c))));
+}
+/// Goes from row to row of a list as a reader does, finding only what is in
+/// the tree, and gives the name of each.
+#[cfg(test)]
+pub(crate) fn read_through(
+    c: &mut ChatScene,
+    back: bool,
+    of: impl Fn(&Target) -> bool,
+) -> Vec<String> {
+    let mut names = vec![];
+    while names.len() < 500 {
+        let mut items = Snapshot::new(1., None, Some(c)).items;
+        items.retain(|i| of(&i.target));
+        if back {
+            items.reverse()
+        }
+        let at = items.iter().position(|i| i.focused);
+        let Some(next) = items.get(at.map_or(0, |i| i + 1)) else {
+            return names;
+        };
+        assert!(next.focus(None, Some(c)));
+        names.push(next.node.label().unwrap_or_default().to_owned());
+    }
+    panic!("a reader goes round and round");
+}
+/// The window's own controls in the order a reader finds them.
+#[cfg(test)]
+pub(crate) fn reading_order(c: &ChatScene) -> Vec<Control> {
+    let shell = |i: Item| match i.target {
+        Target::Shell(on) => Some(on),
+        _ => None,
+    };
+    let items = Snapshot::new(1., None, Some(c)).items.into_iter();
+    items.filter_map(shell).collect()
 }
 
 impl ChatScene {
@@ -1464,8 +1522,6 @@ mod tests {
     fn login_reads_who_signs_in_and_no_secret() {
         let mut login = Login::new(320, 300, "https://klub.example".into());
         login.event(Event::Text("ada.nowak".into()));
-        // Past the forgotten-password link, as on the web.
-        login.event(Event::Tab { reverse: false });
         login.event(Event::Tab { reverse: false });
         login.event(Event::Text("CANARY".into()));
         let tree = Snapshot::new(1., Some(&login), None);

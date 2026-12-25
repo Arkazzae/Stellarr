@@ -322,15 +322,6 @@ impl ChatScene {
                     sheet.scroll = (now + *by as i32).clamp(0, most);
                 }
             }
-            Event::Tab { reverse } => {
-                let now = self.entries.sheet.as_ref().map_or(0, |s| s.focus);
-                let to = match (reverse, now) {
-                    (true, 0) => last,
-                    (true, k) => k - 1,
-                    (false, k) => (k + 1) % (last + 1),
-                };
-                self.focus_action_sheet(to, &laid);
-            }
             Event::Key(Key::Enter) => self.press_focused_action(&laid),
             Event::Text(t) if t == " " => self.press_focused_action(&laid),
             Event::Key(Key::Escape) => self.close_action_sheet(),

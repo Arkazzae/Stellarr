@@ -60,7 +60,14 @@ fn fixed() -> [(&'static str, Vec<(Keys, &'static str)>); 4] {
             web!("keybinds.everywhere"),
             vec![
                 (&["Esc"], web!("keybinds.closeSurface")),
-                (&["Tab"], web!("keybinds.dialogFocus")),
+                (
+                    &["Tab"],
+                    tr!(
+                        "Przechodzi między polami tekstowymi formularza",
+                        "Moves between the text fields of a form",
+                        "Wechselt zwischen den Textfeldern eines Formulars"
+                    ),
+                ),
             ],
         ),
         (

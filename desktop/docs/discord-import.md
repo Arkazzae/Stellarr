@@ -13,7 +13,7 @@ Desktop maskuje wpis, przechowuje token w pamięci otwartego kreatora i nie zapi
 1. Wybierz serwer źródłowy. Jeśli bota brakuje, dodaj go i odśwież listę.
 2. Ustaw nazwę nowego serwera. Wpisz fragment nazwy kanału, aby przefiltrować listę. Nagłówek sekcji zaznacza lub odznacza jej widoczne kanały. Filtr zachowuje pozostałe zaznaczenia. Podgląd obejmuje kanały dostępne wszystkim członkom serwera Discord.
 3. Wybierz samą strukturę albo historię. Kopiowanie wiadomości wymaga Message Content Intent i dostępu do odczytu historii. Po zmianie uprawnień odśwież podgląd. Datę wpisz w polu `dd.mm.rrrr` albo wybierz z kalendarza. Oznacza północ w lokalnej strefie czasowej i nie może być z przyszłości. Wątki można wyłączyć.
-4. Sprawdź podsumowanie przed użyciem przycisku **Rozpocznij import**. Tab przechodzi po przyciskach i polach, Page Down i Page Up przewijają panel. Esc zamyka kreator, gdy nic nie jest właśnie wysyłane.
+4. Sprawdź podsumowanie przed użyciem przycisku **Rozpocznij import**. Tab przechodzi między polami tekstowymi, Page Down i Page Up przewijają panel. Esc zamyka kreator, gdy nic nie jest właśnie wysyłane.
 
 ## Po rozpoczęciu
 

@@ -20,13 +20,11 @@
 //!   top left. The first move off it arrives as `Leave`. A press the
 //!   activity takes holds the pointer for it until the release, which
 //!   arrives even outside the slot.
-//! - Keyboard. The slot is one stop in the stage's Tab order. A press the
-//!   activity takes, or Enter on that stop, gives the activity the keyboard:
-//!   text, keys and Tab go to it. Tab and Shift+Tab ask the activity to move
-//!   within itself; false means it was at its last (or first) stop, and the
-//!   stage moves on. Escape never reaches the activity: it gives the
-//!   keyboard back to the stage, on the slot's stop, so an activity can
-//!   always be left. The call's own shortcuts stay the call's.
+//! - Keyboard. A press the activity takes, or Enter on the slot, gives the
+//!   activity the keyboard: text, keys and Tab go to it, and Tab goes round
+//!   within it. Escape never reaches the activity: it gives the keyboard
+//!   back to the stage, on the slot, so an activity can always be left. The
+//!   call's own shortcuts stay the call's.
 //! - Full screen. An activity asks for it with `activity_full_screen`; it is
 //!   the stage's full screen, which the window follows. While the activity
 //!   has the stage, full screen shows the activity alone with its dock, as
@@ -308,18 +306,6 @@ impl ChatScene {
             None => self.slot_stand_in(input),
         }
     }
-    /// The activity let the keyboard go past its last (or first) stop
-    /// later than its Tab answer, as a page in the engine does: the stage
-    /// moves on as it does for a false answer. False when it had no keys.
-    pub(crate) fn slot_left(&mut self, next: bool) -> bool {
-        if !self.shell.stage.slot.keys {
-            return false;
-        }
-        self.shell.stage.slot.keys = false;
-        self.shell.media_focus = Some(Slot);
-        self.stage_tab(!next);
-        true
-    }
     #[cfg(not(test))]
     fn slot_stand_in(&mut self, _input: SlotInput) -> bool {
         false
@@ -395,11 +381,7 @@ impl ChatScene {
             }
             Event::Tab { reverse } => {
                 let reverse = *reverse;
-                if !self.stage_activity_input(SlotInput::Tab { reverse }) {
-                    self.shell.stage.slot.keys = false;
-                    self.shell.media_focus = Some(Slot);
-                    self.stage_tab(reverse);
-                }
+                self.stage_activity_input(SlotInput::Tab { reverse });
                 true
             }
             Event::Text(t) => {
@@ -539,21 +521,15 @@ mod tests {
             given(&mut scene),
             [SlotInput::Move { x: 40, y: 30 }, SlotInput::Leave]
         );
-        // Tab stays inside while the activity moves within itself.
-        scene.event(Event::Tab { reverse: false }, 0);
-        assert!(scene.shell.stage.slot.keys && scene.shell.media_focus.is_none());
-        // At its end the stage moves on to its next stop.
-        scene.shell.stage.slot.takes = false;
-        scene.event(Event::Tab { reverse: false }, 0);
-        assert!(!scene.shell.stage.slot.keys);
-        assert!(!matches!(scene.shell.media_focus, None | Some(Slot)));
-        assert_eq!(
-            given(&mut scene),
-            [
-                SlotInput::Tab { reverse: false },
-                SlotInput::Tab { reverse: false }
-            ]
-        );
+        // Tab is the activity's as long as it has the keyboard, whatever it
+        // does with it.
+        for (takes, reverse) in [(true, false), (false, true)] {
+            scene.shell.stage.slot.takes = takes;
+            scene.event(Event::Tab { reverse }, 0);
+            assert!(scene.shell.stage.slot.keys && scene.shell.media_focus.is_none());
+            assert_eq!(given(&mut scene), [SlotInput::Tab { reverse }]);
+        }
+        scene.event(Event::Key(Key::Escape), 0);
         // Enter on the slot's stop gives the activity the keyboard again;
         // Escape never reaches it.
         scene.shell.media_focus = Some(Slot);

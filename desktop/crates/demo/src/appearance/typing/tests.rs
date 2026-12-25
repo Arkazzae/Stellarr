@@ -105,18 +105,14 @@ fn the_themes_fields_and_dialogs_take_letters() {
     c.draw(&mut Surface::recorder(1280, 800));
     compose(&mut c, "");
     assert_eq!(c.ime_position(), before);
-    c.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut c);
     talks(&c);
     key(&mut c, Key::Escape);
 
     // The file comes first in the dialog, then the address.
     c.looks_action(Knob::Bring);
     talks(&c);
-    for _ in 0..8 {
-        if !c.typing() {
-            c.event(Event::Tab { reverse: false }, 0);
-        }
-    }
+    crate::accessibility::read_to(&mut c, web!("theme.bd.address"));
     writes_in(&c, window);
     compose(&mut c, "にほ");
     c.draw(&mut Surface::recorder(1280, 800));

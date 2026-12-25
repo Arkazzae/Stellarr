@@ -60,7 +60,7 @@ impl ChatScene {
         let over = row.frame.y - row.strip - self.dm_waiting_reserve();
         Some(when.card(row.frame, over, self.geometry.w, Over::Page))
     }
-    /// The popover's controls for the accessibility tree, in Tab's order.
+    /// The popover's controls for the accessibility tree, in its order.
     pub(super) fn dm_when_controls(&self) -> Option<Vec<(Button, Rect, &'static str)>> {
         let when = self.dm_when()?;
         let card = self.dm_when_card()?;
@@ -344,7 +344,7 @@ mod tests {
                 p.day
             };
             assert_eq!(focus(&scene), Spot::Pick(Part::Grid));
-            // Tab walks the grid, the time and the two buttons, and stays.
+            // The grid, the time and the two buttons; Tab goes to the time.
             let order = scene.dm_when().unwrap().order();
             assert!(order.ends_with(&[
                 Spot::Pick(Part::Grid),
@@ -352,18 +352,12 @@ mod tests {
                 Spot::Cancel,
                 Spot::Confirm
             ]));
-            for want in [Spot::Pick(Part::Time), Spot::Cancel, Spot::Confirm] {
-                tab(&mut scene, false);
-                assert_eq!(focus(&scene), want);
+            for reverse in [false, true] {
+                tab(&mut scene, reverse);
+                assert_eq!(focus(&scene), Spot::Pick(Part::Time));
             }
-            tab(&mut scene, false);
-            assert_eq!(focus(&scene), order[0]);
-            tab(&mut scene, true);
-            assert_eq!(focus(&scene), Spot::Confirm);
             // Arrows walk the days; the time takes typing and Up.
-            while focus(&scene) != Spot::Pick(Part::Grid) {
-                tab(&mut scene, true);
-            }
+            assert!(scene.talk_time_focus(Spot::Pick(Part::Grid)));
             key(&mut scene, Key::Right);
             let day = clock::add_days(tomorrow, 1);
             assert_eq!(scene.dm_when().unwrap().picker.day, day);
@@ -376,9 +370,7 @@ mod tests {
                 scene.dm_when().is_some(),
                 "Enter in the time does not close"
             );
-            tab(&mut scene, false);
-            tab(&mut scene, false);
-            assert_eq!(focus(&scene), Spot::Confirm);
+            assert!(scene.talk_time_focus(Spot::Confirm));
             key(&mut scene, Key::Enter);
             // Zaplanuj gives the draft its time and sends nothing.
             assert!(scene.dm_when().is_none());
@@ -702,8 +694,7 @@ mod tests {
             key(&mut scene, Key::Right);
             tab(&mut scene, false);
             key(&mut scene, Key::Up);
-            tab(&mut scene, false);
-            tab(&mut scene, false);
+            assert!(scene.talk_time_focus(Spot::Confirm));
             key(&mut scene, Key::Enter);
             let mut surface = Surface::new(w, h);
             scene.draw(&mut surface);

@@ -182,7 +182,7 @@ impl ChatScene {
     /// Message `i` of `front` on screen, as far as it shows. The first one on
     /// screen says whose it is even deep in a block: the line that names the
     /// author is not on screen to be read. The channel hands the stops of its
-    /// rows, as Tab has them, and those over and in this one stand here.
+    /// rows from the top, and those over and in this one stand here.
     pub(crate) fn accessible_message(
         &self,
         tree: &mut Snapshot,
@@ -280,7 +280,7 @@ impl ChatScene {
         (Target::Shell(c), focused)
     }
     /// The messages of `front` on screen, each followed by its own among
-    /// `stops`, which come in the order Tab visits them.
+    /// `stops`, which come from the top.
     pub(crate) fn accessible_rows(
         &self,
         tree: &mut Snapshot,

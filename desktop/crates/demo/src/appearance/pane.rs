@@ -53,6 +53,20 @@ pub(super) enum Target {
     /// `encryption.rs`. The number is the pane's to give out.
     Slot(Page, u16),
 }
+impl Target {
+    /// A line or a box to write in.
+    pub fn is_field(self) -> bool {
+        match self {
+            Self::Field(_)
+            | Self::Looks(super::looks::Knob::Name | super::looks::Knob::Code(_)) => true,
+            Self::Slot(Page::Security, id) => matches!(
+                crate::settings_security::Target::from_id(id),
+                Some(crate::settings_security::Target::Input(_))
+            ),
+            _ => false,
+        }
+    }
+}
 pub(super) struct Item {
     pub rect: Rect,
     /// See [Seat].
@@ -660,8 +674,8 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
                 assert_eq!(i.rect.intersection(l.dialog), Some(i.rect))
             }
         }
-        for _ in 0..l.items.len() {
-            scene.event(Event::Tab { reverse: false }, 0);
+        for k in 0..l.items.len() {
+            assert!(scene.settings_focus(k));
             let layout = scene.settings_layout();
             let i = layout
                 .items

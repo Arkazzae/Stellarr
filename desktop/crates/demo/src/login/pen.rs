@@ -1,6 +1,6 @@
 //! The parts of the account screens, after AuthFrame and
 //! AuthControls.module.css: one column drawn from top to bottom. A pass
-//! without a surface measures it and collects hit rectangles in tab order;
+//! without a surface measures it and collects hit rectangles in their order;
 //! the same pass with one paints it. Places down the page are in hundredths
 //! of a pixel, as the web's line heights add up to, see [`crate::lines`].
 use super::*;
@@ -456,8 +456,8 @@ impl<'a> Pen<'a> {
         self.paragraph(text, Face::new(13, 600), (DIM, body(13)), Kind::Heading);
     }
 
-    /// The label line of a field and, at its end, a small link that Tab
-    /// reaches before the box, as on the web.
+    /// The label line of a field and, at its end, a small link that is
+    /// read before the box, as on the web.
     pub fn label(&mut self, label: &str, note: Option<&str>, action: Option<(Id, &str)>) {
         self.label_in(label, note, action, body(13));
     }

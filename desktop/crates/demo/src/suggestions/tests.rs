@@ -298,7 +298,7 @@ fn a_command_needs_its_right_and_a_removal_is_confirmed() {
         assert!(c.take_action().is_none());
         // A ban begins in its reason, where Enter answers.
         if typed == "/kick" {
-            c.event(Event::Tab { reverse: false }, 0);
+            crate::accessibility::read_to_end(&mut c);
         }
         key(&mut c, Key::Enter);
         assert_eq!(c.take_action(), Some(Action::Chat(0, Op::Moderate(task))));
@@ -587,8 +587,8 @@ fn a_bots_name_beside_its_command_opens_its_card() {
     press(&mut c, name);
     assert_eq!(asked_about(&mut c).as_deref(), Some("a-chmurka"));
     key(&mut c, Key::Escape);
-    // Shift+Tab goes back to it from the first field, and Tab on from it.
-    c.event(Event::Tab { reverse: true }, 0);
+    // A reader goes back to it, and Tab leads from it to the first field.
+    crate::accessibility::read_to(&mut c, "Otwórz kartę bota Chmurka");
     write(&mut c, "x");
     key(&mut c, Key::Enter);
     assert_eq!(asked_about(&mut c).as_deref(), Some("a-chmurka"));

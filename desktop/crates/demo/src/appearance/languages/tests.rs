@@ -105,14 +105,12 @@ fn a_model_that_did_not_come_is_asked_for_once_more_and_no_oftener() {
     assert!(says(&c, web!("language.model.unavailable")));
 }
 #[test]
-fn the_arrows_choose_the_language_and_tab_stops_once() {
+fn the_arrows_choose_the_language() {
     let mut c = page(1280, 800);
     turn_on(&mut c, ON, true);
     assert!(c.translations.automatic());
-    c.appearance.focus = Some(Target::Translation(Knob::On));
-    c.event(Event::Tab { reverse: false }, 0);
     let english = Target::Translation(Knob::Into(Language::English));
-    assert_eq!(c.appearance.focus, Some(english));
+    c.appearance.focus = Some(english);
     c.event(Event::Key(Key::Right), 0);
     let polish = Target::Translation(Knob::Into(Language::Polish));
     assert_eq!(c.appearance.focus, Some(polish));
@@ -122,9 +120,6 @@ fn the_arrows_choose_the_language_and_tab_stops_once() {
     };
     let action = c.take_action();
     assert!(matches!(action, Some(Action::Translation(choice, false)) if choice == into));
-    // The other model is not here yet, so the switch is passed over.
-    c.event(Event::Tab { reverse: false }, 0);
-    assert_ne!(c.appearance.focus, Some(Target::Translation(Knob::Alone)));
 }
 #[test]
 fn the_group_holds_all_it_has_in_every_window() {

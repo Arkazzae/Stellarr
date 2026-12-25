@@ -33,30 +33,18 @@ impl Draft {
     pub(crate) fn write(&mut self, text: &str) {
         self.insert_limited(text, TAKEN)
     }
-    /// What `event` does in this draft while it is code. Escape sets `leave`,
-    /// and the next Tab then goes on to the next control, so that the
-    /// keyboard is never trapped in the field.
-    pub(crate) fn type_code(&mut self, event: &Event, leave: &mut bool) -> Typed {
-        let left = std::mem::take(leave);
+    /// What `event` does in this draft while it is code.
+    pub(crate) fn type_code(&mut self, event: &Event) -> Typed {
         match event {
             Event::Key(Key::Submit) => Typed::Send,
             Event::Key(Key::Enter) => Typed::Line,
             // Code has no formatting.
             Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code) => Typed::Spent,
-            Event::Tab { reverse } if !left => {
+            Event::Tab { reverse } => {
                 self.indent(*reverse);
                 Typed::Spent
             }
-            Event::Key(Key::Escape) => {
-                *leave = true;
-                Typed::On
-            }
-            Event::Tab { .. } | Event::Key(_) | Event::Extend(_) | Event::Text(_) => Typed::On,
-            // A move of the pointer or a redraw keeps the way out.
-            _ => {
-                *leave = left;
-                Typed::On
-            }
+            _ => Typed::On,
         }
     }
 }

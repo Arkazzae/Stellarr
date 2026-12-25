@@ -291,7 +291,8 @@ impl ChatScene {
             SlotInput::Key(k) => (Event::Key(key(*k)), pointer),
             SlotInput::Raw(k) => (Event::Raw(k.clone()), pointer),
             SlotInput::Tab { reverse } => {
-                return Some(s.body.tab(area, *reverse) == Tab::Took);
+                s.body.tab(area, *reverse);
+                return Some(true);
             }
         };
         Some(s.body.input(area, &event, pointer, &s.handle))

@@ -171,15 +171,12 @@ fn the_arrows_cross_sections_and_leave_for_the_search() {
         key(&mut picker, Key::Enter).as_deref(),
         Some(EMOJI.last().unwrap().0)
     );
-    // Tab: the search, the categories, then one stop for all the tiles.
+    // Tab stays in the search.
     picker.open();
-    let tab = |picker: &mut EmojiPicker, reverse| picker.event(&Event::Tab { reverse }, at);
-    for _ in 0..GROUPS.len() + 1 {
-        tab(&mut picker, false);
-    }
-    assert!(picker.panel.home.focus == Some(Button::Item(EMOJI.len())));
-    tab(&mut picker, true);
-    assert!(picker.panel.home.focus == Some(Button::Category(9)));
+    let search = picker.panel.home.focus.clone();
+    picker.event(&Event::Tab { reverse: false }, at);
+    assert!(picker.panel.home.focus == search);
+    picker.panel.home.focus = Some(Button::Category(9));
     // Space on a category goes to it.
     picker.event(&Event::Text(" ".into()), at);
     let g = grid(&picker, at);

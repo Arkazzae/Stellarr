@@ -776,10 +776,6 @@ fn smoke_input(scene: &mut Session, frames: usize, w: u32, h: u32, now: u64) -> 
         1 => {
             send(Event::Scroll(-117));
         }
-        2 => {
-            send(Event::Tab { reverse: false });
-            send(Event::Key(Key::Enter));
-        }
         3 => {
             send(Event::Move(w as i32 / 2, h as i32 - 50));
             send(Event::Down);

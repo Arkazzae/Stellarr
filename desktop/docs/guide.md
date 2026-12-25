@@ -4,7 +4,7 @@ This guide goes through the app screen by screen. It uses the Polish button name
 
 ## Before the app opens
 
-The account screens follow the web client: one column with the Stellarr mark, a heading and the form, and the page's mascot scene beside it in windows at least 960 px wide. Narrower windows show the page's sticker above the heading, and a page that reports a problem shows its sticker at every width. A page taller than the window scrolls with the wheel, with Tab or by the thin bar at its edge. The screens wear the theme this device last showed, or the system's scheme when that theme follows it.
+The account screens follow the web client: one column with the Stellarr mark, a heading and the form, and the page's mascot scene beside it in windows at least 960 px wide. Narrower windows show the page's sticker above the heading, and a page that reports a problem shows its sticker at every width. A page taller than the window scrolls with the wheel or by the thin bar at its edge. The screens wear the theme this device last showed, or the system's scheme when that theme follows it.
 
 The language button and the instance's address with **Zmień** stand at the foot of most of these pages, since the app has no address bar. The app starts in the language last picked on this device. Without a pick it starts in the system's display language if that is Polish, English or German, else in English. A language chosen under **Język** in the settings is saved to your account at once.
 
@@ -64,7 +64,7 @@ An empty instance opens the owner setup in three steps.
 ## The window, the keyboard and touch
 
 - The window opens at the size and place it was left in, on the screens there are at that moment. F11 fills the screen. Ctrl with **+**, **-** or **0**, or with the wheel, zooms as a browser does. On macOS use Command for these keys and the other Ctrl shortcuts; the wheel, Ctrl+Shift+X and Ctrl+Shift+U keep Ctrl.
-- Tab and Shift+Tab move between controls and Enter activates the focused one. Escape closes menus and dialogs.
+- Tab and Shift+Tab move between the text fields of a form, such as the sign-in page or a dialog, and Enter sends it where the form has one answer. They do not move through buttons, lists or the page. In a list of suggestions Tab takes the one that is lit, in code it indents, and an activity that has the keyboard gets it as any other key. The arrows and Enter work in menus and lists, and Escape closes menus and dialogs. A [screen reader](accessibility.md) reaches every control with its own commands.
 - Below 768 px the server rail and the channel list move into a drawer behind the menu button, and context menus open as sheets at the foot of the window.
 - A finger taps, swipes and flings lists. Held still, it opens the menu a right click opens, or lifts a row that can be moved. Held on a word in a text field, it selects the word, takes the ones beside it as it moves, and opens the field's menu once you lift it. Where a finger is the computer's main pointer, controls take larger touch sizes.
 - The right button or the menu key on a text field offers cut, copy, paste and select all. A password, PIN or recovery code can only be pasted and selected.
@@ -95,11 +95,11 @@ An empty instance opens the owner setup in three steps.
 - Away from the end, a round arrow at the bottom returns to the newest message. It changes to **Nowe wiadomości** once something arrives below.
 - A search result, a pinned message or the line above a reply moves the list to that message and highlights it briefly. Up to five older pages load first if needed.
 - A link opens in the browser at once. Only a link whose words are a different address asks first, before that address is contacted, and then opens in the browser. An invite link to this instance opens its join card in the app. One to another Stellarr instance opens the address page with that address filled in: **Dalej** disconnects from this instance and shows where the invite leads, and **Wróć do …** goes back. A call goes on until then, and the page says so: where it is, whether your microphone is on, muted or in push to talk, and whether your camera or your screen is seen. Its buttons mute you and end what the others see. The keys for muting, for the sound and for talking work there as in the app, and in a field a single key types. If the connection here ends meanwhile, the page says so and stays. You stay signed in here if this device keeps the session.
-- A text over eight lines folds under **Zobacz więcej**. A click uncovers a spoiler. Tab stops on links, covered spoilers and code.
+- A text over eight lines folds under **Zobacz więcej**. A click uncovers a spoiler.
 - A message of one to three emoji alone is drawn large. A bot's reply names who used which command. Notices from the server itself carry the server's name and picture.
 - System fonts supplement the bundled Outfit letters, so emoji and other scripts depend on the fonts of this computer. Arabic and Hebrew are shaped and reordered; see [bidirectional text](bidirectional-text.md).
 
-**Code.** A block of code shows its language, its number of lines and a button that copies it. Choose the language's name to colour the block as another one, for yourself only. More than sixteen lines start folded; **Pokaż całość** opens them. Long lines do not wrap: scroll them with Shift and the wheel, a touchpad, a finger, the scrollbar or, once Tab is on the code, the arrow keys.
+**Code.** A block of code shows its language, its number of lines and a button that copies it. Choose the language's name to colour the block as another one, for yourself only. More than sixteen lines start folded; **Pokaż całość** opens them. Long lines do not wrap: scroll them with Shift and the wheel, a touchpad, a finger, or the scrollbar.
 
 **Select and copy.** Drag over the text of messages, in a channel, a thread or a private conversation, to select it by letter, also across several messages. A double click takes a word, a triple click the whole line, and Shift+click extends what is selected. So do Shift with the arrow keys, Home, End, Page Up and Page Down; with Ctrl the arrows, Home and End go by words and paragraphs and to the first and the last message, on macOS with Option and Command. Hold the pointer beyond the edge of the list to scroll on. Ctrl+C copies it as plain text, with server emoji by their names; the words under a covered spoiler are left out. In a channel or a private conversation, Ctrl+A outside a field selects every loaded message, and the words of an open profile card with them. **Kopiuj tekst** in the message menu copies the whole message. The status and the "about me" on a profile card are selected and copied the same way.
 
@@ -121,7 +121,7 @@ Ctrl+F searches only the loaded messages.
 - Your message stands at the end of the list as soon as you send it. If the send fails it goes from the list, and its words, files and reply stay in the field to be sent again.
 - Every channel, thread and conversation keeps its own draft with its files, over a server switch too. With **Nie wylogowuj mnie na tym urządzeniu** and a system key store, drafts also survive a restart, sealed on this device. A file that comes back waits for **Przygotuj plik** before it goes up. Signing out deletes the drafts. See [drafts kept on this device](direct-security.md#drafts-kept-on-this-device).
 - The formatting button opens a bar above the field with bold, italic, strikethrough, spoiler and inline code. The shortcuts are Ctrl+B, Ctrl+I, Ctrl+Shift+S for strikethrough and Ctrl+E for inline code.
-- In code mode Enter adds a line, Ctrl+Enter sends and Tab indents. Escape lets the next Tab leave the field. The app recognizes the language, or you pick one. A text longer than 20,000 characters goes as code, up to 100,000.
+- In code mode Enter adds a line, Ctrl+Enter sends, Tab indents and Shift+Tab outdents. The app recognizes the language, or you pick one. A text longer than 20,000 characters goes as code, up to 100,000.
 - Windows narrower than 768 px and touch input keep emoji and the microphone beside the field, and the microphone gives way to send while you type. Formatting, code and GIF are then in the sheet behind **+**.
 
 **Commands.** Type `/` in the field or choose **+** for the commands that work there: **Plik**, **Ankieta**, **Wydarzenie**, **GIF**, **Wiadomość głosowa**, **Zaplanuj**, **Kod**, **Spoiler**, **Przypięte**, **Status**, **Wyrzuć**, **Zbanuj** and those of the server's bots. Words after a command fill its fields, as in `/ankieta Kiedy gramy?`.
@@ -140,7 +140,7 @@ To vote, pick an answer on the card, or several where the poll allows it, and pr
 
 ### Act on a message
 
-- Hover over a message, or reach it with Tab, for the toolbar over its top-right corner: quick reactions, the emoji picker, then reply, thread, edit, pin and delete where the message and your permissions allow them. In a window narrower than 768 px a dots button on the message opens the same actions, with their names, as a sheet at the foot of the window.
+- Hover over a message for the toolbar over its top-right corner: quick reactions, the emoji picker, then reply, thread, edit, pin and delete where the message and your permissions allow them. In a window narrower than 768 px a dots button on the message opens the same actions, with their names, as a sheet at the foot of the window.
 - Right-click a message, or press the menu key on one of its controls, for the message menu: the toolbar's actions without the reactions, **Pobierz** on a file, **Kopiuj tekst**, copying a picture or its address, and **Kopiuj identyfikator** in developer mode.
 - Reactions are chips under the message; a click toggles your own. The quick reactions and **Często używane** in the pickers start from the emoji you used last on this device, kept for each server address.
 - Editing happens in place, across the whole width of the message: Enter saves, Escape or **Anuluj** leaves, and a refusal keeps the editor open with your words.
@@ -162,7 +162,7 @@ The header bell opens the inbox, on a server and on the Friends page. The calend
 
 ### Inbox
 
-**Powiadomienia** opens as a card beside the bell. The header shows the unread count, capped at 99+, and **Przeczytaj wszystkie**. The tick marks one row read and the bin deletes it at once, without a confirmation. Click a row, or press Enter on it, to open its channel or event; this marks the row read too. **Dołącz do serwera** joins an invited server straight away. **Pokaż starsze** loads older pages below the rows already loaded. Tab and Up/Down move through the rows. Escape or a click outside the card closes it.
+**Powiadomienia** opens as a card beside the bell. The header shows the unread count, capped at 99+, and **Przeczytaj wszystkie**. The tick marks one row read and the bin deletes it at once, without a confirmation. Click a row, or press Enter on it, to open its channel or event; this marks the row read too. **Dołącz do serwera** joins an invited server straight away. **Pokaż starsze** loads older pages below the rows already loaded. Up and Down move through the rows. Escape or a click outside the card closes it.
 
 The second tab, **Zaplanowane**, shows how many scheduled messages you have, failed ones included, and lists them across all servers and conversations. See [live updates](live-agenda.md).
 
@@ -323,7 +323,7 @@ Joining a voice channel opens the call's room, beside the rail and the members, 
 - **The right end** has **Tryb kinowy**, which hides the room's header and the members and gives what has the stage all of the room, **Pełny ekran** and, in a channel, **Otwórz w osobnym oknie**. Someone who may manage the server also finds **Zaproś na kanał** there. When the room is 920 px wide or less, these and the soundboard move into **Więcej opcji rozmowy**, except the window of its own, which is not offered there. In place of the arrows, that menu's **Mikrofon** and **Kamera** open **Głos i wideo**.
 - **The soundboard button** opens the server's sounds in a small panel at the button itself. Click a sound to play it to the room; rest the pointer on it to read a name its pad cuts. A board of 13 sounds or more has a search. The speaker button in the panel's head shows the volume you hear the sounds at. If you manage the server, **Zarządzaj dźwiękami** opens its **Soundboard** pane.
 
-Escape, a click elsewhere or the button that opened it closes a menu or the soundboard. With the keyboard, Tab enters an open menu at the choice in force and goes on group by group, the arrows change the choice at once, and Escape returns to the arrow that opened it.
+Escape, a click elsewhere or the button that opened it closes a menu or the soundboard. With the keyboard, the first arrow key goes to the choice in force, the next ones change it at once, and Escape returns to the arrow that opened the menu.
 
 ### The stage
 

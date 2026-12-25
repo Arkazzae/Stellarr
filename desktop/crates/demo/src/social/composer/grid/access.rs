@@ -1,6 +1,6 @@
 //! The emoji grid for a screen reader, in the web's order: the search, the
 //! categories, the tiles under their captions and what the foot names. The
-//! tiles out of sight are there too; one is marked, the one Tab stops at.
+//! tiles out of sight are there too; one is marked, the one the arrows are on.
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access, typed::Wrap};
 use accesskit::{Action as Request, Node, Role};
@@ -130,7 +130,16 @@ impl Grid {
                 };
                 self.mark(p, at);
             }
-            Button::Category(group) => self.go_to(p, *group),
+            Button::Category(group) => {
+                // Brought into the rail's sight.
+                if let Some(k) = self.marks.iter().position(|m| m.0 == *group) {
+                    let r = self.category(k);
+                    let below = r.y + r.height as i32 - self.rail.y - self.rail.height as i32;
+                    let by = below.max(0) - (self.rail.y - r.y).max(0);
+                    p.extra.rail = self.rail_offset + by;
+                }
+                p.home.focus = Some(b.clone());
+            }
             b if self.buttons.iter().any(|(other, ..)| other == b) => {
                 p.home.focus = Some(b.clone())
             }
@@ -162,21 +171,6 @@ impl EmojiPicker {
     }
     pub(crate) fn take(&mut self, stop: &EmojiStop, place: EmojiPlace) -> bool {
         self.is_open() && Grid::new(&self.panel, place).take(&mut self.panel, stop)
-    }
-    /// Whether Tab leaves the grid from where its keys are.
-    pub(crate) fn ends(&self, place: EmojiPlace, reverse: bool) -> bool {
-        let stops = Grid::new(&self.panel, place).stops(&self.panel);
-        let end = if reverse { stops.first() } else { stops.last() };
-        end == Some(&self.panel.home.focus)
-    }
-    /// The keys come back to the grid, at its first stop or its last.
-    pub(crate) fn come_back(&mut self, place: EmojiPlace, reverse: bool) {
-        self.panel.home.focus = None;
-        self.panel.extra.away = false;
-        self.panel.extra.keys = true;
-        if reverse {
-            Grid::new(&self.panel, place).tab(&mut self.panel, true)
-        }
     }
     /// The keys go to something beside the grid, which stays open.
     pub(crate) fn rest(&mut self) {

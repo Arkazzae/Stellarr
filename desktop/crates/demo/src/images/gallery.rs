@@ -497,7 +497,6 @@ impl ChatScene {
         if self.gallery_menu_event(event) {
             return true;
         }
-        let parts = self.clip_screen_parts();
         if self.clip_page().is_some() {
             // `.att-video.expanded` takes the whole room, so only a press on
             // the margins round it closes the page.
@@ -598,29 +597,6 @@ impl ChatScene {
                 g.pressed = None;
                 g.held = None;
                 self.pointer = None;
-            }
-            Event::Tab { reverse } => {
-                // A video's controls come after the bar's buttons.
-                let n = tools.len() + parts.len();
-                let on = g.video.as_ref().and_then(|v| v.focus);
-                let now = match g.focus {
-                    Some(tool) => tools.iter().position(|(t, _)| *t == tool),
-                    None => parts
-                        .iter()
-                        .position(|(part, _)| Some(*part) == on)
-                        .map(|k| k + tools.len()),
-                };
-                let to = match (now, reverse) {
-                    (Some(i), false) => (i + 1) % n,
-                    (Some(i), true) => (i + n - 1) % n,
-                    (None, false) => 0,
-                    (None, true) => n - 1,
-                };
-                g.focus = tools.get(to).map(|(tool, _)| *tool);
-                if let Some(video) = &mut g.video {
-                    let part = to.checked_sub(tools.len()).and_then(|k| parts.get(k));
-                    video.focus = part.map(|(part, _)| *part);
-                }
             }
             Event::Key(Key::Enter) if g.focus.is_some() => chosen = g.focus,
             Event::Key(Key::Enter) => g.paused = !g.paused,

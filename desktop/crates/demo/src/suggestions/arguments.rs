@@ -57,7 +57,7 @@ pub(super) struct Active {
     /// The press is on the words of an argument, and a drag selects them.
     pulls: bool,
     /// The button with the keys, which the next Enter presses: one a reader
-    /// moved to, or the bot's name Shift+Tab went back to.
+    /// moved to.
     pub held: Option<Part>,
     /// The words a true-or-false argument offers.
     pub offer: Offer,
@@ -698,8 +698,6 @@ impl ChatScene {
             }
             Event::Key(Key::Find | Key::PageUp | Key::PageDown) => return false,
             Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if !self.preedit.is_empty() => {}
-            // Back from the first field is the bot's name.
-            Event::Tab { reverse: true } if self.after_bot_name() => self.hold_bot_name(),
             Event::Tab { reverse } => self.go_to_argument(!reverse),
             Event::Key(Key::Escape) => self.leave_command(true),
             Event::Key(Key::Enter | Key::Submit) => self.run_active(),
@@ -729,25 +727,16 @@ impl ChatScene {
         }
         true
     }
-    /// The keys are in the first field of a bot's command.
-    fn after_bot_name(&self) -> bool {
-        self.command().is_some_and(|active| {
-            let bot = matches!(active.entry.what, What::Bot(_));
-            bot && active.current == 0 && !active.fields.is_empty()
-        })
-    }
     /// The keys go to the bot's name.
     fn hold_bot_name(&mut self) {
         if let Some(active) = &mut self.suggestions.active {
             active.held = Some(Part::Bot);
         }
     }
-    /// The keys while the bot's name has them. Tab leads on to the first
-    /// field, and back out of the command's box.
+    /// The keys while the bot's name has them. Tab goes on to the first field.
     fn bot_name_event(&mut self, event: &Event) -> bool {
         match event {
-            Event::Tab { reverse: true } => return false,
-            Event::Tab { .. } => self.go_to(0),
+            Event::Tab { reverse } => self.go_to(if *reverse { usize::MAX } else { 0 }),
             Event::Key(Key::Escape) => self.leave_command(true),
             Event::Key(Key::Find | Key::PageUp | Key::PageDown) => {
                 self.hold_bot_name();

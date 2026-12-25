@@ -266,12 +266,9 @@ impl Colour {
                 Some((x, y)) if laid.card.contains(x, y) => Tint::Used,
                 _ => Tint::Ignored,
             },
-            Event::Tab { reverse } => {
-                self.on = match (self.on, reverse) {
-                    (Part::Square, false) | (Part::Code, true) => Part::Hue,
-                    (Part::Hue, false) | (Part::Square, true) => Part::Code,
-                    _ => Part::Square,
-                };
+            // The code is the card's one field.
+            Event::Tab { .. } => {
+                self.on = Part::Code;
                 Tint::Used
             }
             Event::Key(Key::SelectAll) => {

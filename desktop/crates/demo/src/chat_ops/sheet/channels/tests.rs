@@ -273,11 +273,13 @@ fn the_keyboard_carries_channels_and_sections() {
     space(&mut s);
     assert_eq!(moved(&mut s).unwrap().1, Target::Section(Some("g2".into())));
     answer(&mut s);
-    // Sections step past each other, and Tab drops without moving on.
+    // Sections step past each other, and Tab leaves one carried.
     s.sheet.focus = Some(Hit::Grip(section("g2")));
     space(&mut s);
     key(&mut s, &[Key::Up]);
     s.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(moved(&mut s), None);
+    space(&mut s);
     let first = Target::SectionBeside {
         other: 0,
         after: false,

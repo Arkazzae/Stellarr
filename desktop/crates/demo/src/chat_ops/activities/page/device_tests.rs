@@ -124,7 +124,7 @@ fn a_page_hears_the_level_the_person_lets_it_until_they_stop_it() {
 
     // Yes: its Stop is there at once, the level comes when it is open.
     asks(&mut c, 2);
-    c.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut c);
     c.event(Event::Text(" ".into()), 0);
     answered(&mut c, 1, 2, true);
     let stop = target(&c, Bar::Stop(LEVEL)).expect("its Stop");

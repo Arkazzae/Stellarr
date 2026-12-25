@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(presence.node.toggled(), Some(Toggled::False));
         assert!(presence.node.supports_action(accesskit::Action::Click));
         // Focus follows the keyboard.
-        c.event(Event::Tab { reverse: false }, 0);
+        c.event(Event::Key(Key::Down), 0);
         let focused: Vec<_> = tree(&c).items.into_iter().filter(|i| i.focused).collect();
         assert_eq!(focused.len(), 1);
         // A screen reader's focus and click (Enter) work the switch.
@@ -580,7 +580,7 @@ mod tests {
         assert!(c.stage_panel());
         assert!(dialog(&c));
         c.appearance.focus = None;
-        c.event(Event::Tab { reverse: false }, 0);
+        c.event(Event::Key(Key::Down), 0);
         assert!(c.appearance.focus.is_some() && c.shell.media_focus.is_none());
         // The call's question lies over the whole window, the sheet included.
         c.shell.share_warning = true;

@@ -306,7 +306,7 @@ fn the_volume_comes_out_of_the_head() {
     let at = middle(part(&s, Part::Level));
     press(&mut s, at);
     assert!(s.board_panel().unwrap().height > before);
-    s.event(Event::Tab { reverse: false }, 0);
+    assert!(s.board_focus(Part::Volume));
     key(&mut s, Key::Left);
     assert_eq!(volume(&s), 95);
     // Dragged, also past its end and off the panel.
@@ -487,9 +487,7 @@ fn the_sounds_are_read_once_a_call_when_it_opens_and_when_they_change() {
     assert_eq!(s.board_note(0), Some(web!("soundboard.loadFailed")));
     open(&mut s, DOCK);
     answer(&mut s, Ok(Page::Soundboard(board(2))));
-    s.event(Event::Tab { reverse: false }, 0);
-    s.event(Event::Tab { reverse: true }, 0);
-    assert_eq!(s.shell.board.panel.focus, Some(Part::Pad(1)));
+    assert!(s.board_focus(Part::Pad(1)));
     // Changed on the server while it is open: the keyboard stays on the
     // sound it was on.
     s.invalidate(Changes {

@@ -492,16 +492,9 @@ fn an_open_dialog_takes_the_keys_the_pointer_and_the_reader() {
             .rect
     };
     press(&mut c, UNLOCK);
-    // Tab goes round the dialog alone.
-    let mut seen = vec![];
-    for _ in 0..5 {
-        seen.push(c.appearance.encryption.hold.focus.unwrap());
-        c.appearance_event(Event::Tab { reverse: false });
-    }
-    assert_eq!(
-        seen,
-        [Hit::Input, Hit::Forgot, Hit::Cancel, Hit::Close, Hit::Input]
-    );
+    // Its one field keeps the keyboard, whatever Tab is pressed for.
+    c.appearance_event(Event::Tab { reverse: false });
+    assert_eq!(c.appearance.encryption.hold.focus, Some(Hit::Input));
     // A press where the pane's button stands does nothing to the pane.
     click(&mut c, at.x + 4, at.y + 4);
     assert!(!matches!(step(&c), Step::Forgot));

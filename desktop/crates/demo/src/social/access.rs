@@ -14,6 +14,7 @@ use crate::chat_ops::ActivityLayer;
 use crate::chat_ops::agenda::picker::Part;
 use crate::chat_ops::agenda::when::Spot;
 use crate::inline::access::{headed, spoken};
+use crate::shell::into_view_beside;
 use crate::transcript::access::{attached, file_words, word};
 use accesskit::{HasPopup, Live, Node, Role, Toggled};
 mod parts;
@@ -660,8 +661,7 @@ impl ChatScene {
         (!words.is_empty()).then(|| words.join(", "))
     }
 
-    /// Moves the keyboard focus to the control at `i`, as Tab would. The
-    /// field takes no focus of its own: typing reaches it while nothing else
+    /// Moves the keyboard focus to the control at `i`. The field takes no focus of its own: typing reaches it while nothing else
     /// holds the focus.
     pub(crate) fn social_focus(&mut self, i: usize) -> bool {
         if !self.social_readable() {
@@ -684,7 +684,10 @@ impl ChatScene {
                 p.home.find = false;
                 p.home.focus = None;
             }
-            b => self.focus_on(b),
+            b => {
+                self.focus_on(b.clone());
+                self.bring_in(&b, into_view_beside)
+            }
         }
         self.social.hover = None;
         true

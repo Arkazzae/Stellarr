@@ -562,10 +562,9 @@ impl Input {
                         WKey::Named(NamedKey::Space) => {
                             return (!key.repeat).then(|| Event::Text(" ".into()));
                         }
-                        WKey::Named(NamedKey::Enter | NamedKey::Tab) if key.repeat => return None,
+                        WKey::Named(NamedKey::Enter) if key.repeat => return None,
                         WKey::Named(
                             NamedKey::Enter
-                            | NamedKey::Tab
                             | NamedKey::ArrowUp
                             | NamedKey::ArrowDown
                             | NamedKey::Escape,

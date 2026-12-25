@@ -845,21 +845,17 @@ fn keyboard_walks_tabs_controls_and_results() {
             None,
         ),
     );
-    c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.panel.focus, Some(Target::Close));
-    c.event(Event::Tab { reverse: false }, 0);
+    c.event(Event::Key(Key::Down), 0);
     assert_eq!(c.panel.focus, Some(Target::Row(0)));
     c.event(Event::Key(Key::Down), 0);
     assert_eq!(c.panel.focus, Some(Target::Row(1)));
     c.event(Event::Key(Key::Down), 0);
     assert_eq!(c.panel.focus, Some(Target::Row(1)));
-    // The docked panel is one stop in the shell's Tab ring.
-    c.event(Event::Tab { reverse: false }, 0);
-    assert!(!c.panel_has_focus());
-    assert_eq!(c.focus.focused, c.next(None, false));
-    c.event(Event::Tab { reverse: true }, 0);
-    assert!(c.panel_has_focus());
-    assert_eq!(c.panel.focus, Some(Target::Row(1)));
+    // Tab moves nothing here and asks for no frame.
+    for reverse in [false, true] {
+        assert!(!c.event(Event::Tab { reverse }, 0));
+        assert_eq!(c.panel.focus, Some(Target::Row(1)));
+    }
     c.event(Event::Key(Key::Up), 0);
     c.event(Event::Key(Key::Up), 0);
     assert_eq!(c.panel.focus, Some(Target::Tab(1)));
@@ -966,6 +962,22 @@ fn screen_reader_reads_the_panel_and_moves_its_focus() {
         let count = |role| tree.items.iter().filter(|i| i.node.role() == role).count();
         assert_eq!(count(Role::MultilineTextInput), usize::from(room), "{w}");
         assert_eq!(count(Role::Tab), TABS, "{w}");
+    }
+}
+
+#[test]
+fn a_reader_gets_to_the_results_scrolled_out_of_view() {
+    use crate::accessibility::Target as Node;
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    let pins = (0..30).map(|i| pin(&format!("p{i}"), "2026-01-02T00:00:00Z"));
+    c.lookup_result(0, t, ResultView::Rows(pins.collect(), None));
+    let rows = |t: &Node| matches!(t, Node::Panel(Target::Row(_)));
+    for back in [false, true] {
+        c.panel.focus = None;
+        let names = crate::accessibility::read_through(&mut c, back, rows);
+        assert_eq!(names.len(), 30);
     }
 }
 
@@ -1219,15 +1231,16 @@ fn a_recording_plays_in_the_media_tab() {
     c.event(Event::Up, 0);
     let at = player(&c, "s").unwrap().position;
     assert!((9. ..11.).contains(&at), "{at}");
-    // The keys of the web's sliders, then the player's own order.
+    // The keys of the web's sliders.
     c.panel.focus = Some(sound(ClipPart::Seek));
     c.event(Event::Key(Key::Home), 0);
     assert!(player(&c, "s").unwrap().position < 0.5);
-    let mut order = vec![];
-    for _ in 0..5 {
-        c.event(Event::Tab { reverse: false }, 0);
-        order.push(c.panel.focus.unwrap());
-    }
+    // The player's own order, and Tab moves nothing in it.
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.panel.focus, Some(sound(ClipPart::Seek)));
+    let order = c.panel_targets();
+    let at = order.iter().position(|t| *t == sound(ClipPart::Seek));
+    let order = &order[at.unwrap() + 1..];
     let parts = [ClipPart::Mute, ClipPart::Volume, ClipPart::Download];
     assert_eq!(order[..3], parts.map(sound));
     assert_eq!(order[3], Target::Sound(1, ClipPart::Play));
@@ -1276,15 +1289,7 @@ fn a_video_of_the_media_tab_plays_on_a_page_of_its_own() {
     for word in ["wycieczka.mp4", "Odtwórz wycieczka.mp4"] {
         assert!(read.iter().any(|l| l == word), "{word} in {read:?}");
     }
-    // The bar's buttons, then the player's, round and round.
-    let mut order = vec![];
-    for _ in 0..9 {
-        c.event(Event::Tab { reverse: false }, 0);
-        order.push(c.clip_page().unwrap().focus);
-    }
-    assert_eq!(order[..3], [None, None, Some(ClipPart::Surface)]);
-    assert_eq!(order[7..], [Some(ClipPart::Full), None]);
-    // A reader goes to any of them.
+    // A reader goes to the bar's buttons and to the player's.
     let go = |c: &mut ChatScene, k| {
         use crate::accessibility::{Snapshot, Target};
         let tree = Snapshot::new(1., None, Some(c));

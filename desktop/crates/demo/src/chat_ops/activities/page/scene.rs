@@ -28,11 +28,11 @@ impl ChatScene {
         self.activity.scale.unwrap_or(1.0)
     }
     /// Takes in what the running activities and the players in messages
-    /// raised since the last call: a new picture, its focus leaving past an
-    /// edge, a dock peek, a notice, its own full screen, a copy.
+    /// raised since the last call: a new picture, a dock peek, a notice, its
+    /// own full screen, a copy.
     /// True when the screen changed. The app calls it whenever it is woken.
     pub fn receive_activity(&mut self, now: u64) -> bool {
-        let played = self.receive_players(now);
+        let played = self.receive_players();
         self.receive_sides(now) || played
     }
     fn receive_sides(&mut self, now: u64) -> bool {
@@ -58,7 +58,6 @@ impl ChatScene {
     fn grant(&mut self, side: Side, ask: Ask, now: u64) -> bool {
         match ask {
             Ask::Redraw => true,
-            Ask::Left { next } => self.focus_left(side, next),
             Ask::Peek => self.peek_dock(side, now),
             Ask::Notice(text) => {
                 self.activity.say(&text);
@@ -183,28 +182,6 @@ impl ChatScene {
             Support::Device => Some(web!("activities.unsupported.desktop")),
             other => Some(language::worker_message(other.reason())),
         }
-    }
-    /// The page gave its focus away past its edge: the app's next or
-    /// previous stop takes it, never the page again.
-    fn focus_left(&mut self, side: Side, next: bool) -> bool {
-        // On the call's stage the stage keeps the order and the keyboard.
-        if side == Side::Call && self.on_stage() {
-            return self.slot_left(next);
-        }
-        let Some(parts) = self.parts_on(side) else {
-            return false;
-        };
-        let order = self.session_order(side, &parts);
-        let running = self.activity.sessions.on_mut(side);
-        let Some(s) = running.filter(|s| s.focus == Some(Target::Body)) else {
-            return false;
-        };
-        let n = order.len();
-        let at = order.iter().position(|t| *t == Target::Body).unwrap_or(0);
-        s.focus = (1..n)
-            .map(|i| order[if next { (at + i) % n } else { (at + n - i) % n }])
-            .find(|t| *t != Target::Body);
-        true
     }
     /// The page asked to show the full-screen dock a moment.
     fn peek_dock(&mut self, side: Side, now: u64) -> bool {

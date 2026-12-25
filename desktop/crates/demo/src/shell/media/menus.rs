@@ -729,19 +729,6 @@ impl ChatScene {
                 self.shell.pop.held = None;
                 return false;
             }
-            // The keyboard comes in at the first stop and stays until the
-            // panel closes. The choices of a group are one stop, at the one
-            // in force.
-            Event::Tab { reverse } => {
-                let stop = |p: &Placed| match p.row {
-                    Row::Pick(.., false) => None,
-                    _ => p.row.call().map(Control::Call),
-                };
-                let stops = l.rows.iter().filter_map(stop).collect();
-                if let Some(c) = ring_step(stops, self.pop_focus(), *reverse) {
-                    self.pop_reach(c)
-                }
-            }
             Event::Key(Key::Down | Key::Right) => return self.pop_arrow(l, false),
             Event::Key(Key::Up | Key::Left) => return self.pop_arrow(l, true),
             _ => return false,
@@ -777,11 +764,24 @@ impl ChatScene {
         true
     }
     /// The next choice of the group the keyboard is in comes into force, as
-    /// in the browser's groups of radio buttons.
+    /// in the browser's groups of radio buttons. The first arrow comes in at
+    /// the panel's first choice in force, unless a field has the keyboard.
     fn pop_arrow(&mut self, l: &Laid, back: bool) -> bool {
         let at = self.pop_focus();
+        let of_panel = |c: Call| l.rows.iter().any(|p| p.row.call() == Some(c));
         let Some(Control::Call(Call::Pick(id))) = at else {
-            return false;
+            if self.typing() || matches!(at, Some(Control::Call(c)) if of_panel(c)) {
+                return false;
+            }
+            let mut chosen = l.rows.iter().filter_map(|p| match p.row {
+                Row::Pick(.., true) => p.row.call(),
+                _ => None,
+            });
+            let first = chosen.next();
+            if let Some(c) = first {
+                self.pop_reach(Control::Call(c))
+            }
+            return first.is_some();
         };
         let group = l.rows.iter().filter_map(|p| match p.row {
             Row::Pick(i, ..) if i / 10 == id / 10 => Some(Control::Call(Call::Pick(i))),
@@ -1014,9 +1014,6 @@ mod tests {
     fn key(scene: &mut ChatScene, key: Key) {
         scene.event(Event::Key(key), 0);
     }
-    fn tab(scene: &mut ChatScene, reverse: bool) {
-        scene.event(Event::Tab { reverse }, 0);
-    }
     fn chosen(scene: &ChatScene, index: u8) -> u8 {
         scene.voice.as_ref().unwrap().choice(index)
     }
@@ -1161,25 +1158,26 @@ mod tests {
         for mut s in [stage(1600, 420), call(1280, 420)] {
             s.call_action(Call::Pick(0));
             open(&mut s, Menu::Mic);
-            tab(&mut s, false);
-            assert_eq!(s.pop_focus(), Some(row(0)));
+            // Tab does not come in; an arrow does, at the choice in force.
+            let out = s.pop_focus();
+            s.event(Event::Tab { reverse: false }, 0);
+            assert_eq!(s.pop_focus(), out);
+            key(&mut s, Key::Down);
+            assert_eq!((s.pop_focus(), chosen(&s, 3)), (Some(row(0)), 0));
             // An arrow puts the next choice into force, round the ends too.
             key(&mut s, Key::Up);
             assert_eq!((s.pop_focus(), chosen(&s, 3)), (Some(row(5)), 5));
             key(&mut s, Key::Down);
             key(&mut s, Key::Down);
             assert_eq!((s.pop_focus(), chosen(&s, 3)), (Some(row(1)), 1));
-            // A group is one stop; the last is the way to the settings, which
-            // comes into sight.
-            tab(&mut s, false);
-            assert_eq!(s.pop_focus(), Some(row(10 + chosen(&s, 4))));
-            tab(&mut s, false);
+            // The last row is the way to the settings, which comes into sight
+            // for a reader. An arrow does nothing there.
+            assert!(s.focus_pop(Call::Footer));
+            key(&mut s, Key::Down);
             assert_eq!(s.pop_focus(), Some(Control::Call(Call::Footer)));
             let l = s.pop_layout().unwrap();
             let last = l.rows.last().unwrap().rect;
             assert!(last.y + last.height as i32 <= l.view.y + l.view.height as i32);
-            tab(&mut s, false);
-            assert_eq!(s.pop_focus(), Some(row(1)));
             key(&mut s, Key::Escape);
             assert_eq!(s.shell.pop.menu, None);
             assert_eq!(s.pop_focus(), Some(menu(Menu::Mic)));

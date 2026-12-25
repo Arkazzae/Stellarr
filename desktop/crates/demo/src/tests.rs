@@ -38,42 +38,23 @@ fn edit_polish_text_and_commit_once() {
 }
 
 #[test]
-fn tab_switch_send_and_restore() {
+fn switch_send_and_restore() {
     let mut scene = ChatScene::new(1280, 800, 100);
-    // Shift+Tab from the end passes send and the composer actions, then
-    // reaches the field, as on web.
-    for _ in 0..8 {
-        scene.event(Event::Tab { reverse: true }, 0);
-        if scene.focus.focused == Some(Control::Input) {
-            break;
-        }
-    }
+    let field = scene.geometry.text;
+    click(&mut scene, field);
     assert!(scene.ime_position().is_some());
     scene.event(Event::Text("szkic".into()), 0);
     scene.event(Event::Key(Key::PageUp), 0);
     let offset = scene.room().timeline.offset();
-    // Shift+Tab from the field walks back through the messages' own
-    // buttons, as the web's page does, and then reaches the rail.
-    let mut passed = false;
-    for _ in 0..500 {
-        scene.event(Event::Tab { reverse: true }, 0);
-        match scene.focus.focused {
-            Some(Control::Channel(3)) => break,
-            Some(c) if transcript::entry_of(c).is_some() => passed = true,
-            _ => {}
-        }
+    // Tab goes nowhere from the field, and asks for no frame.
+    for reverse in [false, true] {
+        assert!(!scene.event(Event::Tab { reverse }, 0));
+        assert_eq!(scene.focus.focused, Some(Control::Input));
     }
-    assert!(passed);
-    assert_eq!(scene.room().timeline.offset(), offset);
-    scene.event(Event::Key(Key::Enter), 0);
+    let channel = control(&scene, Control::Channel(3));
+    click(&mut scene, channel);
     assert_eq!(scene.active, 3);
-    // Tab walks on past the messages to the field.
-    for _ in 0..500 {
-        scene.event(Event::Tab { reverse: false }, 0);
-        if scene.focus.focused == Some(Control::Input) {
-            break;
-        }
-    }
+    click(&mut scene, field);
     assert!(scene.room().draft.body.is_empty());
     scene.event(Event::Text("Cześć!".into()), 0);
     let send = scene.geometry.send;
@@ -320,8 +301,7 @@ fn typing_during_a_pending_send_keeps_only_the_new_words() {
 fn login_masks_its_password_and_sends_it_once() {
     let mut login = Login::new(320, 300, "https://localhost".into());
     login.event(Event::Text("Lena".into()));
-    // Past the forgotten-password link, as on the web.
-    login.event(Event::Tab { reverse: false });
+    // From field to field, past the forgotten-password link.
     login.event(Event::Tab { reverse: false });
     assert!(login.ime_position().is_none());
     login.event(Event::Text("aą".into()));
@@ -469,7 +449,7 @@ fn local_actions_round_trip_and_keep_draft() {
     scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.room().messages.len(), 9);
     tool(&mut scene, 8, Delete(8));
-    scene.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut scene);
     scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.room().messages.len(), 8);
 }
@@ -522,7 +502,7 @@ fn live_actions_target_ids_after_remote_prepend() {
     scene.chat_result(0, stellarr_client::chat_ops::ResultView::Done);
     tool(&mut scene, 2, Delete(2));
     assert_eq!(scene.take_action(), None);
-    scene.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to_end(&mut scene);
     scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(
         scene.take_action(),
@@ -735,7 +715,33 @@ fn escape_in_the_composer_keeps_the_field_the_draft_and_the_reply() {
 }
 
 #[test]
-fn escape_in_code_mode_lets_the_next_tab_leave_the_field() {
+fn tab_goes_round_the_text_fields_of_a_form_past_everything_else() {
+    use crate::editor::tab_field;
+    let order = ["link", "name", "switch", "code", "save"];
+    let field = |t: &&str| matches!(*t, "name" | "code");
+    let on = |at: Option<&'static str>, reverse| tab_field(order, field, at.as_ref(), reverse);
+    assert_eq!(
+        [false, true].map(|r| on(None, r)),
+        [Some("name"), Some("code")]
+    );
+    for (from, next, back) in [
+        ("name", "code", "code"),
+        ("code", "name", "name"),
+        ("switch", "code", "name"),
+        ("save", "name", "code"),
+    ] {
+        assert_eq!(on(Some(from), false), Some(next), "{from}");
+        assert_eq!(on(Some(from), true), Some(back), "{from}");
+    }
+    // The only field keeps the keyboard.
+    assert_eq!(
+        tab_field(["name", "save"], field, Some(&"name"), false),
+        None
+    );
+}
+
+#[test]
+fn tab_indents_code_whatever_came_before() {
     use Control::*;
     let mut scene = ChatScene::new(1280, 800, 8);
     let active = scene.active;
@@ -744,21 +750,13 @@ fn escape_in_code_mode_lets_the_next_tab_leave_the_field() {
     scene.event(Event::Tab { reverse: false }, 0);
     assert_eq!(scene.room().draft.body, "  ");
     assert_eq!(scene.focus.focused, Some(Input));
-    // Escape arms the way out once; a key in between disarms it.
+    // Escape leaves the field as it is, and Tab indents as before.
     scene.event(Event::Key(Key::Escape), 0);
-    scene.event(Event::Text("x".into()), 0);
     scene.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(scene.room().draft.body, "  x  ");
     assert_eq!(scene.focus.focused, Some(Input));
-    scene.event(Event::Key(Key::Escape), 0);
-    assert_eq!(scene.focus.focused, Some(Input));
-    scene.event(Event::Tab { reverse: false }, 0);
-    assert_ne!(scene.focus.focused, Some(Input));
-    assert_eq!(scene.room().draft.body, "  x  ");
-    // Back in the field, Tab indents again.
-    scene.focus.focused = Some(Input);
-    scene.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(scene.room().draft.body, "  x    ");
+    assert_eq!(scene.room().draft.body, "    ");
+    scene.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(scene.room().draft.body, "  ");
 }
 
 /// What a busy server sends that only the rooms show leaves the stage's

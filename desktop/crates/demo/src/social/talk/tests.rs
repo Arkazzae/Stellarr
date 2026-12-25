@@ -134,16 +134,12 @@ fn the_keyboard_and_a_reader_reach_what_a_message_holds() {
     let mut scene = open(vec![message("1", 0, words)], None);
     let id = row(&scene, "1").private().unwrap().id().clone();
     let (link, hidden) = (Stop::Link(0), Stop::Spoiler(0));
-    let mut walk = vec![];
-    for _ in 0..60 {
-        scene.event(Event::Tab { reverse: false }, 0);
-        if let Some(Button::Row(of, part)) = &scene.social.home.focus
-            && !walk.contains(part)
-        {
-            assert_eq!(*of, id);
-            walk.push(*part);
-        }
-    }
+    let all = scene.social_buttons().into_iter();
+    let part = |b| match b {
+        Button::Row(of, part) if of == id => Some(part),
+        _ => None,
+    };
+    let walk: Vec<_> = all.filter_map(|(b, ..)| part(b)).collect();
     use RowPart::{Author, Word};
     assert_eq!(
         walk,
@@ -174,12 +170,12 @@ fn the_keyboard_and_a_reader_reach_what_a_message_holds() {
     let name = crate::composer::writing_name(Control::Language);
     let language = tree.iter().position(|i| i.node.label() == name);
     assert!(last < language.unwrap());
-    // Tab stays in the code, so a reader is told the way out.
+    // Enter and Tab write in the code, so a reader is told what sends it.
     let field = tree
         .iter()
         .rfind(|i| i.node.role() == Role::MultilineTextInput);
     let told = field.and_then(|i| i.node.description()).unwrap();
-    assert!(told.contains("Escape"), "{told}");
+    assert!(told.contains("+Enter wysyła"), "{told}");
     scene.toggle_code();
     // The space bar uncovers a word and writes nothing; a link takes Enter.
     on(&mut scene, hidden);
@@ -246,14 +242,14 @@ fn a_phones_dots_open_what_a_message_offers() {
     scene.press_sheet_action(words);
     assert_eq!(scene.take_action(), Some(Action::Copy("Zobacz".into())));
 
-    // The dots have the keyboard again, which opens it and walks it too.
+    // The dots have the keyboard again, which opens it too.
     let held = |scene: &ChatScene| {
         let on = Button::Row(PrivateId("2".into()), RowPart::More);
         listed(scene).is_empty() && scene.social.home.focus == Some(on)
     };
     assert!(held(&scene));
     scene.event(Event::Key(Key::Enter), 0);
-    scene.event(Event::Tab { reverse: false }, 0);
+    crate::accessibility::read_to(&mut scene, save);
     scene.event(Event::Key(Key::Enter), 0);
     let saved = scene.take_action();
     assert!(matches!(saved, Some(Action::Social(Op::SaveFile(f))) if f.id == "p"));
@@ -485,21 +481,14 @@ fn the_keyboard_stops_in_the_words_of_a_message() {
         Some(Button::Row(_, RowPart::Word(stop))) => Some(*stop),
         _ => None,
     };
-    let tab = |scene: &mut ChatScene| {
-        for _ in 0..40 {
-            scene.event(Event::Tab { reverse: false }, 0);
-            if on(scene).is_some() {
-                return;
-            }
-        }
-        panic!("no stop in the words");
-    };
-    tab(&mut scene);
-    assert_eq!(on(&scene), Some(Stop::Spoiler(0)));
+    let id = row(&scene, "1").private().unwrap().id().clone();
+    let word = |stop| Button::Row(id.clone(), RowPart::Word(stop));
+    scene.focus_on(word(Stop::Spoiler(0)));
     scene.event(Event::Key(Key::Enter), 0);
     assert!(row(&scene, "1").spoken_body().contains("tajne"));
-    tab(&mut scene);
-    assert_eq!(on(&scene), Some(Stop::Link(0)));
+    // The keyboard stays on the words that came up, link and all.
+    assert!(on(&scene).is_some());
+    scene.focus_on(word(Stop::Link(0)));
     scene.event(Event::Key(Key::Enter), 0);
     let there = Action::OpenWeb("https://example.org/a".into());
     assert_eq!(scene.take_action(), Some(there));
