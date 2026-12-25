@@ -205,7 +205,7 @@ stellarr bot validate <file>
 - *Since `0.6.3`*, `stellarr dev` puts its tools behind a pill in a corner of the page. They list issues (refused calls, thrown errors, manifest changes), the room and its limits, players (up to four side by side in one tab, **Make host**, **Remove**), the look the frame hears (theme, accent, language, device size), the network (delay, offline, lost messages), devices, the save, shared storage and assets, the manifest and package, full screen with the dock, and the host version the frame meets. An edit to the folder reloads every frame as you save; a changed `stellarr.json` needs a restart.
 - *Since `0.6.3`*, `connect()` listens for errors the activity throws and promise rejections nobody handles, from the moment the SDK loads. Where the host asks for them (an `open` reply with `devIssues: true`, which `stellarr dev` sends and Stellarr instances do not), it sends each to the host for the Issues panel: kind, message (up to `512` characters), file, line, column and stack (up to `2 KiB`), at most `10` a second, and up to `20` thrown before the session opened. Elsewhere it keeps and sends nothing. It never changes how the activity runs and never rejects into it.
 - `stellarr dev` frames the activity as a default instance does: under `/_activity/<key>/` on the simulator's own address, with an opaque origin, the instance's `sandbox`, `allow`, CSP and headers, and a console notice that browser storage is unavailable there. `--dedicated-origin` frames it on `game-<hash>.localhost` instead, as an instance with `STELLARR_ACTIVITY_DOMAIN` does (that variant does not check the instance's per-launch cookie, so a `fetch` with `credentials: "omit"` succeeds there and gets `403` on an instance). `stellarr dev --instance` previews always use a dedicated preview origin.
-- `stellarr bot validate <file>` takes exactly one file and no other option. A valid manifest prints `<id> <version> · <n> command(s)` and exits `0`. Each fault prints to stderr as `<file>: <path>: <problem>` and the exit status is `1`, as it is for a file that cannot be read or a wrong command line. The rules are in [Writing a bot](bots.md#the-manifest).
+- `stellarr bot validate <file>` takes exactly one file and no other option. A valid manifest prints `<id> <version> · <n> command(s)`, with `posts messages of its own` in the line when it asks for `messages.send`, and exits `0`. Each fault prints to stderr as `<file>: <path>: <problem>` and the exit status is `1`, as it is for a file that cannot be read or a wrong command line. The rules are in [Writing a bot](bots.md#the-manifest).
 - `stellarr validate`, `stellarr pack` and `stellarr dev --instance` print each file or folder they leave out with the reason, and the published files whose extension has no type of its own.
 
 ---
@@ -215,16 +215,22 @@ stellarr bot validate <file>
 The server-side entry point for [bot workers](bots.md). It needs Node.js `22+`, runs in a program of yours and not in a browser, and has no dependencies.
 
 ```ts
-import { connectBot, decline } from "@stellarr/sdk/bots";
+import { connectBot, decline, escapeText, SendError, splitText } from "@stellarr/sdk/bots";
 import type {
-  Bot, BotArgument, BotLogger, BotManifest, CommandContext, CommandHandler, ConnectBotOptions, Decline,
+  Bot, BotArgument, BotLogger, BotManifest, BotState, CommandContext, CommandHandler, ConnectBotOptions, Decline,
+  Destination, SendErrorCode, SendOptions, SentMessage,
 } from "@stellarr/sdk/bots";
 ```
+
+What is marked **new** in this section needs `0.6.4` or later.
 
 | Function | Signature | Description |
 | --- | --- | --- |
 | `connectBot` | `connectBot(options: ConnectBotOptions): Promise<Bot>` | Connects to the instance's bot gateway (`/hubs/bots`) and serves `options.commands`. Rejects, before any request, for an address or an option the SDK refuses. Otherwise resolves after the first connection has settled: after `ready`, or when the instance refused the credential (`4401`) or reported the bot disabled (`4403`). While the instance cannot be reached it does not settle and retries until `signal` aborts. |
 | `decline` | `decline(reason?: string): Decline` | Returned by a handler instead of text: ends the invocation with no message. `reason`: up to `200` UTF-16 units without control characters, shown to the member who used the command alone; otherwise it is dropped with a warning. |
+| `splitText` | `splitText(text: string, limit?: number): string[]` | **New.** Cuts a text into parts of at most `limit` UTF-16 units (`2,000` by default): at a line end when that leaves a part at least half full, then at white space, never inside a character. Parts are trimmed and never blank; a blank text has none. |
+| `escapeText` | `escapeText(text: string): string` | **New.** Puts a backslash before every character that would format `text`, so that a message shows it as it is. Use it before `splitText`. |
+| `SendError` | `class SendError extends Error` | **New.** What `bot.send` rejects with. See [Sending a message](#sending-a-message). |
 
 ### `ConnectBotOptions`
 
@@ -232,12 +238,15 @@ import type {
 | --- | --- | --- |
 | `instance` | `string` | The instance's origin, `https://` or `wss://`. `http://` and `ws://` only with `allowPlaintext: true` and a loopback address, a private address (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `::1`, `fc00::/7`, `fe80::/10`) or a host name of one label. No path, query, fragment or credentials. |
 | `token` | `string` | The bot's credential: non-empty, without white space. Sent in `Authorization: Bearer` to this origin only; a redirect is never followed. |
-| `commands` | `Record<string, CommandHandler>` | Handlers by command name, across every revision the worker serves. |
+| `commands?` | `Record<string, CommandHandler>` | Handlers by command name, across every revision the worker serves. Optional (**new**): a bot may have none. |
 | `manifests?` | `(BotManifest \| string \| Uint8Array)[]` | The manifests the worker serves. Rejects before connecting when one is invalid (the rules of `stellarr bot validate`) or declares a command with no handler, and logs each revision in `ready.revisions.pinned` it has no manifest for. |
 | `allowPlaintext?` | `boolean` | Default `false`. |
 | `ca?` | `string \| Uint8Array \| (string \| Uint8Array)[]` | PEM certificate or authority for an instance whose certificate no public authority signed. The instance is then verified against it alone, and no option turns verification off. It relies on Node's global `WebSocket` using the plain `Agent` dispatcher (Node 22 and 24, as measured); where that does not hold, `connectBot` rejects instead of connecting unverified. |
 | `logger?` | `BotLogger` | `{ info?, warn?, error?, log? }`, each taking `(...parts)`. `log` is used for a level the logger has no method for. Default `console`. |
 | `signal?` | `AbortSignal` | Stops the worker. Aborting before `connectBot` resolves rejects it with the signal's reason; aborting afterwards closes the bot as `close()` does. |
+| `stopOnSignals?` | `boolean` | **New.** Closes the bot on the first `SIGTERM` or `SIGINT`, as `close()` does, also before `connectBot` has resolved. Default `false`. |
+| `onState?` | `(state: BotState) => void \| Promise<void>` | **New.** Called with each state after the first, `connecting`, from before `connectBot` resolves. An error it throws is logged. |
+| `onDestinations?` | `(destinations: readonly Destination[]) => void \| Promise<void>` | **New.** Called with the list once the instance has sent it, and each time it changes. An error it throws is logged. |
 
 ### `Bot`
 
@@ -245,6 +254,31 @@ import type {
 | --- | --- | --- |
 | `closed` | `Promise<number>` | Resolves with the close code when the SDK stops for good: `4001` (superseded), `4401` (credential refused), or `1000` after `close()`. |
 | `close()` | `() => Promise<number>` | Stops the worker (no reconnection, no more retries) and resolves like `closed`. |
+| `state` | `BotState` | **New.** `"connecting"`, `"ready"`, `"disabled"` (`4403`, tried again once a minute) or `"closed"` (for good). |
+| `features` | `readonly string[]` | **New.** What the instance of the last connection lists in `ready.features`. Has `"messages.send"` where `send` works. Empty before the first connection is ready. |
+| `destinations` | `readonly Destination[]` | **New.** `{ installationId, channelId }` of every channel the bot may post in now. A new list each time it changes. |
+| `send(options)` | `(options: SendOptions) => Promise<SentMessage>` | **New.** Posts a message no command asked for. Needs the permission `messages.send` and a channel the server's owner has chosen for it. |
+
+### Sending a message
+
+**New.** `bot.send(options)`. The guide is [Messages of its own](bots.md#messages-of-its-own).
+
+| `SendOptions` field | Type | Description |
+| --- | --- | --- |
+| `channelId` | `string` | One of `destinations`. |
+| `installationId?` | `string` | Looked up in `destinations` when it is left out. |
+| `text` | `string` | `1` to `2,000` UTF-16 units after trimming white space from both ends, not blank. |
+| `key?` | `string` | `1` to `64` visible ASCII characters without spaces, belonging to the channel. The same key with the same text within `24 h` posts once and returns the first receipt. Default: a random one. |
+| `timeoutMs?` | `number` | How long to wait for the receipt, through reconnections and the rate limit. Default `120,000`. |
+
+It resolves with `SentMessage`, `{ messageId, installationId, channelId, key }`, once the message is stored. Messages of one installation go out one at a time, in the order of the calls. It always rejects with a `SendError`:
+
+| `SendError` field | Type | Description |
+| --- | --- | --- |
+| `code` | `SendErrorCode` | From the instance: `invalid_message`, `unknown_installation`, `not_permitted`, `channel_not_allowed`, `conflict`, `rate_limited`. From the SDK: `invalid_message` too, `unsupported` (the instance has no `messages.send`), `timeout`, `closed`. [What each asks for](bots.md#when-a-message-is-not-posted). |
+| `key` | `string` | The key of the message, the random one included. |
+| `retryAfterMs?` | `number` | With `rate_limited`: how long the instance asks to wait. |
+| `uncertain` | `boolean` | `true` when the message may have been stored although no receipt came. Send it again with the same key. |
 
 ### `CommandHandler` and `CommandContext`
 
@@ -280,9 +314,25 @@ A handler returns the reply (`1` to `2,000` UTF-16 units after trimming white sp
 | `4001`, `4401` | Terminal: `closed` resolves and nothing reconnects. |
 | `4403` | Retried once a minute. |
 | Any other close code | Reconnects with backoff. |
+| A message of its own | **New.** Sent again with its key over a new connection, or when no answer came within `15 s`, until the instance answers or `timeoutMs` ends. The limit of the instance is `30` a minute per installation; the SDK waits it out within `timeoutMs`. |
 | A reply retry | The computed text is sent again over a new connection, without calling the handler again, until the instance acknowledges it, answers a code other than `rate_limited`, or the window ends. |
 
 Close codes in full are in [Writing a bot](bots.md#close-codes). The instance's side of the protocol, with every frame and error code, is the [bot contract](../../sdk/BOT-CONTRACT.md).
+
+### Testing (`@stellarr/sdk/bots/testing`)
+
+**New.** `startTestInstance({ manifest, channels? }): Promise<TestInstance>` starts an instance for a bot's tests in the test's own process, on a free loopback port, with the bot installed. It keeps the rules of the protocol and has no members, no rate limit of its own and no storage.
+
+| `TestInstance` member | Type | Description |
+| --- | --- | --- |
+| `connection` | `{ instance, token, allowPlaintext: true }` | Spread it into the options of `connectBot`. |
+| `installationId`, `channelIds` | `string`, `string[]` | The installation, and the channels the bot may post in: `channels` of them, `1` by default. |
+| `messages` | `TestMessage[]` | What the bot has posted with `send`, oldest first: `{ messageId, installationId, channelId, key, text }`. |
+| `invoke(name, args?)` | `Promise<{ text } \| { declined: true, reason? }>` | Runs a command as a member would. Rejects for a command or arguments the manifest does not have. |
+| `allow(channelIds)` | `void` | Makes these the channels the bot may post in, and tells it. |
+| `refuse(code, retryAfterMs?)` | `void` | Refuses the next message with that code. |
+| `disconnect()` | `void` | Cuts the connection. The bot connects again by itself. |
+| `close()` | `Promise<void>` | Stops the instance. |
 
 ---
 

@@ -1,12 +1,16 @@
 # Writing a bot
 
-A bot is a program that answers slash commands. A member types `/rzut 2d6` in a channel, Stellarr sends the command to your program, and your program returns one line of text that appears in the channel under the bot's name. `@stellarr/sdk/bots` is the server-side half of `@stellarr/sdk`: it keeps the connection to the instance, checks arguments against your handlers, and sends the replies.
+A bot is a program that answers slash commands, posts messages of its own, or does both. A member types `/rzut 2d6` in a channel, Stellarr sends the command to your program, and the text your program returns appears in the channel under the bot's name. Or something happens elsewhere, such as a push to a repository, and your program posts it. `@stellarr/sdk/bots` is the server-side half of `@stellarr/sdk`: it keeps the connection to the instance, calls your handlers, and sees that a reply or a message arrives once.
 
 This page is for the person who writes the bot. The instance owner and the server owners who admit and install it are described in [Bots](../admin/bots.md).
 
+If you only want to post from a script or a CI job, an [incoming webhook](../admin/webhooks.md) needs no program that stays connected. A bot is worth it when it answers commands, posts in several channels or servers, or has to know what became of a message.
+
 ## What a bot is in v1
 
-- **Commands only.** A bot answers a command a member chose to run, with one plain-text reply or a decline. It cannot read what is said in a channel, send a message nobody asked for, or choose where a reply goes.
+- **It answers commands.** A member chooses to run one, and the bot gives one text reply in that channel or declines. It does not choose where a reply goes.
+- **It posts messages of its own,** if its manifest asks for that and only in the channels a server's owner chose for it. See [Messages of its own](#messages-of-its-own).
+- **It reads nothing else.** What is said in a channel, who is on a server and what its channels are called never reach a bot.
 - **Your program connects out.** The instance never connects to your program or to an address in your manifest. Your program opens one WebSocket to `/hubs/bots` and keeps it open, so it can run behind NAT.
 - **One program, many installations.** A single connection serves every server that installed the bot. A program that serves several instances opens a separate connection to each, with the credential of each.
 
@@ -17,12 +21,14 @@ flowchart LR
     Worker -->|"wss://.../hubs/bots, Authorization: Bearer"| Instance["Stellarr instance"]
     Instance -->|"command.invoke"| Worker
     Worker -->|"reply or decline"| Instance
+    Worker -->|"message.send"| Instance
 ```
 
 ## Prerequisites
 
 - **Node.js `22+`.** The SDK uses the runtime's own `WebSocket` and has no dependencies.
-- `npm install @stellarr/sdk`, `0.6.1` or later: the first release with the `@stellarr/sdk/bots` entry point.
+- `npm install @stellarr/sdk`, `0.6.1` or later: the first release with the `@stellarr/sdk/bots` entry point. What is marked **new** on this page needs `0.6.4` or later.
+- For messages of its own, an instance that takes them: `bot.features` then has `messages.send`. An older one refuses a manifest that asks for the permission.
 - A credential, which the instance owner generates in **Cockpit → Bots** and shows once.
 
 ## The manifest
@@ -61,8 +67,8 @@ Every field shown is required. A command with no fields uses `"options": []`.
 | `description` | Not blank, up to 240 bytes. |
 | `author.name` | Not blank, up to 64 bytes. |
 | `author.url` | An `https://` link with a lowercase DNS host and no port, printable ASCII after it, at most 2,048 bytes. Informational: it carries no credentials. |
-| `permissions` | A list that contains `commands.respond`, once, and nothing else. That is the only permission in v1. |
-| `commands` | 1 to 32 commands. |
+| `permissions` | `commands.respond` to answer commands, `messages.send` to post messages of its own (**new**), or both, each once. |
+| `commands` | 1 to 32 commands with `commands.respond`. Without it an empty list, `[]`. |
 | `commands[].name` | Matches the same pattern as `id`. Unique among the commands. |
 | `commands[].description` | Not blank, up to 240 bytes. |
 | `commands[].options` | Up to 8 fields. Each `name` matches the same pattern and is unique within its command. |
@@ -89,6 +95,8 @@ npx stellarr bot validate stellarr.bot.json
 ```text
 dice 1.0.0 · 1 command
 ```
+
+A bot that asks for `messages.send` has `posts messages of its own` in that line, after its commands if it has any.
 
 ```text
 stellarr.bot.json: extra: unknown field.
@@ -151,8 +159,7 @@ process.on("SIGTERM", () => bot.close());
 process.on("SIGINT", () => bot.close());
 
 // Resolves when the SDK stops for good: 1000 after close(), 4001 when another worker took this credential,
-// 4401 when the token was revoked or replaced. The SDK has already logged the reason. Exit with status 0 so a
-// supervisor that restarts only on failure does not start this worker again in a loop.
+// 4401 when the token was revoked or replaced. The SDK has already logged the reason.
 const code = await bot.closed;
 console.error(`Stopped (close code ${code}).`);
 process.exit(0);
@@ -163,6 +170,7 @@ Points to notice:
 - The handler returns text, or `decline(reason)` when it cannot read the expression. `roll` returns `null` for an expression it cannot read, and `??` turns that into a decline.
 - `manifests` lets `connectBot` check, before it connects, that every declared command has a handler.
 - `bot.closed` resolves when the SDK has stopped for good. The worker then exits instead of staying idle.
+- `bot.close()` on a signal lets a container stop at once. In a release that has it, `stopOnSignals: true` does the same (**new**).
 
 ### Environment
 
@@ -178,7 +186,7 @@ Points to notice:
 STELLARR_URL=https://chat.example.com STELLARR_BOT_TOKEN=<credential> node worker.mjs
 ```
 
-The first connection that the instance accepts pairs the bot. Then the instance owner can tell the server owners to install it. Nothing is printed while the worker is healthy.
+The first connection that the instance accepts pairs the bot. Then the instance owner can tell the server owners to install it. Nothing is printed while the worker is healthy. While it cannot connect, the log says why: a name that does not resolve, a certificate that is not trusted, a proxy that does not pass the connection on.
 
 ### Run it in a container
 
@@ -200,15 +208,17 @@ And a Compose service, with the credential in an `.env` file beside it:
 services:
   dice:
     build: ./dice
-    restart: on-failure
+    restart: unless-stopped
     environment:
       STELLARR_URL: https://chat.example.com
       STELLARR_BOT_TOKEN: ${DICE_BOT_TOKEN}
 ```
 
-`restart: on-failure` matters. The worker exits with status `0` when the SDK gives up for good (another worker took its place, or its credential was revoked), and a supervisor that restarts on every exit (`restart: always` or `unless-stopped` in Docker, `Restart=always` in systemd) would start it again, and again. With `on-failure` the container stays stopped, and its log says why. Because status `0` also means "stopped on purpose", watch the log or the instance's **Cockpit → Bots** page for a bot that is **Offline** when it should not be.
+Use `restart: unless-stopped`. With `restart: on-failure` Docker does not start the container again after the Docker daemon or the host restarts, so the bot would stay down until somebody notices. Under systemd, `Restart=on-failure` with the unit enabled is fine: an enabled unit starts with the machine.
 
-Run **one worker per credential**. A second one with the same credential takes the connection from the first, which then stops.
+A worker whose credential was revoked or replaced (4401) exits, and Docker starts it again. That does no harm: the pause between the attempts doubles up to a minute, and the log says each time that the credential is refused, until you give the container the new one. Look at the log, or at **Cockpit → Bots** on the instance, when a bot is **Offline** and should not be.
+
+Run **one worker per credential**. A second one with the same credential takes the connection from the first, which then stops, and a supervisor that starts the first again has the two take it from each other in turn.
 
 ### Plain connections
 
@@ -222,7 +232,7 @@ Two things to know before you use it:
   services:
     dice:
       build: ./dice
-      restart: on-failure
+      restart: unless-stopped
       environment:
         STELLARR_URL: http://stellarr
         ALLOW_PLAINTEXT: "true"
@@ -250,12 +260,15 @@ const bot = await connectBot({ instance, token, commands /* , options */ });
 | --- | --- | --- |
 | `instance` | `string` | **Required.** The instance's origin: `https://chat.example.com` or `wss://chat.example.com`. The path is always `/hubs/bots`; an address with a path, a query, a fragment or credentials is refused. |
 | `token` | `string` | **Required.** The credential. It is sent in an `Authorization: Bearer` header to this origin only, and a redirect is never followed. |
-| `commands` | `Record<string, CommandHandler>` | **Required.** One handler per command name, across every revision the worker serves. |
+| `commands` | `Record<string, CommandHandler>` | One handler per command name, across every revision the worker serves. A bot without commands leaves it out (**new**; an earlier release wants at least `{}`). |
 | `manifests` | `(BotManifest \| string \| Uint8Array)[]` | The manifests this worker serves: parsed objects, JSON text or bytes. `connectBot` rejects before it connects if one is invalid or declares a command with no handler, and logs every pinned revision that has no manifest. |
 | `allowPlaintext` | `boolean` | Allow `ws://` and `http://` for a loopback address, a private address or a one-label name. Default `false`. |
 | `ca` | PEM `string`, `Uint8Array`, or a list of them | A certificate or authority for an instance whose certificate no public authority signed. See [A private certificate](#a-private-certificate). |
 | `logger` | `{ info?, warn?, error?, log? }` | Where the SDK writes what an operator needs to see. Default `console`, each line starting with `[stellarr bots]`. |
 | `signal` | `AbortSignal` | Stops the worker. `connectBot` keeps retrying a connection it cannot make for as long as it runs, so this is how to give up. Aborting after it resolved closes the bot as `bot.close()` does. |
+| `stopOnSignals` | `boolean` | **New.** Close the bot on `SIGTERM` and `SIGINT`, also while it is still connecting. Default `false`. The process ends by itself when nothing else keeps it running, such as a timer of yours. |
+| `onState` | `(state: BotState) => void` | **New.** Called with each state after the first one, from before `connectBot` resolves. See [Inside a larger program](#inside-a-larger-program). |
+| `onDestinations` | `(destinations: readonly Destination[]) => void` | **New.** Called with where the bot may post, once it is connected and whenever that changes. |
 
 It returns a `Bot`:
 
@@ -263,8 +276,12 @@ It returns a `Bot`:
 | --- | --- |
 | `closed` | A `Promise<number>` that resolves with the close code when the SDK stops for good: `4001` (superseded), `4401` (credential refused), or `1000` after `close()`. |
 | `close()` | Stops the worker, with no reconnection and no more retries, and resolves like `closed`. |
+| `state` | **New.** `"connecting"` (no connection yet, or none since one was lost), `"ready"`, `"disabled"` (4403) or `"closed"` (for good). |
+| `features` | **New.** What the instance takes beyond the first version of the protocol. It has `"messages.send"` where `send` works. |
+| `destinations` | **New.** Where the bot may post now: a list of `{ installationId, channelId }`. |
+| `send(options)` | **New.** Posts a message. See [Messages of its own](#messages-of-its-own). |
 
-When does it settle? `connectBot` rejects, before any request, for an address or an option the SDK refuses. Otherwise it resolves once the first connection has settled: after the instance sent `ready`, or when the instance refused the credential (4401, and `closed` has already resolved) or reported the bot disabled (4403, and the SDK tries again once a minute). While the instance cannot be reached it **does not settle**: it logs the cause and retries until `signal` aborts, which rejects it with the signal's reason.
+When does it settle? `connectBot` rejects, before any request, for an address or an option the SDK refuses. Otherwise it resolves once the first connection has settled: after the instance sent `ready`, or when the instance refused the credential (4401, and `closed` has already resolved) or reported the bot disabled (4403, and the SDK tries again once a minute). While the instance cannot be reached it **does not settle**: it logs the cause and retries until `signal` aborts, which rejects it with the signal's reason. `connectBot` resolves for a bot that is ready, disabled or refused alike, and `bot.state` says which.
 
 ### What a handler receives
 
@@ -295,7 +312,7 @@ The instance has already checked the arguments against the manifest: a missing r
 A handler that returns text sends it as the reply. The reply:
 
 - is 1 to **2,000 UTF-16 units** (an emoji outside the basic plane counts as two) and not blank, measured after white space is trimmed from both ends (the instance trims it too);
-- is plain text with the rules of a [webhook message](../admin/webhooks.md#how-a-message-looks-to-members): `@name`, `@everyone` and `@here` stay plain text and notify nobody, no preview is fetched, and a labelled link shows as its literal text;
+- is text with the rules of a [webhook message](../admin/webhooks.md#how-a-message-looks-to-members): `@name`, `@everyone` and `@here` stay plain text and notify nobody, no preview is fetched, and a labelled link shows as its literal text. What does format it is under [Formatting](#formatting);
 - appears under the bot's name with a `bot` label and a line naming the member who used the command and the command, and carries no reference to another message;
 - always lands in the channel where the command was used. A destination or an author in a frame is invalid.
 
@@ -373,7 +390,7 @@ The close code is how the instance tells a worker why. The SDK acts on them like
 | 4403 | The bot is disabled in Cockpit. | Tries again once a minute, so enabling it again needs nothing from you. |
 | Anything else | For example `1011`, an internal failure of the instance. | Logs it and reconnects with backoff. |
 
-A refused upgrade before any close code (HTTP 401 for a header the instance cannot read, or 429 after more than 30 failed attempts a minute from one address, or a proxy that does not forward WebSocket upgrades or the `Authorization` header) reaches the SDK only as a connection that could not be opened, and it retries with backoff. If the log keeps saying so, check the address, the proxy and the credential in that order.
+A refused upgrade has no close code: HTTP 401 for a header the instance cannot read, 429 after more than 30 failed attempts a minute from one address, or a proxy that does not forward WebSocket upgrades or the `Authorization` header. The runtime tells the SDK only that the connection could not be opened. The SDK then asks the same address with an ordinary request, without the credential and at most once a minute, and logs what it finds after `why it could not be opened:` (**new**): the name does not resolve, nothing listens there, the certificate is not trusted, the address redirects, or the instance is there and the WebSocket does not get through to it. It retries with backoff meanwhile.
 
 ### A private certificate
 
@@ -394,13 +411,201 @@ With `ca` the instance is verified against it **alone**, in place of the public 
 
 `ca` depends on the runtime: it relies on the plain `Agent` that Node's global `WebSocket` uses by default, which is an undocumented detail of Node 22 and 24, as measured. If your application replaced the global dispatcher or you run another runtime, `connectBot` rejects instead of connecting unverified.
 
+## Messages of its own
+
+**New.** A bot whose manifest has the permission `messages.send` can post without a command. The owner of each server chooses the channels for it, apart from the channels its commands work in, and none is chosen to begin with.
+
+### A complete bot: Reporter
+
+Reporter has no commands. It posts one message about each event it is told of. Its `stellarr.bot.json`:
+
+```json
+{
+  "protocol": 1,
+  "id": "example-reporter",
+  "version": "1.0.0",
+  "name": "Reporter",
+  "description": "Posts what happened in a repository.",
+  "author": { "name": "Example", "url": "https://example.com" },
+  "permissions": ["messages.send"],
+  "commands": []
+}
+```
+
+`reporter.mjs`:
+
+```js
+import { readFile } from "node:fs/promises";
+import { connectBot, escapeText, SendError, splitText } from "@stellarr/sdk/bots";
+
+const manifest = JSON.parse(await readFile(new URL("./stellarr.bot.json", import.meta.url), "utf8"));
+
+const bot = await connectBot({
+  instance: process.env.STELLARR_URL,
+  token: process.env.STELLARR_BOT_TOKEN,
+  manifests: [manifest],
+  stopOnSignals: true,
+  onDestinations: list => console.log(`may post in ${list.length} channel(s)`),
+});
+
+/** `event.id` stays the same for one event, so an event that is handled twice is posted once. */
+async function report(event) {
+  const text = `**${escapeText(event.repository)}**\n${escapeText(event.summary)}`;
+  for (const { installationId, channelId } of bot.destinations) {
+    for (const [part, piece] of splitText(text).entries()) {
+      try {
+        await bot.send({ installationId, channelId, text: piece, key: `${event.id}.${part}` });
+      } catch (error) {
+        if (!(error instanceof SendError)) throw error;
+        console.error(`event ${event.id} was not posted to ${channelId}: ${error.message}`);
+        break;
+      }
+    }
+  }
+}
+
+await report({ id: "push-1024", repository: "example/repo", summary: "3 commits pushed to main" });
+await bot.closed;
+```
+
+Replace the last call to `report` with whatever tells your program about events: a timer that asks a service, a queue, an HTTP server of yours. Run it as [Dice](#run-it) is run.
+
+### Where it may post
+
+`bot.destinations` is the list of channels the owners have chosen, over every server that installed the bot, as `{ installationId, channelId }`. The SDK keeps it up to date, and `onDestinations` is called when it changes. It holds identifiers only: a bot does not learn what a channel or a server is called. If your bot has to post different things in different channels, let the server's owner give you the channel's identifier (with **Developer mode** on in their settings, a channel's menu has **Copy ID**), or let them say it with a command: a handler gets `installationId` and `channelId` too.
+
+The list can be empty, and that is normal: nobody has installed the bot yet, or the owner chose no channel. The instance checks every message again when it arrives, so a channel that was taken away a moment ago refuses it.
+
+### `bot.send`
+
+```js
+const receipt = await bot.send({ channelId, text: "3 commits pushed to main", key: "push-1024" });
+console.log(receipt.messageId);
+```
+
+| Field | Meaning |
+| --- | --- |
+| `channelId` | **Required.** One of `bot.destinations`. |
+| `installationId` | The installation the channel belongs to. Looked up in `bot.destinations` when it is left out. |
+| `text` | **Required.** 1 to 2,000 UTF-16 units once white space is trimmed from both ends, with the look of a [reply](#replies). `splitText(text)` cuts a longer one into parts that fit, at line ends where it can. |
+| `key` | Your name for this message: 1 to 64 visible ASCII characters without spaces. See below. |
+| `timeoutMs` | How long to wait for the receipt, through a lost connection and the rate limit. Default `120000`. |
+
+It resolves with `{ messageId, installationId, channelId, key }` once the message is stored and visible. Messages of one installation go out in the order of the calls, one at a time. There is no need to wait for a connection: a message sent while there is none waits for it, up to `timeoutMs`.
+
+**Give each message a key.** When the connection drops before the receipt arrives, nobody can tell whether the message was stored. The SDK sends it again with the same key, and the instance posts it only if it has not yet. A key made from the event itself, such as a commit or a delivery id, does the same over a restart of your program: for 24 hours the same key with the same text in the same channel returns the first message and posts nothing. A key belongs to one channel, so an event posted in three channels can use one key. If an id is longer than 64 characters, hash it: `createHash("sha256").update(id).digest("hex").slice(0, 32)`. Without a `key` the SDK makes a random one, which covers a lost connection and not a restart.
+
+**Limit.** 30 messages a minute for each installation. The SDK waits it out within `timeoutMs`, so a short burst only arrives later. If you have more to say than that, put it in fewer messages.
+
+### When a message is not posted
+
+`bot.send` rejects with a `SendError`. Its `code` says what to do:
+
+| `code` | Meaning | What to do |
+| --- | --- | --- |
+| `invalid_message` | The text, the key or another field breaks a rule. `message` says which. | Fix the program. |
+| `unknown_installation` | Not an installation of this bot, or not any more. | Drop it. The server removed the bot. |
+| `not_permitted` | The revision the owner accepted, or the current one, has no `messages.send`, or the installation waits for its owner to accept something. | Drop it, or keep it until `onDestinations` lists the channel again. |
+| `channel_not_allowed` | The owner has not chosen this channel, or it was deleted. | The same. |
+| `conflict` | The key was used in this channel for another text within 24 hours. | Use a key of its own for each message. |
+| `rate_limited` | The wait would go past `timeoutMs`. `retryAfterMs` says how long it is. | Send it again later, with the same key. |
+| `unsupported` | The instance is too old for messages of a bot's own. `bot.features` says so before you try. | Ask the instance's owner to update. |
+| `timeout` | No receipt came within `timeoutMs`. | Send it again with the same key. |
+| `closed` | The bot was closed, or stopped for good (4001, 4401). | Send it again after a restart, with the same key. |
+
+`error.uncertain` is `true` when the message may be in the channel although no receipt came. Sending it again with the **same** key is safe. With a new one it could appear twice.
+
+Nothing is queued at the instance. A message your program still holds when it stops is lost unless you keep it yourself.
+
+## Formatting
+
+Replies and messages are formatted as a member's message is: `**strong**`, `*emphasis*`, `~~strike~~`, `||spoiler||`, `` `code` `` and fenced code blocks. The [webhook page](../admin/webhooks.md#formatting) lists all of it. There are no headings, lists, tables or labelled links.
+
+Text that is not yours can hold those characters by accident: a file called `__init__.py`, a commit message with a `*`. `escapeText(text)` puts a backslash before each one, so that members see the text as it was written (**new**):
+
+```js
+import { escapeText, splitText } from "@stellarr/sdk/bots";
+
+const text = `**${escapeText(author)}** pushed: ${escapeText(commitMessage)}\nhttps://example.com/commit/1024`;
+for (const part of splitText(text)) await bot.send({ channelId, text: part });
+```
+
+- Escape first and split afterwards. The backslashes count towards the 2,000 units, and `splitText` does not part one from its character.
+- An address inside escaped text is shown and cannot be clicked. Put an address that should be a link outside it, as above.
+- Inside `` `code` `` a backslash is a backslash. Do not escape what you put there.
+- Names after an `@` need nothing: a bot's message notifies nobody.
+
+## Inside a larger program
+
+`await connectBot(...)` at the top of a file is right for a worker that does nothing else. In a program with other work it is not: while the instance cannot be reached the promise stays open, and everything below the line waits. Keep the promise instead, and await it where the bot is needed:
+
+```js
+import { createServer } from "node:http";
+import { connectBot } from "@stellarr/sdk/bots";
+
+let state = "connecting";
+const connecting = connectBot({
+  instance: process.env.STELLARR_URL,
+  token: process.env.STELLARR_BOT_TOKEN,
+  manifests: [manifest],
+  onState: now => { state = now; },
+});
+// It rejects only for a mistake in the options, before any connection is made.
+connecting.catch(error => {
+  console.error(error.message);
+  process.exit(2);
+});
+
+createServer((request, response) => {
+  // For the health check of a container or a monitor.
+  response.writeHead(state === "ready" ? 200 : 503).end(state);
+}).listen(8080);
+
+async function report(channelId, text, key) {
+  const bot = await connecting;
+  return bot.send({ channelId, text, key });
+}
+```
+
+`state` is `connecting` while there is no connection, `ready` when commands and messages go through, `disabled` while the instance's owner has the bot switched off, and `closed` when the SDK has stopped for good. After `closed` only a restart of the program helps, and after 4401 only a new credential.
+
+## Test your bot
+
+**New.** `@stellarr/sdk/bots/testing` starts a small instance inside your test, with your bot installed on it. It speaks the real protocol on a loopback port, so the test runs your handlers and `bot.send` as they are, without Docker, an account or a credential:
+
+```js
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { connectBot, decline } from "@stellarr/sdk/bots";
+import { startTestInstance } from "@stellarr/sdk/bots/testing";
+
+const manifest = JSON.parse(await readFile(new URL("./stellarr.bot.json", import.meta.url), "utf8"));
+
+test("rolls dice, and says what it cannot read", async t => {
+  const instance = await startTestInstance({ manifest });
+  t.after(() => instance.close());
+  const bot = await connectBot({
+    ...instance.connection,
+    manifests: [manifest],
+    commands: { rzut: ({ args }) => (args.dice === "2d6" ? "2d6 → 8" : decline("Use a form like 2d6.")) },
+  });
+  t.after(() => bot.close());
+
+  assert.deepEqual(await instance.invoke("rzut", { dice: "2d6" }), { text: "2d6 → 8" });
+  assert.deepEqual(await instance.invoke("rzut", { dice: "?" }), { declined: true, reason: "Use a form like 2d6." });
+});
+```
+
+For a bot that posts, `instance.channelIds` are the channels it may post in (`channels: 2` in the options makes two) and `instance.messages` is what it posted. `instance.allow([])` takes the channels away as an owner would, `instance.refuse("rate_limited", 200)` refuses the next message, and `instance.disconnect()` cuts the connection. It keeps the rules of the protocol and has no members, no rate limit of its own and no storage, so try the bot on a real instance as well before you hand it over.
+
 ## Without the SDK
 
 The SDK is optional. A program in any language can speak the protocol directly:
 
 - Open `wss://<instance>/hubs/bots` with the WebSocket subprotocol `stellarr.bot.v1` and the header `Authorization: Bearer <credential>`. A browser cannot set that header, and no `Origin` or cookie is used.
-- Each frame is one UTF-8 JSON object in a text message, up to 32 KiB, with a `type`: `ready`, `revisions.changed`, `ping` and `command.invoke` from the instance; `pong`, `interaction.reply` and `interaction.decline` from you; and `interaction.result` and `interaction.error` back from the instance.
-- Ignore frame types and fields you do not know. Send a frame or field added later only when `ready.features` names it.
+- Each frame is one UTF-8 JSON object in a text message, up to 32 KiB, with a `type`: `ready`, `revisions.changed`, `destinations.changed`, `ping` and `command.invoke` from the instance; `pong`, `interaction.reply`, `interaction.decline` and `message.send` from you; and `interaction.result`, `interaction.error`, `message.result` and `message.error` back from the instance.
+- Ignore frame types and fields you do not know. Send a frame or field added later only when `ready.features` names it. `message.send` is one: it needs `messages.send` there.
 - Treat a connection on which nothing has arrived for twice `pingIntervalMs` as lost.
 
 The [bot contract](../../sdk/BOT-CONTRACT.md) has the exact frames, the error codes, the receipt rules for retried replies and the close codes.
