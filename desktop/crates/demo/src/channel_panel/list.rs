@@ -96,6 +96,9 @@ pub(super) enum Kind {
     More,
 }
 
+/// A target without its place in the list, and the id of what is there.
+pub(super) type Press = (Target, Option<String>);
+
 /// One block of the body, in content coordinates: x from the panel's left
 /// edge, y from the top of the scrolling body.
 pub(super) struct Slot {
@@ -791,6 +794,18 @@ impl ChatScene {
 }
 
 impl ChatScene {
+    /// What a press on `t` is on, wherever the list moves it meanwhile.
+    fn panel_press(&self, t: Target) -> Press {
+        let row = |i: usize| self.panel.rows.get(i).map(|r| r.id.clone());
+        let item = |i: usize| self.panel.items.get(i).map(Item::key);
+        match t {
+            Target::Row(i) => (Target::Row(0), row(i)),
+            Target::Unpin(i) => (Target::Unpin(0), row(i)),
+            Target::Item(i) => (Target::Item(0), item(i)),
+            Target::Sound(i, part) => (Target::Sound(0, part), item(i)),
+            t => (t, None),
+        }
+    }
     /// Rows of a pinned, search or material page. A refresh replaces the
     /// list in place; a next page is appended without repeats.
     pub(super) fn panel_rows(&mut self, mut rows: Vec<Wire>, next: Option<Op>) {
@@ -866,7 +881,6 @@ impl ChatScene {
         if p.unpin.as_deref() == Some(id) {
             p.unpin = None
         }
-        p.down = None;
         let assets: Vec<String> = p
             .items
             .iter()
@@ -1149,7 +1163,7 @@ impl ChatScene {
                 return false;
             }
             // What is selected in the search goes on wherever the pointer is.
-            Event::Move(x, _) if self.panel.down == Some(Target::Query) => {
+            Event::Move(x, _) if matches!(self.panel.down, Some((Target::Query, _))) => {
                 self.point_query(*x, true);
                 return true;
             }
@@ -1165,10 +1179,11 @@ impl ChatScene {
                 return false;
             }
             Event::Down => {
+                let down = at.map(|t| self.panel_press(t));
                 let p = &mut self.panel;
                 p.focused = true;
                 p.keyboard = false;
-                p.down = at;
+                p.down = down;
                 self.focus = Focus::default();
                 if let (Some(Target::Query), Some((x, _))) = (at, pointer) {
                     self.panel.focus = at;
@@ -1191,8 +1206,8 @@ impl ChatScene {
                 if !inside && down.is_none() {
                     return false;
                 }
-                if let Some(t) = down
-                    && at == Some(t)
+                if let Some(t) = at
+                    && down == Some(self.panel_press(t))
                 {
                     self.panel_activate(t)
                 }

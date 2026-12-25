@@ -4,6 +4,7 @@ mod events_row;
 mod motion;
 mod navigation;
 pub(crate) use navigation::dashed;
+mod press;
 mod rows;
 mod scroll_bar;
 mod servers;
@@ -221,6 +222,8 @@ pub(super) struct Shell {
     move_error: Option<String>,
     settle: Option<navigation::Settle>,
     seat: navigation::Seat,
+    /// What the button went down on.
+    pub held: press::Held,
     /// How far the rail was scrolled before its list got shorter, and since
     /// when: folding takes the scroll back as it goes.
     scrolled_from: Option<(i32, Option<u64>)>,
@@ -637,6 +640,7 @@ impl ChatScene {
     /// what it lit itself, and nothing lights up behind it.
     pub(super) fn refresh(&mut self) {
         self.fit_room();
+        self.follow_press();
         if self.shell.page_pointed {
             if self.window_over() {
                 self.leave_page()
@@ -1760,6 +1764,7 @@ impl ChatScene {
             }
             Event::Down => {
                 self.voice_press = self.share_question_hit();
+                self.note_press(self.voice_press);
                 return asked;
             }
             Event::Up if self.voice_press.is_some() => {

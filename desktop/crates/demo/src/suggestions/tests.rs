@@ -245,6 +245,41 @@ fn a_long_list_scrolls_and_the_pointer_chooses_nothing_by_itself() {
     assert_eq!(c.room().draft.body, "@osoba00 ");
     assert!(c.over_transcript(x, y));
 }
+/// The button goes down on the lowest row, and comes up there once `update`
+/// arrived.
+fn press_lowest_through(c: &mut ChatScene, update: impl FnOnce(&mut ChatScene)) {
+    let card = c.suggestion_rect();
+    let on = |y: &i32| {
+        let at = (card.x + 30, *y);
+        c.row_at(at).or(row(c, at)).is_some()
+    };
+    let low = (card.y..card.y + card.height as i32).rfind(on).unwrap();
+    for e in [Event::Move(card.x + 30, low), Event::Down] {
+        c.event(e, 0);
+    }
+    update(c);
+    c.event(Event::Up, 0);
+}
+#[test]
+fn a_person_held_while_the_members_change_is_the_one_chosen() {
+    let people = |names: &[&str]| -> Vec<_> {
+        let member = |name: &&str| stellarr_client::Member {
+            id: name.to_string(),
+            username: name.to_string(),
+            display_name: name.to_string(),
+            ..Default::default()
+        };
+        names.iter().map(member).collect()
+    };
+    for (names, written) in [(["maja", "marta"], "@marta "), (["maja", "marek"], "@ma")] {
+        let mut c = scene(1280);
+        c.mention_members(&people(&["marta"]));
+        write(&mut c, "@ma");
+        press_lowest_through(&mut c, |c| c.mention_members(&people(&names)));
+        assert_eq!(c.room().draft.body, written);
+    }
+}
+
 #[test]
 fn a_low_window_keeps_the_whole_list_in_reach() {
     let mut c = scene(1280);
@@ -427,14 +462,9 @@ fn a_command_that_cannot_run_now_stays_listed_and_does_nothing() {
     choose(&mut c, "głosówka");
     assert!(c.taping() && c.room().draft.body.is_empty());
 }
-#[test]
-fn a_name_two_commands_share_waits_for_a_choice() {
-    let mut c = scene(1280);
-    write(&mut c, "/pogoda");
-    let Some(Action::Chat(0, Op::SuggestCommands(token))) = c.take_action() else {
-        panic!()
-    };
-    let bot = |installation: &str, name: &str| BotCommand {
+/// The command /pogoda of a bot.
+fn weather(installation: &str, name: &str) -> BotCommand {
+    BotCommand {
         installation_id: installation.into(),
         name: "pogoda".into(),
         description: "Weather".into(),
@@ -449,8 +479,35 @@ fn a_name_two_commands_share_waits_for_a_choice() {
             required: true,
             description: "How many?".into(),
         }],
+    }
+}
+#[test]
+fn a_command_held_while_others_arrive_is_the_one_used() {
+    let [one, two] = [("one", "Chmurka"), ("two", "Wicher")].map(|(id, name)| weather(id, name));
+    let (alone, second) = (vec![one.clone()], vec![two.clone(), one.clone()]);
+    // The other one comes in above it, or takes its place.
+    for (before, after, used) in [
+        (alone, second.clone(), true),
+        (vec![one, two], second, false),
+    ] {
+        let mut c = scene(1280);
+        write(&mut c, "/pogoda");
+        let Some(Action::Chat(0, Op::SuggestCommands(token))) = c.take_action() else {
+            panic!()
+        };
+        c.receive_commands(token, before);
+        press_lowest_through(&mut c, |c| c.receive_commands(token, after));
+        assert_eq!(c.commanding(), used);
+    }
+}
+#[test]
+fn a_name_two_commands_share_waits_for_a_choice() {
+    let mut c = scene(1280);
+    write(&mut c, "/pogoda");
+    let Some(Action::Chat(0, Op::SuggestCommands(token))) = c.take_action() else {
+        panic!()
     };
-    let both = vec![bot("one", "Chmurka"), bot("two", "Wicher")];
+    let both = vec![weather("one", "Chmurka"), weather("two", "Wicher")];
     c.receive_commands(token + 1, both.clone());
     assert!(!c.suggesting(), "another request's answer");
     c.receive_commands(token, both);

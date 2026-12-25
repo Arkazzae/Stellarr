@@ -250,6 +250,7 @@ impl ChatScene {
         if let Some(sent) = self.outgoing.rooms.get_mut(&index) {
             sent.real = true
         }
+        self.shell.held.renamed(&id, &copy.id);
         // The row it has stays and is only told what the server knows, so
         // nothing on it blinks or closes.
         let (column, style) = (self.geometry.column(), self.appearance.style);
@@ -296,8 +297,6 @@ impl ChatScene {
             if let Some(y) = place {
                 room.timeline.scroll_to(y)
             }
-            // What was held on the row is held on nothing.
-            self.focus.pressed = None;
             if let Some(
                 Control::RowAt(j)
                 | Control::Preview(j, _)

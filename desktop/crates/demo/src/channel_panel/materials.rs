@@ -50,6 +50,16 @@ impl Item {
     pub(super) fn tile(&self) -> bool {
         matches!(self, Item::Tile { .. })
     }
+    /// What tells it from the others.
+    pub(super) fn key(&self) -> String {
+        match self {
+            Item::Tile { message, file, .. } | Item::File { message, file, .. } => {
+                format!("{message} {file}")
+            }
+            Item::Sound { of, .. } => of.file().id.clone(),
+            Item::Link { href, .. } => href.clone(),
+        }
+    }
     pub(super) fn sound(&self) -> Option<&Attachment> {
         match self {
             Item::Sound { of, .. } => Some(of.file()),

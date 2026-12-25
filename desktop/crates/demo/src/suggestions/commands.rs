@@ -182,9 +182,16 @@ impl Listing {
             let found = matching::matched(query, &entry.name, &entry.alias)?;
             Some(Item { entry, found })
         };
-        self.items = entries.into_iter().filter_map(answers).collect();
+        let items = entries.into_iter().filter_map(answers).collect();
+        let before = std::mem::replace(&mut self.items, items);
         if !query.is_empty() {
             self.items.sort_by_key(|item| item.found.rank);
+        }
+        if let Some(Press::Row(i)) = self.pressed {
+            // Other commands came around it; a press stays with its own.
+            let held = before.get(i).map(|item| &item.entry);
+            let same = |item: &Item| held.is_some_and(|held| held.same(&item.entry));
+            self.pressed = self.items.iter().position(same).map(Press::Row);
         }
         let named = |item: &&Item| matching::names(query, &item.entry.name, &item.entry.alias);
         self.same = !query.is_empty() && self.items.iter().filter(named).count() > 1;

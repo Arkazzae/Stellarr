@@ -1036,3 +1036,21 @@ fn a_reader_has_each_message_its_time_and_the_question() {
     press(&mut c, web!("common.cancel"));
     assert!(c.tools.ask.is_none() && c.queue().is_some());
 }
+
+#[test]
+fn a_bin_held_while_its_message_is_put_off_removes_no_other() {
+    let mut c = sized(1280, 800);
+    let [soon, later] = ["2026-11-27T09:00:00Z", "2026-11-27T10:00:00Z"];
+    opened(&mut c, vec![row("a", TOMORROW), row("b", soon)]);
+    let place = |c: &ChatScene| c.queue_layout().unwrap().rect(Spot::Delete(0));
+    let f = c.queue_layout().unwrap().rows[0].frame;
+    c.event(Event::Move(f.x + 30, f.y + 10), 0);
+    let r = place(&c).unwrap();
+    for e in [Event::Move(r.x + 3, r.y + 3), Event::Down] {
+        c.event(e, 0);
+    }
+    heard(&mut c, row("a", later));
+    assert_eq!((&*ids(&c)[0], place(&c)), ("b", Some(r)));
+    c.event(Event::Up, 0);
+    assert!(c.tools.ask.is_none() && c.take_action().is_none());
+}

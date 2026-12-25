@@ -170,6 +170,29 @@ fn rail_lays_out_like_the_web_and_keeps_the_column_in_place() {
     assert_eq!(rect(&s, &first), Rect::new(76, 186, 231, 44));
 }
 
+/// Maja's conversation is held while the list is read again.
+#[test]
+fn a_conversation_held_while_the_list_changes_is_the_one_that_opens() {
+    let maja = Button::Run(Op::Read("dm1".into(), None));
+    for (moved, opens) in [(false, true), (true, false)] {
+        let mut s = scene(1280, 800);
+        let r = rect(&s, &maja);
+        for e in [Event::Move(r.x + 3, r.y + 4), Event::Down] {
+            s.event(e, 0);
+        }
+        let mut now = list();
+        if moved {
+            // Ola writes, and stands above Maja from now on.
+            now.conversations.rotate_right(1);
+        }
+        s.social_result(View::Sync(now));
+        assert_eq!(rect(&s, &maja) == r, !moved);
+        s.event(Event::Up, 0);
+        let read = |a| matches!(a, Some(Action::Social(Op::Read(id, _))) if id == "dm1");
+        assert_eq!(read(s.take_action()), opens);
+    }
+}
+
 #[test]
 fn a_drawer_under_360_px_leaves_its_scrim_a_strip_to_press() {
     let mut s = scene(359, 640);

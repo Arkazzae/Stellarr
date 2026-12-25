@@ -136,6 +136,14 @@ impl Entry {
             blocked: None,
         }
     }
+    /// Whether `other` is the same command, of the same bot.
+    pub fn same(&self, other: &Self) -> bool {
+        let bot = |entry: &Self| match &entry.what {
+            What::Bot(command) => Some(command.installation_id.clone()),
+            _ => None,
+        };
+        self.name == other.name && bot(self) == bot(other)
+    }
     fn like(self, example: &'static str) -> Self {
         Self {
             example: Some(example),

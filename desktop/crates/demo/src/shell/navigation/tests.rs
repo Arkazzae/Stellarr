@@ -380,6 +380,44 @@ fn a_new_order_shows_at_once_and_goes_back_when_refused() {
     assert_eq!(shown(&s), once);
     assert!(s.shell.move_error.is_none() && s.shell.moves.is_empty());
 }
+/// The button goes down on `c`, somebody else changes the channels, and it
+/// comes up where it went down.
+fn press_through(s: &mut ChatScene, c: Control, change: impl FnOnce(&mut Layout)) {
+    for e in [point(s, c, 4), Event::Down] {
+        s.event(e, 0);
+    }
+    changed(s, &["one", "two"], change);
+    s.event(Event::Up, 0);
+}
+#[test]
+fn a_channel_held_while_the_channels_change_is_the_one_that_opens() {
+    let mut s = scene();
+    press_through(&mut s, Channel(1), |l| {
+        l.sections.pop();
+    });
+    assert_eq!(s.take_action(), Some(Action::Select(1)));
+    // The other voice channel comes to stand first among them, and this one
+    // has its number from now on.
+    let joined = |s: &ChatScene| {
+        let v = s.voice.as_ref().unwrap();
+        v.current.map(|i| v.rooms[i].id.clone())
+    };
+    let mut s = scene();
+    press_through(&mut s, Voice(1), |l| l.rooms.swap(1, 3));
+    assert_eq!(joined(&s), Some("Planowanie".into()));
+    // They change places, so that the other one is under the pointer.
+    let mut s = scene();
+    s.voice.as_mut().unwrap().members.clear();
+    let place = |s: &ChatScene, c| s.controls().into_iter().find(|b| b.0 == c).unwrap().1;
+    let at = place(&s, Voice(1));
+    press_through(&mut s, Voice(1), |l| {
+        l.rooms[1].section_id = Some("b".into());
+        l.rooms[3].section_id = Some("a".into());
+    });
+    assert_eq!(place(&s, Voice(0)), at);
+    assert_eq!(joined(&s), None);
+}
+
 #[test]
 fn staff_move_checks_identity_at_release_and_self_uses_join() {
     let mut s = scene();

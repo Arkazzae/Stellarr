@@ -532,6 +532,8 @@ impl Grid {
                 }
             }
             Event::Up => {
+                // The tiles may have moved since the pointer did.
+                self.point(p);
                 let b = p.pressed.take().filter(|b| p.hover.as_ref() == Some(b))?;
                 return self.press(p, b);
             }

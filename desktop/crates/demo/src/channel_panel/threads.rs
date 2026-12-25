@@ -14,6 +14,7 @@ mod reader;
 mod scroll;
 mod transcript;
 use super::*;
+use crate::inline::select::Worded;
 use crate::transcript::{entry_moved, row_control};
 use Control::*;
 use entries::Part;
@@ -223,25 +224,17 @@ impl ChatScene {
             self.change_threads(i, |list| *list = threads);
         }
     }
-    /// Changes one channel's threads and keeps the pointer's and keyboard's
-    /// place on the thread they were on.
+    /// Changes one channel's threads and keeps the keyboard's place on the
+    /// thread it was on.
     fn change_threads(&mut self, i: usize, change: impl FnOnce(&mut Vec<Thread>)) {
-        let held = [self.focus.pressed, self.focus.focused].map(|c| match c {
+        let focused = match self.focus.focused {
             Some(ThreadRow(j, n)) if j == i => self.thread_root(i, n).map(str::to_owned),
             _ => None,
-        });
+        };
         change(self.threads.lists.entry(i).or_default());
-        let [pressed, focused] = held.map(|id| {
-            id.map(|id| {
-                let row = self.rail_row_of_thread(i, &id);
-                row.map(|n| ThreadRow(i, n))
-            })
-        });
-        if let Some(row) = pressed {
-            self.focus.pressed = row
-        }
-        if let Some(row) = focused {
-            self.focus.focused = row.or(Some(Channel(i)))
+        if let Some(id) = focused {
+            let row = self.rail_row_of_thread(i, &id);
+            self.focus.focused = Some(row.map_or(Channel(i), |n| ThreadRow(i, n)))
         }
         self.clamp_rail_scroll();
         self.refresh();
@@ -304,7 +297,6 @@ impl ChatScene {
             reader.dirty = true;
             if let Some(id) = removed {
                 self.panel.busy = false;
-                reader.down = None;
                 reader.hover = None;
                 if let Some(at) = reader
                     .rows
@@ -317,6 +309,7 @@ impl ChatScene {
                         held = reader.stands(at + 1)
                     }
                     reader.rows.remove(at);
+                    reader.press_without(at);
                     reader.group();
                     reader.selected = reader
                         .selected
@@ -389,7 +382,23 @@ impl ChatScene {
             .hover
             .take()
             .and_then(|(n, _)| r.rows.get(n).map(|row| row.id(n)));
-        r.down = None;
+        // A press stays on its message, and on the same reaction, link or file.
+        let part = |row: &Row, on: &RowTarget| match on {
+            RowTarget::Entry(Part::Chip(k)) => {
+                let chip = row.reactions().nth(usize::from(*k));
+                chip.map(|(emoji, ..)| emoji.to_owned())
+            }
+            RowTarget::Card(_) | RowTarget::CardAction(_) => {
+                let mut all = row.words_stamp().to_string();
+                row.files().iter().for_each(|file| all += &file.id);
+                Some(all)
+            }
+            _ => None,
+        };
+        let down = r.down.take().and_then(|(n, on)| {
+            let row = r.rows.get(n)?;
+            Some((row.id(n), part(row, &on), on))
+        });
         let mut previous = std::mem::take(&mut r.rows);
         // An editor open on a message stays open over its new copy, a poll
         // keeps what was picked in it and an event what was pressed on it.
@@ -465,6 +474,10 @@ impl ChatScene {
                 .position(|row| row.wire().is_some_and(|m| m.id == id))
         };
         r.selected = selection.and_then(find);
+        r.down = down.and_then(|(id, held, on)| {
+            let n = find(id)?;
+            (part(&r.rows[n], &on) == held).then_some((n, on))
+        });
         if matches!(self.panel.stop, Some(Hit::Entry(_))) {
             let moved = keyed.and_then(|(id, c)| Some(entry_moved(c, find(id)?)));
             self.panel.stop = moved.map(Hit::Entry);

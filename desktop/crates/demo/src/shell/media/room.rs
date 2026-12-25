@@ -342,6 +342,7 @@ impl ChatScene {
             }
             Event::Down => {
                 self.voice_press = self.stage_hit();
+                self.note_press(self.voice_press);
                 self.leave_rest(event);
                 return true;
             }
@@ -482,6 +483,25 @@ pub(super) mod tests {
     fn row(scene: &ChatScene, c: Control) -> Rect {
         let all = scene.controls();
         all.iter().find(|b| b.0 == c).expect("in the window").1
+    }
+
+    #[test]
+    fn a_tile_held_while_another_takes_its_place_enlarges_neither() {
+        let mut scene = call(1280, 800, 3);
+        let r = stage(&scene, Tile(3));
+        let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+        let focused = |scene: &ChatScene| scene.voice.as_ref().unwrap().focused().cloned();
+        let before = focused(&scene);
+        for e in [Event::Move(x, y), Event::Down] {
+            scene.event(e, 0);
+        }
+        let v = scene.voice.as_mut().unwrap();
+        v.members.get_mut("Przy ognisku").unwrap().swap(1, 2);
+        assert_eq!(v.tiles()[3].user, "Osoba 1");
+        scene.event(Event::Up, 0);
+        assert_eq!(focused(&scene), before);
+        press(&mut scene, r);
+        assert_eq!(focused(&scene).unwrap().user, "Osoba 1");
     }
 
     /// Its size, its breakpoints and its bar follow the room, so the stage
