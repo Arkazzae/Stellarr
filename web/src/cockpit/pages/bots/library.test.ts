@@ -256,17 +256,33 @@ describe("the words for a change", () => {
     [change("permission.removed", null, null, "commands.respond"), "bots.change.mayNotAnswer", {}],
     [change("permission.added", null, null, "messages.send"), "bots.change.mayPost", {}],
     [change("permission.removed", null, null, "messages.send"), "bots.change.mayNotPost", {}],
+    [
+      change("permission.added", null, null, "mentions.respond"),
+      "bots.change.permissionGained",
+      { permission: t("bots.permission.mentions", { id: "dice" }) },
+    ],
+    [
+      change("permission.removed", null, null, "history.read"),
+      "bots.change.permissionLost",
+      { permission: t("bots.permission.history") },
+    ],
     [change("other"), "bots.change.other", {}],
   ] as const)("words %j", (what, key, values) => {
-    expect(describeChange(what)).toBe(t(key, values));
+    expect(describeChange(what, "dice")).toBe(t(key, values));
   });
 
   it("calls a permission by what it lets the bot do, and one it does not know by its name", () => {
-    expect(permissionLabel("commands.respond")).toEqual({ label: t("bots.permission.respond"), more: null });
-    expect(permissionLabel("messages.send")).toEqual({
+    expect(permissionLabel("commands.respond", "dice")).toEqual({ label: t("bots.permission.respond"), more: null });
+    expect(permissionLabel("messages.send", "dice")).toEqual({
       label: t("bots.permission.send"),
       more: t("bots.permission.sendMore"),
     });
-    expect(permissionLabel("voice.join")).toEqual({ label: "voice.join", more: null });
+    expect(permissionLabel("mentions.respond", "dice").label).toBe(
+      "Answer when somebody writes @dice or replies to it",
+    );
+    expect(permissionLabel("history.read", "dice").label).toBe(
+      "Read the recent messages of the channel when somebody calls it there, with names, times and attachments",
+    );
+    expect(permissionLabel("voice.join", "dice")).toEqual({ label: "voice.join", more: null });
   });
 });

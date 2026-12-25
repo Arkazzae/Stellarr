@@ -345,10 +345,19 @@ export function operatorFault(cause: unknown, field: "name" | "url"): string | n
 
 const ANSWERS = "commands.respond";
 const POSTS = "messages.send";
+const MENTIONS = "mentions.respond";
+const READS = "history.read";
 
-/** A permission as a sentence, with what an owner should know before approving it when there is more to say. */
-export function permissionLabel(name: string): { label: string; more: string | null } {
+/**
+ * A permission as a sentence, with what an owner should know before approving
+ * it when there is more to say. `slug` is what members write after the `@`.
+ */
+export function permissionLabel(name: string, slug: string): { label: string; more: string | null } {
   if (name === ANSWERS) return { label: t("bots.permission.respond"), more: null };
+  if (name === MENTIONS) {
+    return { label: t("bots.permission.mentions", { id: slug }), more: t("bots.permission.mentionsMore") };
+  }
+  if (name === READS) return { label: t("bots.permission.history"), more: t("bots.permission.historyMore") };
   if (name === POSTS) return { label: t("bots.permission.send"), more: t("bots.permission.sendMore") };
   return { label: name, more: null };
 }
@@ -397,8 +406,8 @@ export function isolate(value: string): string {
   return `⁨${value}⁩`;
 }
 
-/** One difference, worded for the instance's owner. */
-export function describeChange(change: BotChange): string {
+/** One difference between two revisions of the bot called `slug`, worded for the instance's owner. */
+export function describeChange(change: BotChange, slug: string): string {
   const command = isolate(`/${change.command ?? ""}`);
   const option = isolate(change.option ?? "");
   if (change.what === "description") {
@@ -406,6 +415,11 @@ export function describeChange(change: BotChange): string {
     return change.option === null
       ? t("bots.change.descriptionCommand", { command })
       : t("bots.change.descriptionOption", { command, option });
+  }
+  if (change.permission === MENTIONS || change.permission === READS) {
+    const { label: permission } = permissionLabel(change.permission, slug);
+    if (change.what === "permission.added") return t("bots.change.permissionGained", { permission });
+    if (change.what === "permission.removed") return t("bots.change.permissionLost", { permission });
   }
   return t(PERMISSION_CHANGE[`${change.what} ${change.permission}`] ?? CHANGE[change.what], { command, option });
 }

@@ -399,7 +399,7 @@ describe("BotsPage: updating a bot", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(t(KIND_EXPLANATION[kind]))).toBeTruthy();
     const list = within(dialog).getByRole("list", { name: t("bots.update.differences") });
-    expect(within(list).getByText(describeChange(changes[0]))).toBeTruthy();
+    expect(within(list).getByText(describeChange(changes[0], "dice"))).toBeTruthy();
     expect(within(dialog).getByText("1.0.0 → 1.1.0")).toBeTruthy();
     // Deploy a worker that handles the new revision before approving it.
     expect(within(dialog).getByText(t("bots.update.order"))).toBeTruthy();

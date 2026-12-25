@@ -145,7 +145,7 @@ function ManifestFacts({ manifest, previous }: { manifest: BotManifest; previous
         {manifest.permissions.length > 0 ? (
           <ul className="space-y-2">
             {manifest.permissions.map((name) => {
-              const { label, more } = permissionLabel(name);
+              const { label, more } = permissionLabel(name, manifest.id);
               return (
                 <li key={name}>
                   {label}
@@ -512,7 +512,7 @@ export function UpdateStep({
         {existing.difference.changes.length > 0 ? (
           <ul className="list-disc space-y-1 pl-5" aria-label={t("bots.update.differences")}>
             {existing.difference.changes.map((change, index) => (
-              <li key={index}>{describeChange(change)}</li>
+              <li key={index}>{describeChange(change, manifest.id)}</li>
             ))}
           </ul>
         ) : (
