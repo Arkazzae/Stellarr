@@ -194,6 +194,15 @@ fn a_bot_that_posts_on_its_own_says_so_and_has_channels_for_that() {
     ));
 }
 
+/// The marks that isolate a run draw its line in a system font, so only a
+/// name that could turn its surroundings around gets them.
+#[test]
+fn only_a_name_that_changes_direction_is_isolated() {
+    assert_eq!(isolate("Klub Kości"), "Klub Kości");
+    assert_eq!(isolate("שלום"), "\u{2068}שלום\u{2069}");
+    assert_eq!(isolate("a\u{202e}b"), "\u{2068}a\u{202e}b\u{2069}");
+}
+
 #[test]
 fn a_permission_that_came_or_went_is_worded() {
     let said = |what: &str, permission: Option<&str>| {
