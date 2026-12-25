@@ -818,6 +818,8 @@ fn updates_only_the_rooms_show_leave_the_stage_window_as_it_was() {
     assert!(stage(&mut c) != window);
 }
 
+mod pointer;
+
 #[test]
 fn text_in_a_size_that_is_not_baked_stops_a_test_without_being_quoted() {
     let draw = || stellarr_ui::text::Face::new(19, 700).width("Sekret Ady");

@@ -207,6 +207,33 @@ fn an_availability_is_chosen_and_the_panel_stays() {
     }
 }
 
+/// The panel stays open for the choice, so the pointer goes on over it.
+#[test]
+fn the_row_under_the_pointer_is_lit_in_the_next_frame_before_and_after_a_choice() {
+    let rows = [0, 1, 2, 3, 2, 1, 0].map(Part::Pick);
+    for mut c in places() {
+        let mut s = Surface::recorder(c.geometry.w, c.geometry.h);
+        let mut see = |c: &ChatScene| {
+            s.reset();
+            c.draw(&mut s);
+            s.commands().to_vec()
+        };
+        for (i, presence) in CHOICES.into_iter().enumerate() {
+            for row in [Part::Out].into_iter().chain(rows) {
+                let (r, was) = (part(&c, row), see(&c));
+                let to = Event::Move(r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+                let asked = c.event(to, 0);
+                assert_eq!(c.shell.account.hover, Some(row));
+                assert!(asked && see(&c) != was, "{presence}: {row:?}");
+            }
+            press(&mut c, Part::Pick(i as u8));
+            assert_eq!(c.take_action(), Some(Action::Presence(presence)));
+            // The server tells everyone, and you among them.
+            c.roster_members(&[me(presence, "")]);
+        }
+    }
+}
+
 #[test]
 fn the_keyboard_goes_from_the_row_through_the_panel_to_the_gear() {
     for dm in [false, true] {

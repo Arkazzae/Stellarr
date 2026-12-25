@@ -392,7 +392,8 @@ impl ChatScene {
             || self.menu_event(&event)
             || self.voice_event(&event)
             || self.bar_event(&event)
-            || self.call_view_event(&event, now);
+            || self.call_view_event(&event, now)
+            || matches!(event, Event::Leave);
         self.unhush_titles(matches!(event, Event::Up | Event::Leave | Event::Blur));
         redraw
     }
@@ -953,6 +954,25 @@ mod tests {
         assert!(scene.pop_layout().is_some());
         scene.event(key(Key::Escape), 0);
         assert!(scene.pop_here().is_none() && scene.windows().popout);
+    }
+
+    /// What the pointer lit in the window goes out as it leaves.
+    #[test]
+    fn voice_popout_puts_out_what_the_pointer_left() {
+        let mut scene = call(3);
+        scene.media_action(PopOut);
+        let r = scene.with_popout(|c| has(c, Hangup)).flatten().unwrap();
+        let mut s = Surface::recorder(POPOUT_SIZE.0, POPOUT_SIZE.1);
+        let mut shown = |scene: &mut ChatScene| {
+            s.reset();
+            scene.draw_popout(&mut s);
+            s.commands().to_vec()
+        };
+        let dark = shown(&mut scene);
+        assert!(scene.popout_event(Event::Move(r.x + 9, r.y + 9), 0));
+        assert!(shown(&mut scene) != dark);
+        assert!(scene.popout_event(Event::Leave, 0));
+        assert!(shown(&mut scene) == dark);
     }
 
     /// A reader finds the stage in its window, and may press what stands

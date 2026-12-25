@@ -224,6 +224,9 @@ pub(super) struct Shell {
     pub(crate) turning: turning::Turning,
     /// The slider under the pointer, and whether its thumb is.
     pub ranged: Option<bool>,
+    /// The pointer's last move came through to the page, so nothing lies
+    /// between them.
+    pub page_pointed: bool,
     motion: motion::Motion,
     channel_menu: Option<navigation::ChannelMenu>,
     pub muted: std::collections::HashSet<String>,
