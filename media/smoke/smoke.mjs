@@ -1644,7 +1644,8 @@ const SCENARIOS = {
 
   /**
    * A person with nothing to publish offers one receive-only audio section,
-   * which the media server answers inactive, and then receives everybody.
+   * which the media server answers inactive, and then receives everybody. A
+   * microphone that turns up later is heard on the same session.
    */
   async m(s) {
     const listener = await s.join("C", { mic: false });
@@ -1653,9 +1654,12 @@ const SCENARIOS = {
     const results = await verifyRoom(s.env, s.clients);
     const own = (await listener.snapshot()).transceivers.find((t) => t.mid === "0");
     check(own.currentDirection === "inactive", `C's own section is ${own.currentDirection}`);
+    await listener.publish("mic", "audio");
+    const after = await verifyRoom(s.env, s.clients);
+    check(after.some((r) => r.name === "A" && r.rows.length === 1), "A does not hear C's microphone");
     return {
-      summary: `C's own section ${own.direction}/${own.currentDirection}; ${summarise(results)}`,
-      results,
+      summary: `C's own section ${own.direction}/${own.currentDirection}; ${summarise(results)}; with a microphone ${summarise(after)}`,
+      results: after,
     };
   },
 
