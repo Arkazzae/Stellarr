@@ -22,3 +22,9 @@ export function leavingOnPurpose(): void {
   for (const end of questions) end();
   questions.clear();
 }
+
+/** Loads this page again, as the page itself or a button of it asked. */
+export function reloadPage(): void {
+  leavingOnPurpose();
+  window.location.reload();
+}
