@@ -1,23 +1,18 @@
 // @stellarr/sdk/bots: the server-side end of sdk/BOT-CONTRACT.md, sections 5 and 6.
 import { checkBotManifest } from "../dev/bot-manifest.js";
 import { gatewayAddress, subprotocol } from "./address.js";
+import { diagnose } from "./diagnose.js";
+import { Outbox, sendFeature } from "./outbox.js";
+import { messageUnits, trimmed } from "./text.js";
 import { createDialer } from "./transport.js";
+
+export { SendError } from "./outbox.js";
+export { escapeText, splitText } from "./text.js";
 
 const defaultFrameBytes = 32 * 1024;
 const defaultPingIntervalMs = 20000;
-const replyUnits = 2000;
 const declineUnits = 200;
 const controls = /[\u0000-\u001f\u007f-\u009f]/;
-// Mirrors `trimmed` in api/crates/server/src/messages/mod.rs, `trim_matches(char::is_whitespace)`: the Unicode
-// White_Space set. It is not what JavaScript's `trim()` strips (that has U+0085 missing and U+FEFF extra).
-const whiteSpace = /[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
-/** The UTF-16 units of a reply once trimmed, as `reply_text` in api/crates/server/src/bots/replies.rs counts them. */
-function trimmedUnits(text) {
-  let start = 0, end = text.length;
-  while (start < end && whiteSpace.test(text[start])) start++;
-  while (end > start && whiteSpace.test(text[end - 1])) end--;
-  return end - start;
-}
 const now = () => performance.now();
 
 class Decline {
@@ -57,11 +52,12 @@ function logging(hook) {
 const describe = error => (error instanceof Error ? error.stack ?? error.message : String(error));
 
 class Worker {
-  constructor({ address, token, commands, manifests, dialer, log, timing }) {
+  constructor({ address, token, commands, manifests, dialer, log, timing, ca, onDestinations, onState }) {
     this.address = address;
     this.token = token;
     this.commands = commands;
     this.versions = manifests ? new Set(manifests.map(manifest => manifest.version)) : null;
+    this.posts = manifests?.some(manifest => manifest.permissions.includes(sendFeature)) ?? false;
     this.dialer = dialer;
     this.log = log;
     this.timing = timing;
@@ -69,7 +65,18 @@ class Worker {
     this.timer = null;
     this.failures = 0;
     this.stopped = false;
+    this.ca = ca;
+    this.explained = { at: -Infinity, why: null };
     this.info = { maxFrameBytes: defaultFrameBytes };
+    this.state = "connecting";
+    this.features = Object.freeze([]);
+    this.onState = onState;
+    this.onDestinations = onDestinations;
+    this.outbox = new Outbox({
+      write: text => (this.link?.ready ? this.sendText(this.link, text, [sendFeature]) : false),
+      changed: () => this.tell(),
+      receiptMs: timing.receiptMs
+    });
     // interactionId -> { deadline, frame: JSON text of the answer once computed, retry: timer,
     // lapsed: set when prune() removed the entry before any answer was computed,
     // sent: set once the answer's text has been written to a socket }
@@ -79,6 +86,17 @@ class Worker {
   }
 
   // --- connecting -------------------------------------------------------------------------
+
+  /** Says so when the connection is in another state than before. */
+  become(state) {
+    if (state === this.state) return;
+    this.state = state;
+    // Later than the code that is changing it, in the order of the changes.
+    if (this.onState) queueMicrotask(async () => {
+      try { await this.onState(state); }
+      catch (error) { this.log.error("onState failed:", describe(error)); }
+    });
+  }
 
   connect() {
     if (this.stopped) return;
@@ -92,7 +110,10 @@ class Worker {
       this.lose(link);
       return;
     }
-    link.upgrade = setTimeout(() => this.lose(link, "the instance did not answer the upgrade in time"), this.timing.upgradeTimeoutMs);
+    link.upgrade = setTimeout(() => {
+      this.explain();
+      this.lose(link, "the instance did not answer the upgrade in time");
+    }, this.timing.upgradeTimeoutMs);
     const ws = link.ws;
     ws.addEventListener("open", () => {
       if (link.ended) return;
@@ -102,6 +123,7 @@ class Worker {
     });
     // An error before `open` ends the attempt by itself: Node 22 sends no `close` after a refused upgrade.
     ws.addEventListener("error", () => {
+      if (!link.opened && !link.ended) this.explain();
       this.lose(link, link.opened ? "the connection failed" : "the connection could not be opened (refused upgrade, certificate or network)");
     });
     ws.addEventListener("close", event => this.closedBy(link, event.code, event.reason));
@@ -109,6 +131,17 @@ class Worker {
       if (link.ended) return;
       this.listen(link);
       this.receive(link, event.data);
+    });
+  }
+
+  /** Says why connections cannot be opened: at most once a minute, and the same cause once until a connection is ready. */
+  explain() {
+    if (now() - this.explained.at < this.timing.explainEveryMs) return;
+    this.explained.at = now();
+    diagnose(this.address, { request: this.dialer.request, ca: this.ca, timeoutMs: this.timing.upgradeTimeoutMs }).then(why => {
+      if (this.stopped || this.link?.ready || why === this.explained.why) return;
+      this.explained.why = why;
+      this.log.warn("why it could not be opened: " + why);
     });
   }
 
@@ -125,6 +158,7 @@ class Worker {
     clearTimeout(link.upgrade);
     clearTimeout(link.silence);
     if (this.link === link) this.link = null;
+    this.outbox.down();
     try { link.ws?.close(1000); } catch { /* already closing */ }
     return true;
   }
@@ -136,8 +170,9 @@ class Worker {
     this.later(delay);
   }
 
-  later(delay) {
+  later(delay, state = "connecting") {
     if (this.stopped) return;
+    this.become(state);
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.connect(), delay);
   }
@@ -162,7 +197,7 @@ class Worker {
       case 4403:
         this.log.warn(`the bot is disabled on the instance (4403); trying again in ${Math.round(this.timing.disabledRetryMs / 1000)} s.`);
         this.finishOpened(); // a worker should not wait for ever on a disabled bot
-        this.later(this.timing.disabledRetryMs);
+        this.later(this.timing.disabledRetryMs, "disabled");
         return;
       case 1001:
         this.log.info("the instance closed the connection after hearing nothing from this worker (1001); reconnecting.");
@@ -181,11 +216,13 @@ class Worker {
   stop(code, why, failed = false) {
     if (this.stopped) return;
     this.stopped = true;
+    this.become("closed");
     clearTimeout(this.timer);
     const ws = this.link?.ws;
     if (this.link) this.end(this.link);
     for (const entry of this.interactions.values()) clearTimeout(entry.retry);
     this.interactions.clear();
+    this.outbox.stop();
     if (why) (failed ? this.log.error : this.log.info)(why);
     this.finishOpened();
     const done = () => { this.dialer.close(); this.finishClosed(code); };
@@ -215,6 +252,11 @@ class Worker {
       case "command.invoke": this.invoke(link, frame).catch(error => this.log.error("could not handle an invocation:", describe(error))); break;
       case "interaction.result": this.interactions.delete(frame.interactionId); break;
       case "interaction.error": this.refused(frame); break;
+      case "message.result":
+      case "message.error": this.outbox.answered(frame); break;
+      case "destinations.changed":
+        if (link.features.has(sendFeature) && this.outbox.listed(frame)) this.finishOpened();
+        break;
       default: break; // a frame type this version does not know: ignored, as section 5 says
     }
   }
@@ -222,22 +264,46 @@ class Worker {
   ready(link, frame) {
     link.ready = true;
     this.failures = 0;
+    this.explained = { at: -Infinity, why: null };
     const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
     link.pingIntervalMs = positive(frame.pingIntervalMs) ? frame.pingIntervalMs : defaultPingIntervalMs;
     link.features = new Set(Array.isArray(frame.features) ? frame.features.filter(name => typeof name === "string") : []);
     this.info = {
       maxFrameBytes: positive(frame.maxFrameBytes) ? frame.maxFrameBytes : defaultFrameBytes,
       revisionGraceDays: frame.revisionGraceDays,
-      revisions: frame.revisions,
-      features: [...link.features]
+      revisions: frame.revisions
     };
+    this.features = Object.freeze([...link.features]);
+    this.become("ready");
     this.listen(link);
     this.revisions(frame.revisions);
-    this.finishOpened();
+    const sends = link.features.has(sendFeature);
+    if (this.posts && !sends)
+      this.log.warn("this instance is older than messages a bot sends on its own: bot.send() is refused with \"unsupported\" until it is updated.");
+    this.outbox.up(sends);
+    // Where the bot may post follows at once, and the worker counts as connected when it knows.
+    if (!sends) this.finishOpened();
     // A reply computed before the connection dropped goes out again, with the same text.
     for (const [id, entry] of this.interactions) {
       if (entry.frame !== null) this.transmit(link, id, entry);
     }
+  }
+
+  /** Tells the bot's own code where it may post, once `connectBot` has handed the bot over. */
+  tell() {
+    if (!this.onDestinations || !this.handedOver) return;
+    const list = this.outbox.destinations;
+    // Later than the code that awaits connectBot, so that the callback can use the bot.
+    setImmediate(async () => {
+      if (this.stopped) return;
+      try { await this.onDestinations(list); }
+      catch (error) { this.log.error("onDestinations failed:", describe(error)); }
+    });
+  }
+
+  handOver() {
+    this.handedOver = true;
+    if (this.outbox.told !== null) this.tell();
   }
 
   revisions(source) {
@@ -327,19 +393,20 @@ class Worker {
       const reason = outcome.reason;
       if (reason === undefined || reason === null) return bare;
       if (typeof reason === "string" && reason.length > 0 && reason.length <= declineUnits && !controls.test(reason))
-        return { ...bare, reason };
+        return { ...bare, reason: reason.toWellFormed() };
       this.log.warn(`the decline reason of "${name}" was dropped: it must be up to ${declineUnits} characters without control characters.`);
       return bare;
     }
     if (typeof outcome === "string") {
-      const measured = trimmedUnits(outcome);
-      if (measured >= 1 && measured <= replyUnits) {
-        const reply = { type: "interaction.reply", interactionId: id, text: outcome };
+      const measured = trimmed(outcome).length;
+      if (measured >= 1 && measured <= messageUnits) {
+        // Half of a character that was cut in two would make the whole frame unreadable to the instance.
+        const reply = { type: "interaction.reply", interactionId: id, text: outcome.toWellFormed() };
         if (Buffer.byteLength(JSON.stringify(reply)) <= this.info.maxFrameBytes) return reply;
         this.log.error(`the reply of "${name}" does not fit the instance's frame limit of ${this.info.maxFrameBytes} bytes; declined.`);
         return bare;
       }
-      this.log.error(`the reply of "${name}" must be 1 to ${replyUnits} UTF-16 units after white space is trimmed from both ends, and not blank (it was ${measured}); declined.`);
+      this.log.error(`the reply of "${name}" must be 1 to ${messageUnits} UTF-16 units after white space is trimmed from both ends, and not blank (it was ${measured}); declined.`);
       return bare;
     }
     this.log.warn(`the handler of "${name}" returned ${outcome === undefined || outcome === null ? "nothing" : typeof outcome}, not text or decline(); declined.`);
@@ -369,7 +436,7 @@ class Worker {
 
   // --- sending ----------------------------------------------------------------------------
 
-  /** `requires` names the `ready.features` entries a frame or field needs (none exist in v1). */
+  /** `requires` names the `ready.features` entries a frame or field needs. */
   send(link, frame, requires = []) {
     return this.sendText(link, JSON.stringify(frame), requires);
   }
@@ -388,6 +455,8 @@ const timingOf = internal => ({
   upgradeTimeoutMs: 10000,
   disabledRetryMs: 60000,
   closeWaitMs: 1000,
+  receiptMs: 15000,
+  explainEveryMs: 60000,
   baseMs: 500,
   maxMs: 30000,
   random: Math.random,
@@ -397,18 +466,23 @@ const timingOf = internal => ({
 /**
  * Connects a worker to an instance's bot gateway and serves `commands` until it is closed or the
  * instance stops it for good (4001, 4401). Resolves once the first connection has settled: after
- * `ready`, or when the instance has already refused the credential or reported the bot disabled.
+ * `ready` and the list of where the bot may post, or when the instance has already refused the credential or
+ * reported the bot disabled.
  * A connection that cannot be made is retried, with the cause logged, until `signal` aborts.
  */
 export async function connectBot(options) {
   if (options === null || typeof options !== "object") throw new Error("connectBot: options are required.");
-  const { instance, token, commands, allowPlaintext, ca, logger, signal } = options;
+  const { instance, token, commands = {}, allowPlaintext, ca, logger, signal, onDestinations, onState, stopOnSignals = false } = options;
   const address = gatewayAddress(instance, { allowPlaintext });
-  if (typeof token !== "string" || token === "" || /[\s\u0000-\u001f]/.test(token))
-    throw new Error("connectBot: `token` must be the bot's credential, a non-empty string without white space.");
+  if (typeof token !== "string" || token === "")
+    throw new Error("connectBot: `token` is missing. It is the credential Cockpit showed once for this bot; is the variable you keep it in set?");
+  if (!/^[\x21-\x7e]+$/.test(token))
+    throw new Error("connectBot: `token` must be the credential exactly as Cockpit showed it, without spaces, line ends or \"Bearer\".");
   if (commands === null || typeof commands !== "object" || Array.isArray(commands) ||
       Object.values(commands).some(handler => typeof handler !== "function"))
     throw new Error("connectBot: `commands` must map each command name to a handler function.");
+  for (const [name, callback] of Object.entries({ onDestinations, onState }))
+    if (callback !== undefined && typeof callback !== "function") throw new Error(`connectBot: \`${name}\` must be a function.`);
   const manifests = manifestsOf(options.manifests);
   if (manifests) {
     const missing = [...new Set(manifests.flatMap(manifest => manifest.commands.map(command => command.name)))]
@@ -418,16 +492,27 @@ export async function connectBot(options) {
   }
   if (signal?.aborted) throw signal.reason;
   const dialer = createDialer({ protocols: [subprotocol], ca });
-  const worker = new Worker({ address, token, commands, manifests, dialer, log: logging(logger), timing: timingOf(options.internals) });
+  const worker = new Worker({ address, token, commands, manifests, dialer, log: logging(logger), timing: timingOf(options.internals), ca, onDestinations, onState });
   const settled = new Promise((resolve, reject) => {
     worker.opened.then(resolve);
     // Without this a worker that cannot reach the instance would wait, retrying, with no way to give up.
     signal?.addEventListener("abort", () => { worker.stop(1000); reject(signal.reason); }, { once: true });
   });
+  if (stopOnSignals) {
+    // Once: a second signal does what it does without the SDK, which is to end the process.
+    const stop = () => { worker.stop(1000); };
+    for (const name of ["SIGTERM", "SIGINT"]) process.once(name, stop);
+    worker.closed.then(() => { for (const name of ["SIGTERM", "SIGINT"]) process.removeListener(name, stop); });
+  }
   worker.connect();
   await settled;
+  worker.handOver();
   return Object.freeze({
     closed: worker.closed,
+    get state() { return worker.state; },
+    get features() { return worker.features; },
+    get destinations() { return worker.outbox.destinations; },
+    send: options => worker.outbox.send(options),
     close() {
       worker.stop(1000);
       return worker.closed;

@@ -12,7 +12,9 @@ import { authorUrl, semver } from "./files.js";
 /** `MAX_BYTES` in manifest.rs. */
 export const botManifestLimit = 64 * 1024;
 /** `PERMISSIONS` in manifest.rs. */
-const permissionNames = ["commands.respond"];
+const respond = "commands.respond";
+export const sendPermission = "messages.send";
+const permissionNames = [respond, sendPermission];
 /** `OptionKind` in manifest.rs. */
 const optionTypes = ["string", "integer", "boolean"];
 /** `MAX_COMMANDS` and `MAX_OPTIONS` in manifest.rs. */
@@ -198,6 +200,8 @@ export function checkBotManifest(bytes) {
     }
   }
 
+  // Whether the manifest asks to answer commands, once its list can be read.
+  let answers;
   const permissions = found.get("permissions");
   if (permissions !== undefined) {
     if (!isArray(permissions)) problems.push(`permissions: expected a list, found ${describe(permissions)}.`);
@@ -209,9 +213,8 @@ export function checkBotManifest(bytes) {
         else if (seen.has(item.text)) problems.push(`permissions[${at}]: duplicates an earlier entry.`);
         else seen.add(item.text);
       });
-      // A manifest declares commands, and this capability is what delivers them.
-      if (!permissions.items.some(item => isString(item) && item.text === "commands.respond"))
-        problems.push("permissions: must contain commands.respond.");
+      if (!permissions.items.length) problems.push(`permissions: must list at least one of ${permissionNames.join(", ")}.`);
+      else answers = seen.has(respond);
     }
   }
 
@@ -219,8 +222,10 @@ export function checkBotManifest(bytes) {
   if (commands !== undefined) {
     if (!isArray(commands)) problems.push(`commands: expected a list, found ${describe(commands)}.`);
     else {
-      if (commands.items.length < 1 || commands.items.length > maxCommands)
-        problems.push(`commands: between 1 and ${maxCommands} commands, found ${commands.items.length}.`);
+      // This permission is what delivers commands, so neither is without the other.
+      const count = commands.items.length;
+      if (answers === false && count > 0) problems.push(`permissions: must contain ${respond} when there are commands.`);
+      if (count > maxCommands || (answers && count < 1)) problems.push(`commands: between 1 and ${maxCommands} commands, found ${count}.`);
       const names = commands.items.map((command, at) => checkCommand(problems, `commands[${at}]`, command));
       checkUnique(problems, "commands", names, "command");
     }
