@@ -107,7 +107,7 @@ async fn look(
             let mut apps = HashSet::new();
             for place in &told {
                 if apps.insert(place.app) {
-                    hooks::revisions_changed(state, place.app);
+                    hooks::installations_changed(state, place.app);
                 }
             }
         }

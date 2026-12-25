@@ -1,5 +1,5 @@
 //! A bot worker for a test to be: it opens `/hubs/bots` over TCP with a token
-//! and the subprotocol, reads `ready`, sends and receives frames, and sees how
+//! and the subprotocol, reads `ready` and where it may post, sends and receives frames, and sees how
 //! the connection closed. Without a token it sees how an upgrade was refused.
 //!
 //! ```ignore
@@ -51,6 +51,7 @@ pub type Closed = (u16, String);
 pub struct BotClient {
     stream: TcpStream,
     ready: Value,
+    destinations: Vec<Value>,
     records: VecDeque<Value>,
     answer_pings: bool,
     pings: usize,
@@ -124,12 +125,21 @@ impl BotClient {
         BotClient::from_upgrade(answer, stream).await
     }
 
-    /// Takes an upgraded connection that is expected to say `ready`.
+    /// Takes an upgraded connection that is expected to say `ready`, and then
+    /// where the bot may post.
     pub async fn from_upgrade(answer: Refused, stream: TcpStream) -> BotClient {
         let mut client = BotClient::upgraded(answer, stream);
         client.ready = client.frame().await;
         assert_eq!(client.ready["type"], "ready", "{}", client.ready);
-        client
+        loop {
+            let frame = client.frame().await;
+            assert_eq!(frame["type"], "destinations.changed", "{frame}");
+            let entries = frame["installations"].as_array().expect("a list");
+            client.destinations.extend(entries.iter().cloned());
+            if frame["more"] == false {
+                return client;
+            }
+        }
     }
 
     /// Takes an upgraded connection and reads nothing from it, for a test of
@@ -144,6 +154,7 @@ impl BotClient {
         BotClient {
             stream,
             ready: Value::Null,
+            destinations: Vec::new(),
             records: VecDeque::new(),
             answer_pings: true,
             pings: 0,
@@ -192,6 +203,12 @@ impl BotClient {
     /// The `ready` frame.
     pub fn ready(&self) -> &Value {
         &self.ready
+    }
+
+    /// Where the bot may post, as the instance said it right after `ready`:
+    /// the entries of `destinations.changed`.
+    pub fn destinations(&self) -> &[Value] {
+        &self.destinations
     }
 
     /// Whether the client answers the instance's `ping` frames with `pong`
@@ -312,10 +329,15 @@ impl BotClient {
 
     /// The next frame of `kind`, with others kept for later.
     pub async fn frame_of(&mut self, kind: &str) -> Value {
+        self.frame_where(|frame| frame["type"] == kind).await
+    }
+
+    /// The next frame that `is` wanted, with others kept for later.
+    pub async fn frame_where(&mut self, is: impl Fn(&Value) -> bool) -> Value {
         let mut kept = Vec::new();
         let found = loop {
             let frame = self.frame().await;
-            if frame["type"] == kind {
+            if is(&frame) {
                 break frame;
             }
             kept.push(frame);

@@ -29,9 +29,9 @@ pub(super) struct Ready<'a> {
     pub max_frame_bytes: usize,
     pub revision_grace_days: i64,
     pub revisions: &'a Revisions,
-    /// What this instance accepts beyond the frames of the contract: nothing
-    /// yet.
-    pub features: [&'static str; 0],
+    /// What this instance accepts and sends beyond the first frames of the
+    /// contract, by name.
+    pub features: [&'static str; 1],
 }
 
 #[derive(Serialize)]
@@ -53,6 +53,8 @@ pub(super) enum Incoming {
     Pong,
     Reply(Frame),
     Decline(Frame),
+    /// `message.send`, with every member of the frame unchecked.
+    Send(Map<String, Value>),
 }
 
 /// Why a frame is refused with 1002.
@@ -74,6 +76,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Incoming, Unreadable> {
         "pong" => Ok(Incoming::Pong),
         "interaction.reply" => Ok(Incoming::Reply(frame(fields))),
         "interaction.decline" => Ok(Incoming::Decline(frame(fields))),
+        "message.send" => Ok(Incoming::Send(fields)),
         _ => Err(Unreadable::UnknownType),
     }
 }
@@ -117,5 +120,6 @@ mod tests {
             panic!("a decline");
         };
         assert_eq!(frame.interaction_id, None);
+        assert!(matches!(parse(br#"{"type":"message.send"}"#), Ok(Incoming::Send(_))));
     }
 }

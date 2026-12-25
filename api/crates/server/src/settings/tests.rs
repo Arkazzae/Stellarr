@@ -551,6 +551,10 @@ fn the_limits_on_bot_invocations_are_the_contracts_outside_the_testing_environme
     assert_eq!(production.breaker_threshold, 5);
     assert_eq!(production.breaker_pause, Duration::from_secs(60));
     assert_eq!(production.breaker_longest, Duration::from_secs(600));
+    assert_eq!(
+        (production.message_rate, production.message_window),
+        (30, Duration::from_secs(60))
+    );
 
     let mut variables = vec![("STELLARR_ENVIRONMENT", "Testing")];
     variables.extend(limits);
@@ -565,6 +569,8 @@ fn the_limits_on_bot_invocations_are_the_contracts_outside_the_testing_environme
         ("Testing__BotBreakerThreshold", "2"),
         ("Testing__BotBreakerPauseMs", "400"),
         ("Testing__BotBreakerLongestMs", "900"),
+        ("Testing__BotMessageRate", "2"),
+        ("Testing__BotMessageWindowMs", "700"),
     ];
     let mut shortened = vec![("STELLARR_ENVIRONMENT", "Testing")];
     shortened.extend(timings);
@@ -573,6 +579,10 @@ fn the_limits_on_bot_invocations_are_the_contracts_outside_the_testing_environme
     assert_eq!(shortened.breaker_threshold, 2);
     assert_eq!(shortened.breaker_pause, Duration::from_millis(400));
     assert_eq!(shortened.breaker_longest, Duration::from_millis(900));
+    assert_eq!(
+        (shortened.message_rate, shortened.message_window),
+        (2, Duration::from_millis(700))
+    );
 
     variables.push(("Testing__BotInvocationRate", "many"));
     assert!(Settings::load(&env(&variables)).is_err());

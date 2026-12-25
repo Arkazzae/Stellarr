@@ -89,6 +89,7 @@ struct Bot {
     online: bool,
     answering: bool,
     installations: i64,
+    permissions: Vec<String>,
     commands: Vec<BotCommand>,
 }
 
@@ -117,6 +118,7 @@ fn bot(state: &AppState, entry: Entry) -> Bot {
         online: hooks::is_online(state, app.id),
         answering: hooks::is_answering(state, app.id),
         installations,
+        permissions: manifest.permissions,
         commands: manifest.commands,
     }
 }
@@ -480,7 +482,7 @@ async fn approve(
         })
         .await?;
     if approval.changed {
-        hooks::revisions_changed(&state, id);
+        hooks::installations_changed(&state, id);
         events::commands_changed(&state, &approval.servers);
         state.bot_revisions_alarm().ring();
     }

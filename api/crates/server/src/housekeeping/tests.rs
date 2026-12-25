@@ -452,6 +452,17 @@ async fn with_cleanup_off_an_ended_interaction_and_an_expired_key_still_go_and_t
             )
             .unwrap();
     }
+    // The key of a bot's message is kept for a day.
+    let installation = Id::random();
+    for (key, written) in [("over", ago(DAY + 1)), ("inside", ago(DAY - 60))] {
+        connection
+            .execute(
+                "INSERT INTO \"BotMessageKeys\" (\"InstallationId\", \"Key\", \"ChannelId\", \"TextDigest\", \"MessageId\", \"CreatedAt\")
+                 VALUES (?1, ?2, ?3, 'd', ?3, ?4)",
+                params![installation, key, Id::random(), written],
+            )
+            .unwrap();
+    }
     // The retention kinds are the switch's: an author row nothing names, and a
     // challenge long past its day.
     let author = webhook_author(&connection, server);
@@ -479,6 +490,7 @@ async fn with_cleanup_off_an_ended_interaction_and_an_expired_key_still_go_and_t
         left("SELECT \"Key\" FROM \"WebhookIdempotencyKeys\""),
         ["inside"]
     );
+    assert_eq!(left("SELECT \"Key\" FROM \"BotMessageKeys\""), ["inside"]);
     assert_eq!(users_left(&connection, &[author]), [author]);
     assert_eq!(place.count("AuthChallenges"), 1);
 

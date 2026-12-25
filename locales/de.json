@@ -4552,6 +4552,8 @@
     "AuditBotRemoved": "hat den Bot {name} ({slug}) samt seinen Installationen entfernt",
     "BotChannelsInvalid": "Jeder ausgewählte Kanal muss ein Textkanal dieses Servers sein.",
     "BotChannelsRequired": "Wählen Sie mindestens einen Textkanal dieses Servers, um den Bot zu installieren.",
+    "BotChannelsUnused": "Dieser Bot bittet nicht um das, wofür diese Kanäle gedacht sind, und bekommt deshalb keine.",
+    "BotMessageChannelsTooMany": "Wählen Sie höchstens {max} Kanäle, in denen der Bot schreiben darf.",
     "BotInstalledElsewhere": "Dieser Bot ist auf diesem Server bereits mit anderen Kanälen installiert. Ändern Sie stattdessen seine Kanäle.",
     "BotUnavailable": "Dieser Bot kann jetzt nicht installiert werden: Er ist deaktiviert oder sein Prozess hat sich noch nicht verbunden.",
     "BotVersionMoved": "Version {version} ist jetzt die aktuelle, nicht die angezeigte. Prüfen Sie sie erneut.",

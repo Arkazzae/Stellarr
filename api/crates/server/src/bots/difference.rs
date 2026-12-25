@@ -77,6 +77,9 @@ pub struct Change {
     pub what: What,
     pub command: Option<String>,
     pub option: Option<String>,
+    /// The permission that was added or removed; left out of any other change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,6 +101,14 @@ fn change(what: What, command: Option<&str>, option: Option<&str>) -> Change {
         what,
         command: command.map(str::to_string),
         option: option.map(str::to_string),
+        permission: None,
+    }
+}
+
+fn permission(what: What, name: &str) -> Change {
+    Change {
+        permission: Some(name.to_string()),
+        ..change(what, None, None)
     }
 }
 
@@ -113,14 +124,14 @@ pub fn compare(old: &BotManifest, new: &BotManifest) -> Difference {
     if old.author != new.author {
         changes.push(change(What::Author, None, None));
     }
-    for permission in &new.permissions {
-        if !old.permissions.contains(permission) {
-            changes.push(change(What::PermissionAdded, None, None));
+    for name in &new.permissions {
+        if !old.permissions.contains(name) {
+            changes.push(permission(What::PermissionAdded, name));
         }
     }
-    for permission in &old.permissions {
-        if !new.permissions.contains(permission) {
-            changes.push(change(What::PermissionRemoved, None, None));
+    for name in &old.permissions {
+        if !new.permissions.contains(name) {
+            changes.push(permission(What::PermissionRemoved, name));
         }
     }
     for command in &old.commands {
@@ -302,6 +313,25 @@ mod tests {
             assert!(difference.changes.iter().any(|c| c.what == what), "{label}");
             assert!(!difference.moves_at_once(), "{label}");
         }
+    }
+
+    #[test]
+    fn a_permission_that_comes_or_goes_needs_consent_and_is_named() {
+        let mut posting = base();
+        posting["permissions"] = json!(["commands.respond", "messages.send"]);
+        let (without, with) = (manifest(&base()), manifest(&posting));
+        for (difference, what) in [
+            (compare(&without, &with), "permission.added"),
+            (compare(&with, &without), "permission.removed"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(&difference).unwrap(),
+                json!({ "kind": "consent", "changes": [
+                    { "what": what, "command": null, "option": null, "permission": "messages.send" } ] })
+            );
+        }
+        posting["permissions"] = json!(["messages.send", "commands.respond"]);
+        assert_eq!(compare(&with, &manifest(&posting)).changes, [], "the order is not a change");
     }
 
     #[test]

@@ -388,7 +388,8 @@ async fn ready_carries_the_instance_the_limits_and_the_revisions_in_use() {
     assert_eq!(ready["maxFrameBytes"], 32768);
     assert_eq!(ready["revisionGraceDays"], 30);
     assert_eq!(ready["revisions"], json!({ "current": "1.1.0", "pinned": ["1.0.0", "1.1.0"] }));
-    assert_eq!(ready["features"], json!([]));
+    assert_eq!(ready["features"], json!(["messages.send"]));
+    assert!(bot.destinations().is_empty(), "a bot that only answers commands may post nowhere");
     let mut members: Vec<&str> = ready.as_object().unwrap().keys().map(String::as_str).collect();
     members.sort_unstable();
     assert_eq!(

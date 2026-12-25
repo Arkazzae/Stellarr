@@ -22,13 +22,21 @@ pub enum Scope {
     Channel { installation: Id, channel: Id },
 }
 
-/// The list of manifest versions that installations are pinned to, or the
-/// current one, changed: an approval now, and later an acceptance, an uninstall
-/// and a limit that ran out. Filled by the gateway package (B5), which sends
-/// the connected worker `revisions.changed`; the installation package (B4)
-/// calls it at its own points.
-pub fn revisions_changed(state: &AppState, app: Id) {
-    super::gateway::revisions_changed(state, app);
+/// What the application's worker is told of its installations changed: the
+/// revisions they are pinned to or the current one (an approval, an
+/// acceptance, an uninstall, a limit that ran out), or where it may post (those
+/// and a change of the channels). The gateway reads both again and sends the
+/// connected worker `revisions.changed` and `destinations.changed` for what is
+/// different.
+pub fn installations_changed(state: &AppState, app: Id) {
+    super::gateway::look_again(state, app);
+}
+
+/// A channel or a server is gone, and with it whatever bots had there. Every
+/// connected worker's news is looked at again, since the rows that said whose
+/// it was went with it. Called after the commit.
+pub fn places_gone(state: &AppState) {
+    super::gateway::look_again_all(state);
 }
 
 /// Closes the connection of the application's worker with `code`: 4401 after a

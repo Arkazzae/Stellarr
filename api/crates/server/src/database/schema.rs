@@ -191,6 +191,9 @@ const MIGRATIONS: &[Step] = &[
         definition: "INTEGER NOT NULL DEFAULT 1",
         then: "",
     },
+    // The channels a bot may post in on its own, and the keys of what it
+    // posted.
+    Step::Sql(include_str!("../bots/sends.sql")),
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an

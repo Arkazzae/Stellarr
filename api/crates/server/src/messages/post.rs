@@ -189,9 +189,9 @@ pub fn post(
     })))
 }
 
-/// What marks a stored message as one an integration posted: a webhook's, or
-/// a bot's reply with the member who invoked the command and its name. The
-/// marker is stored with the message and shown with it; a member cannot set
+/// What marks a stored message as one an integration posted: a webhook's, a
+/// bot's reply with the member who invoked the command and its name, or what a
+/// bot sent on its own, with neither. The marker is stored with the message and shown with it; a member cannot set
 /// one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
@@ -216,6 +216,16 @@ impl Marker {
             kind: Kind::Bot,
             invoker: Some(invoker),
             command: Some(command.to_string()),
+        }
+    }
+
+    /// A message a bot sent on its own: nobody asked for it, so it names
+    /// neither an invoker nor a command.
+    pub fn bot_unasked() -> Marker {
+        Marker {
+            kind: Kind::Bot,
+            invoker: None,
+            command: None,
         }
     }
 }

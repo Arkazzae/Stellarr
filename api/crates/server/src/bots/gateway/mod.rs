@@ -16,7 +16,7 @@
 //!
 //! What the rest of the server uses is here: [`send`] a frame to an
 //! application's worker, its [`presence`], and the hooks of `bots/hooks.rs`
-//! that close its connection and tell it its revisions changed.
+//! that close its connection and have it look again at what it is told.
 //!
 //! Timings are the contract's (`BotGatewayTiming`); the Testing environment
 //! shortens them.
@@ -192,10 +192,17 @@ pub(super) fn close(state: &AppState, app: Id, code: u16) -> bool {
         .tell(app, Command::Close(code, reason))
 }
 
-/// Tells the application's live connection to read its revisions again. The
-/// connection does it in its own task, so that two changes arrive in order.
-pub(super) fn revisions_changed(state: &AppState, app: Id) {
-    state.bot_gateway().registry().tell(app, Command::Revisions);
+/// Tells the application's live connection to read its revisions and its
+/// destinations again. The connection does it in its own task, so that two
+/// changes arrive in order.
+pub(super) fn look_again(state: &AppState, app: Id) {
+    state.bot_gateway().registry().tell(app, Command::Look);
+}
+
+/// The same for every live connection, after a change that names no
+/// application: a channel or a server that is gone.
+pub(super) fn look_again_all(state: &AppState) {
+    state.bot_gateway().registry().look_all();
 }
 
 /// Closes every connection with `code` and waits, for a moment, until they

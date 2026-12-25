@@ -130,10 +130,10 @@ pub struct IntegrationDto {
     /// `webhook` or `bot`.
     pub kind: &'static str,
     /// For a bot's reply, the member who invoked the command, as their name
-    /// stands when the message is read; null when the account is gone, and
-    /// for a webhook.
+    /// stands when the message is read; null when the account is gone, for a
+    /// message the bot sent on its own, and for a webhook.
     pub invoker: Option<InvokerDto>,
-    /// The command a bot's reply answers.
+    /// The command a bot's reply answers; null for every other message.
     pub command: Option<String>,
 }
 
