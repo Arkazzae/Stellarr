@@ -1138,30 +1138,30 @@ fn followers(world: &World, people: &[&Person]) -> Value {
 async fn a_channel_or_section_made_changed_or_removed_is_told_to_the_whole_server() {
     let world = World::new().await;
     let maya = world.member("maya").await;
-    let everybody = json!({ "server": world.server_id().to_lowercase() });
+    let everybody = [json!({ "server": world.server_id().to_lowercase() })];
     let mut seen = 0;
 
     let text = id_of(&create(&world.owner, json!({ "name": "plans", "kind": "text" })).await);
-    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    assert_eq!(told(&world, &mut seen), everybody);
     let voice = id_of(&create(&world.owner, json!({ "name": "lounge", "kind": "voice" })).await);
-    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    assert_eq!(told(&world, &mut seen), everybody);
     for (channel, change) in [
         (&text, json!({ "name": "ideas" })),
         (&text, json!({ "topic": "What is next" })),
         (&voice, json!({ "userLimit": 4 })),
     ] {
         assert_eq!(patch(&world.owner, channel, change).await.status, 200);
-        assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+        assert_eq!(told(&world, &mut seen), everybody);
     }
     assert_eq!(remove(&world.owner, &voice).await.status, 204);
-    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    assert_eq!(told(&world, &mut seen), everybody);
 
     let alpha = id_of(&section(&world.owner, json!({ "name": "Alpha" })).await);
-    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    assert_eq!(told(&world, &mut seen), everybody);
     let path = format!("/api/admin/sections/{alpha}");
     let rename = |name: &str| send(&world.owner, Method::PATCH, &path, Some(json!({ "name": name })));
     assert_eq!(rename("Beta").await.status, 200);
-    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    assert_eq!(told(&world, &mut seen), everybody);
 
     // What changed nothing, or was refused, is no news.
     assert_eq!(rename("Beta").await.status, 200);
@@ -1172,7 +1172,7 @@ async fn a_channel_or_section_made_changed_or_removed_is_told_to_the_whole_serve
     assert!(told(&world, &mut seen).is_empty());
 
     assert_eq!(send(&world.owner, Method::DELETE, &path, None).await.status, 204);
-    assert_eq!(told(&world, &mut seen), [everybody]);
+    assert_eq!(told(&world, &mut seen), everybody);
 }
 
 #[tokio::test]
@@ -1183,21 +1183,21 @@ async fn whoever_cannot_see_a_channel_or_section_hears_nothing_of_it() {
     let nils = world.member("nils").await;
     let staff = world.add_section("Staff");
     world.unlist(&staff, &maya);
-    let insiders = followers(&world, &[&world.owner, &hana, &nils]);
+    let insiders = [followers(&world, &[&world.owner, &hana, &nils])];
     let mut seen = 0;
 
     let secret = id_of(&create(&hana, json!({ "name": "secret", "kind": "text", "sectionId": staff })).await);
-    assert_eq!(told(&world, &mut seen), [insiders.clone()]);
+    assert_eq!(told(&world, &mut seen), insiders);
     assert_eq!(patch(&hana, &secret, json!({ "name": "hidden" })).await.status, 200);
-    assert_eq!(told(&world, &mut seen), [insiders.clone()]);
+    assert_eq!(told(&world, &mut seen), insiders);
     let path = format!("/api/admin/sections/{staff}");
     let renamed = send(&hana, Method::PATCH, &path, Some(json!({ "name": "Crew" }))).await;
     assert_eq!(renamed.status, 200, "{}", renamed.text());
-    assert_eq!(told(&world, &mut seen), [insiders.clone()]);
+    assert_eq!(told(&world, &mut seen), insiders);
     assert_eq!(remove(&hana, &secret).await.status, 204);
-    assert_eq!(told(&world, &mut seen), [insiders.clone()]);
+    assert_eq!(told(&world, &mut seen), insiders);
     assert_eq!(send(&hana, Method::DELETE, &path, None).await.status, 204);
-    assert_eq!(told(&world, &mut seen), [insiders]);
+    assert_eq!(told(&world, &mut seen), insiders);
 
     // Nor does any other event about it reach them.
     for event in world.server.events() {
