@@ -13,6 +13,7 @@ Known differences:
 - Native font weight, the shading of server tiles and the outline of a focused message box look slightly different.
 - An overlay that lists choices is drawn by the app, where the browser shows its own control. The English date fields read dd/mm/yyyy and time fields `HH:MM`.
 - In a window of 768 px or more used mainly with a finger, the buttons over an activity that failed to open and the rows of the question about what to share keep their mouse size.
+- Tab and Shift+Tab move only between the text fields of one form. They do not walk the page, its buttons, dialogs or menus as on the web, and in code Tab always indents. A screen reader reaches every control with its own commands, and a row it goes to brings the next ones into view.
 - Keys the web does not have: Ctrl+Shift+U opens the call and Ctrl+Shift+X stops the camera and the screen.
 - A drag held still past the edge of a field goes on by whole letters and lines, and within a few pixels of the edge not at all. A browser scrolls by pixels.
 
@@ -132,7 +133,7 @@ Known differences:
 
 **Web:** `components/room/panels/`, `containers/useThreadLayout.ts`. **Desktop:** `channel_panel.rs`, `channel_panel/`. See [threads](threads.md).
 
-In a thread, the author, toolbar, links, spoilers, code, cards, players, files, polls, events and reactions of each message on screen are Tab stops and are read to screen readers, and Tab leaves a docked thread at both ends. A thread or a channel panel that covers the room whole leaves the room out of the Tab order and of what a screen reader reads; on the web both still go through it.
+In a thread, the author, toolbar, links, spoilers, code, cards, players, files, polls, events and reactions of each message on screen are read to screen readers and take their focus. A thread or a channel panel that covers the room whole leaves the room out of what a screen reader reads; on the web it is still read.
 
 Known differences:
 
