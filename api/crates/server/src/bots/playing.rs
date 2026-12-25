@@ -59,7 +59,7 @@ pub struct Seat {
 }
 
 /// The voice channel of the server that the member sits in now.
-pub fn seat(
+fn seat(
     db: &Connection,
     presence: Option<&PresenceTracker>,
     server: Id,
@@ -69,6 +69,23 @@ pub fn seat(
         return Ok(None);
     };
     Ok(is_voice_channel(db, server, room)?.then_some(Seat { channel_id: room }))
+}
+
+/// `voice` of an invocation: left out for a bot that may not play, so that it
+/// is not told where a member sits, and null for a member who sits nowhere on
+/// that server.
+pub fn told(
+    db: &Connection,
+    state: &AppState,
+    plays: bool,
+    server: Id,
+    user: Id,
+) -> rusqlite::Result<Option<Option<Seat>>> {
+    if !plays {
+        return Ok(None);
+    }
+    let presence = state.realtime().map(|hub| hub.presence());
+    seat(db, presence, server, user).map(Some)
 }
 
 fn is_voice_channel(db: &Connection, server: Id, room: Id) -> rusqlite::Result<bool> {

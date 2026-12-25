@@ -32,8 +32,10 @@ pub const MENTIONS: &str = "mentions.respond";
 /// (`reading`). It says something only of a bot that can be called.
 pub const HISTORY: &str = "history.read";
 /// What a manifest may ask for; `permissionNames` in `sdk/dev/bot-manifest.js`
-/// accepts the same. The second is for messages the bot sends on its own.
-pub const PERMISSIONS: [&str; 4] = [RESPOND, super::sends::PERMISSION, MENTIONS, HISTORY];
+/// accepts the same. The second is for messages the bot sends on its own, the
+/// last for playing in the voice channel of a member who called it (`playing`).
+pub const PERMISSIONS: [&str; 5] =
+    [RESPOND, super::sends::PERMISSION, MENTIONS, HISTORY, super::playing::PERMISSION];
 /// At most this many commands.
 pub const MAX_COMMANDS: usize = 32;
 /// At most this many options to a command.
@@ -248,14 +250,17 @@ pub fn parse(bytes: &[u8]) -> Result<BotManifest, ManifestError> {
             format!("must contain {RESPOND} when there are commands"),
         ));
     }
-    // What may be read is read while answering, so a bot nobody can call has
-    // no use for it.
+    // What may be read is read while answering, and a voice channel is joined
+    // when somebody in it calls, so a bot nobody can call has no use for
+    // either.
     let asks = |name: &str| permissions.iter().any(|p| p == name);
-    if asks(HISTORY) && !asks(RESPOND) && !asks(MENTIONS) {
-        return Err(ManifestError::at(
-            "permissions",
-            format!("must contain {RESPOND} or {MENTIONS} beside {HISTORY}"),
-        ));
+    for name in [HISTORY, super::playing::PERMISSION] {
+        if asks(name) && !asks(RESPOND) && !asks(MENTIONS) {
+            return Err(ManifestError::at(
+                "permissions",
+                format!("must contain {RESPOND} or {MENTIONS} beside {name}"),
+            ));
+        }
     }
     let mut commands = Vec::with_capacity(raw.commands.len());
     let mut command_names = HashSet::new();

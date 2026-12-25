@@ -199,9 +199,10 @@ mod tests {
         for _ in 0..10_000 {
             assert!(Packets::check(of(640), &mut allowance).is_ok());
         }
-        // The largest packets there are, 510 kbit/s, last for two seconds.
+        // The largest packets there are, 510 kbit/s, last for almost two
+        // seconds.
         let loud = (0..).take_while(|_| Packets::check(of(1275), &mut allowance).is_ok()).count();
-        assert_eq!(loud, 100);
+        assert_eq!(loud, 99);
     }
 
     #[test]

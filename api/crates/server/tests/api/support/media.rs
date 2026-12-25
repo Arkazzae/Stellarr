@@ -2,7 +2,8 @@
 //! by a test. It listens like the real one, keeps sessions and a numbered list
 //! of events, answers the long poll, records every request, and lets a test
 //! restart it, take it down, make it lose its window of events, answer slowly
-//! or answer nonsense.
+//! or answer nonsense. It takes the sound of a source and keeps it, and plays
+//! none of it until the test says how far it has come.
 //!
 //! It is the same code whether it stands behind the binary of a test or behind
 //! the first server in a container: [`FakeMedia::start_on`] binds any address.
@@ -50,8 +51,32 @@ pub struct Canned {
     pub body: Vec<u8>,
 }
 
+/// What the API wrote on the connection of a source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fed {
+    Packet(Vec<u8>),
+    End,
+    Flush,
+    Pause,
+    Resume,
+}
+
+/// A source as the fake holds it.
+#[derive(Debug, Clone)]
+pub struct Source {
+    pub room: String,
+    pub user: String,
+    pub muted: bool,
+    pub fed: Vec<Fed>,
+    /// How many packets and ends the test has said are gone, and how many of
+    /// them were ends.
+    gone: (u64, u64),
+}
+
 struct State {
     requests: Vec<Recorded>,
+    sources: HashMap<String, Source>,
+    source_count: u64,
     /// Session id to (room, user, activity camera).
     sessions: HashMap<String, (String, String, bool)>,
     events: Vec<String>,
@@ -112,6 +137,8 @@ impl FakeMedia {
         let inner = Arc::new(Inner {
             state: Mutex::new(State {
                 requests: Vec::new(),
+                sources: HashMap::new(),
+                source_count: 0,
                 sessions: HashMap::new(),
                 events: Vec::new(),
                 signal_answers: HashMap::new(),
@@ -170,6 +197,53 @@ impl FakeMedia {
         ids
     }
 
+    /// The sources there are, by their ids.
+    pub fn sources(&self) -> HashMap<String, Source> {
+        self.inner.state().sources.clone()
+    }
+
+    /// The one source there is, waiting for it to be connected.
+    pub async fn source(&self) -> String {
+        until(|| {
+            let connected = |id: &String| self.count("GET", &format!("/v1/sources/{id}/audio")) > 0;
+            self.sources().keys().any(connected)
+        })
+        .await;
+        let sources = self.sources();
+        assert_eq!(sources.len(), 1, "{sources:?}");
+        sources.into_keys().next().unwrap()
+    }
+
+    /// What the API has written for the source so far, once that is `count`
+    /// packets and commands.
+    pub async fn fed(&self, source: &str, count: usize) -> Vec<Fed> {
+        let fed = || {
+            self.inner
+                .state()
+                .sources
+                .get(source)
+                .map_or_else(Vec::new, |source| source.fed.clone())
+        };
+        until(|| fed().len() >= count).await;
+        fed()
+    }
+
+    /// Says that so many more packets and ends of the source are gone, played or
+    /// dropped, and that `ends` of them were ends.
+    pub fn plays(&self, source: &str, count: u64, ends: u64) {
+        if let Some(source) = self.inner.state().sources.get_mut(source) {
+            source.gone.0 += count;
+            source.gone.1 += ends;
+        }
+        self.inner.wake();
+    }
+
+    /// Ends a source, as a media server that lost it would.
+    pub fn drop_source(&self, source: &str) {
+        self.inner.state().sources.remove(source);
+        self.inner.wake();
+    }
+
     /// The room and the account a session was created for.
     pub fn session_of(&self, session: &str) -> Option<(String, String)> {
         self.inner
@@ -220,6 +294,7 @@ impl FakeMedia {
             let mut state = self.inner.state();
             state.epoch = epoch.to_string();
             state.sessions.clear();
+            state.sources.clear();
             state.events.clear();
             state.first_kept_seq = 1;
             state.last_served_seq = 0;
@@ -365,6 +440,8 @@ enum Answer {
     Json(u16, String),
     Raw(Canned),
     Empty(u16),
+    /// The connection becomes that of the source.
+    Upgrade(String),
     /// Close the connection without a word.
     Drop,
 }
@@ -408,6 +485,13 @@ async fn connection(inner: Arc<Inner>, mut stream: TcpStream) {
         let answer = respond(&inner, &recorded).await;
         let bytes = match answer {
             Answer::Drop => return,
+            Answer::Upgrade(source) => {
+                let head = "HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: stellarr-source\r\n\r\n";
+                if stream.write_all(head.as_bytes()).await.is_ok() {
+                    feed(&inner, &source, stream, buffer).await;
+                }
+                return;
+            }
             Answer::Json(status, body) => render(status, Some("application/json"), body.as_bytes()),
             Answer::Raw(canned) => {
                 render(canned.status, canned.content_type.as_deref(), &canned.body)
@@ -416,6 +500,61 @@ async fn connection(inner: Arc<Inner>, mut stream: TcpStream) {
         };
         if stream.write_all(&bytes).await.is_err() || close {
             return;
+        }
+    }
+}
+
+/// The connection of a source: keeps what the API writes and tells it how far
+/// the test says the sound has come. The source is gone with it.
+async fn feed(inner: &Arc<Inner>, id: &str, stream: TcpStream, early: Vec<u8>) {
+    let (mut reader, mut writer) = stream.into_split();
+    let mut changes = inner.changed.subscribe();
+    let mut bytes = early;
+    let mut told = (0, 0);
+    loop {
+        while let Some((fed, length)) = parse_fed(&bytes) {
+            bytes.drain(..length);
+            let mut state = inner.state();
+            let Some(source) = state.sources.get_mut(id) else {
+                return;
+            };
+            source.fed.push(fed);
+        }
+        let mut chunk = [0u8; 8192];
+        tokio::select! {
+            read = reader.read(&mut chunk) => match read {
+                Ok(read) if read > 0 => bytes.extend_from_slice(&chunk[..read]),
+                _ => break,
+            },
+            _ = changes.changed() => {
+                let Some(gone) = inner.state().sources.get(id).map(|source| source.gone) else {
+                    return;
+                };
+                if gone != told {
+                    told = gone;
+                    let level = [gone.0.to_be_bytes(), gone.1.to_be_bytes()].concat();
+                    if writer.write_all(&level).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    inner.state().sources.remove(id);
+}
+
+/// The first packet or command of `bytes`, and how many bytes it takes.
+fn parse_fed(bytes: &[u8]) -> Option<(Fed, usize)> {
+    let head = u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?]);
+    match head {
+        0xff01 => Some((Fed::End, 2)),
+        0xff02 => Some((Fed::Flush, 2)),
+        0xff03 => Some((Fed::Pause, 2)),
+        0xff04 => Some((Fed::Resume, 2)),
+        length => {
+            let end = 2 + usize::from(length);
+            assert!((1..=1275).contains(&length), "a packet of {length} bytes");
+            Some((Fed::Packet(bytes.get(2..end)?.to_vec()), end))
         }
     }
 }
@@ -584,6 +723,11 @@ async fn respond(inner: &Arc<Inner>, request: &Recorded) -> Answer {
             inner.state().sessions.remove(*id);
             Answer::Empty(204)
         }
+        ("POST", ["v1", "sources"]) => create_source(inner, &request.body),
+        ("PATCH", ["v1", "sources", id]) => change_source(inner, id, &request.body),
+        ("GET", ["v1", "sources", id, "audio"]) if inner.state().sources.contains_key(*id) => {
+            Answer::Upgrade(id.to_string())
+        }
         (
             "POST",
             [
@@ -598,9 +742,46 @@ async fn respond(inner: &Arc<Inner>, request: &Recorded) -> Answer {
     }
 }
 
+fn create_source(inner: &Inner, body: &str) -> Answer {
+    let request: Value = serde_json::from_str(body).expect("the body is JSON");
+    let text = |name: &str| request[name].as_str().expect("text").to_string();
+    let source = Source {
+        room: text("roomId"),
+        user: text("userId"),
+        muted: false,
+        fed: Vec::new(),
+        gone: (0, 0),
+    };
+    let mut state = inner.state();
+    state.sources.retain(|_, other| other.user != source.user);
+    state.source_count += 1;
+    let id = format!("source-{}", state.source_count);
+    state.sources.insert(id.clone(), source);
+    let epoch = state.epoch.clone();
+    drop(state);
+    inner.wake();
+    Answer::Json(201, json!({"sourceId": id, "epoch": epoch}).to_string())
+}
+
+fn change_source(inner: &Inner, id: &str, body: &str) -> Answer {
+    let request: Value = serde_json::from_str(body).expect("the body is JSON");
+    let mut state = inner.state();
+    let Some(source) = state.sources.get_mut(id) else {
+        return error(404, "unknown-source");
+    };
+    if let Some(room) = request["roomId"].as_str() {
+        source.room = room.to_string();
+    }
+    if let Some(muted) = request["muted"].as_bool() {
+        source.muted = muted;
+    }
+    Answer::Empty(204)
+}
+
 fn reset(inner: &Inner) -> Answer {
     let mut state = inner.state();
     state.sessions.clear();
+    state.sources.clear();
     state.first_kept_seq = state.first_kept_seq.min(state.events.len() as u64 + 1);
     Answer::Json(
         200,
