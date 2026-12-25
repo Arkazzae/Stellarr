@@ -33,6 +33,9 @@
 //!
 //! `sends` is what a bot posts on its own, in the channels its server's owner
 //! chose for that, and how its worker is told which those are.
+//!
+//! `playing` is what lets a bot into the voice channel of a member who called
+//! it, and takes it out again; what it does there is `voice/players`.
 
 mod arguments;
 mod breaker;
@@ -51,6 +54,7 @@ mod invoke;
 pub mod journal;
 pub mod manifest;
 mod outcome;
+pub mod playing;
 pub mod reading;
 pub mod replies;
 pub mod revisions;

@@ -428,6 +428,15 @@ impl PresenceTracker {
         seat_connections(&self.state(), |seat| seat.channel == channel)
     }
 
+    /// The room the account sits in; it has one seat at most.
+    pub fn voice_room_of(&self, user: Id) -> Option<Id> {
+        self.state()
+            .seats
+            .values()
+            .find(|seat| seat.user == user)
+            .map(|seat| seat.channel)
+    }
+
     /// Every room with at least one seat taken.
     pub fn active_voice_rooms(&self) -> Vec<Id> {
         let state = self.state();

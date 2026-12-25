@@ -12,6 +12,8 @@
 //!   [`closer`] closes the sessions of seats that ended. Both run as workers
 //!   (`voice-media-events` and `voice-media-closer`).
 //! - The seats themselves are the presence tracker's.
+//! - [`players`] are the bots that play in a room: they have no seat and hear
+//!   nothing.
 //! - The hub methods, and what a connection that starts or ends does to the
 //!   seats, are in [`hub`].
 //! - What other groups ask of voice is below: [`Voice`] for the media plane's
@@ -28,6 +30,7 @@ pub mod hub;
 mod media;
 mod moderation;
 pub mod plane;
+pub mod players;
 pub mod protocol;
 pub mod pump;
 pub mod rooms;
@@ -42,15 +45,17 @@ pub use self::access::{Unseated, enforce, unseat, voice_channels_of};
 use self::control::Control;
 use self::gate::PlaybackGate;
 use self::plane::Plane;
+use self::players::Players;
 pub use self::rooms::end_direct_call;
 
 /// What the media plane keeps in memory: the client of the control API, the
-/// gate and readiness of the plane, and the cooldowns of the soundboard. The
-/// seats and the queue of sessions to close are the presence tracker's.
+/// gate and readiness of the plane, the cooldowns of the soundboard and the
+/// bots that play. The seats and the queue of sessions to close are the presence tracker's.
 pub struct Voice {
     control: Control,
     plane: Plane,
     playback: PlaybackGate,
+    players: Players,
 }
 
 impl Voice {
@@ -59,6 +64,7 @@ impl Voice {
             control: Control::new(&settings.rtc.media),
             plane: Plane::default(),
             playback: PlaybackGate::default(),
+            players: Players::new(settings.bot_voice),
         }
     }
 
@@ -72,6 +78,11 @@ impl Voice {
 
     pub fn playback(&self) -> &PlaybackGate {
         &self.playback
+    }
+
+    /// The bots that play in voice channels.
+    pub fn players(&self) -> &Players {
+        &self.players
     }
 }
 
@@ -101,4 +112,8 @@ pub fn routes() -> crate::http::Endpoints {
         )
         .authorized()
         .json_body()
+        .put("/api/admin/channels/{channelId}/bots/{userId}/mute", moderation::mute_bot)
+        .authorized()
+        .delete("/api/admin/channels/{channelId}/bots/{userId}/mute", moderation::unmute_bot)
+        .authorized()
 }

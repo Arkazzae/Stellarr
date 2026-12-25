@@ -17,7 +17,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use stellarr_outbound::header::{AUTHORIZATION, CONTENT_TYPE};
-use stellarr_outbound::{AddressPolicy, Body, Client, HeaderValue, Method, Request, StatusCode};
+use stellarr_outbound::{
+    AddressPolicy, Body, Client, HeaderValue, Method, Request, StatusCode, Upgraded,
+};
 
 /// A JSON string with its quotes, as it is written.
 fn text(value: &str) -> String {
@@ -37,6 +39,10 @@ const COMMAND_ANSWER_BYTES: u64 = 64 * 1024;
 /// be asked for again from the same place, for ever.
 const EVENT_ANSWER_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Where the sources are, and what the connection of one is upgraded to.
+const SOURCES: &str = "v1/sources";
+const SOURCE_PROTOCOL: &str = "stellarr-source";
+
 /// The media server could not be reached, did not answer in time, or answered
 /// in a way the API cannot use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +51,12 @@ pub struct Unavailable(String);
 impl Unavailable {
     fn new(text: impl Into<String>) -> Unavailable {
         Unavailable(text.into())
+    }
+
+    /// The API has lost track of the media server and is putting it back in
+    /// step (`plane`).
+    pub(super) fn out_of_step() -> Unavailable {
+        Unavailable::new("the media server is being reset")
     }
 }
 
@@ -283,6 +295,64 @@ impl Control {
         self.signal(session, "subscriptions", body.to_string()).await
     }
 
+    /// Makes a source in the room: sound that `user` plays there without a
+    /// session, which hears nothing. It has to be connected
+    /// ([`connect_source`](Self::connect_source)) within seconds, and ends with
+    /// that connection. Answers its id.
+    pub async fn create_source(&self, room: Id, user: Id) -> Result<String, Unavailable> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Created {
+            source_id: Option<String>,
+        }
+        let body = format!(
+            "{{\"roomId\":\"{room}\",\"userId\":\"{user}\",\"streamId\":\"{}\"}}",
+            Id::random()
+        );
+        let answer = self
+            .call(Method::POST, SOURCES, Some(body), self.timing.command)
+            .await?;
+        expect(&answer, StatusCode::CREATED)?;
+        read::<Created>(&answer, SOURCES)?
+            .source_id
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| malformed(SOURCES))
+    }
+
+    /// The one connection of a source, which its sound goes over.
+    pub async fn connect_source(&self, source: &str) -> Result<Upgraded, Unavailable> {
+        let path = format!("{}/audio", source_path(source));
+        let request = self.request(Method::GET, &path, self.timing.command)?;
+        match self
+            .client
+            .upgrade(request, HeaderValue::from_static(SOURCE_PROTOCOL))
+            .await
+        {
+            Ok((_, Some(connection))) => Ok(connection),
+            Ok((status, None)) => Err(Unavailable::new(format!(
+                "the media server answered {path} with {}",
+                status.as_u16()
+            ))),
+            Err(error) => Err(unreachable(&path, &error)),
+        }
+    }
+
+    /// Moves a source to another room, or mutes it for everybody there.
+    pub async fn move_source(&self, source: &str, room: Id) -> Result<(), Unavailable> {
+        self.change_source(source, format!("{{\"roomId\":\"{room}\"}}")).await
+    }
+
+    pub async fn mute_source(&self, source: &str, muted: bool) -> Result<(), Unavailable> {
+        self.change_source(source, format!("{{\"muted\":{muted}}}")).await
+    }
+
+    async fn change_source(&self, source: &str, body: String) -> Result<(), Unavailable> {
+        let answer = self
+            .call(Method::PATCH, &source_path(source), Some(body), self.timing.command)
+            .await?;
+        expect(&answer, StatusCode::NO_CONTENT)
+    }
+
     /// Waits for the events after `after` of the run `epoch`. The media server
     /// answers at once when it has some, or when the run or the window of
     /// events it keeps no longer matches.
@@ -359,6 +429,27 @@ impl Control {
             .await
     }
 
+    /// A request with the secret and the limits every one has.
+    fn request(&self, method: Method, path: &str, limit: Duration) -> Result<Request, Unavailable> {
+        let route = route_of(path);
+        let request = Request::new(method, &format!("{}{path}", self.base))
+            .map_err(|_| Unavailable::new(format!("the media server's address cannot be used for {route}")))?
+            .policy(AddressPolicy::Anywhere)
+            .connect_timeout(self.timing.connect)
+            .timeout(limit)
+            .max_redirects(0)
+            .decompress(false);
+        // Without a secret the control API listens on the loopback only and
+        // checks nothing, so an empty bearer would only be noise.
+        if self.secret.is_empty() {
+            return Ok(request);
+        }
+        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.secret))
+            .map_err(|_| Unavailable::new("the media server's secret cannot be sent"))?;
+        value.set_sensitive(true);
+        Ok(request.header(AUTHORIZATION, value))
+    }
+
     /// Sends one request under its own time limit and ceiling on the answer.
     async fn call_limited(
         &self,
@@ -368,25 +459,8 @@ impl Control {
         limit: Duration,
         ceiling: u64,
     ) -> Result<Answer, Unavailable> {
-        // What is logged is the route without its query: the path of a
-        // session is no secret, but nothing from a URL belongs in a log.
-        let route = path.split('?').next().unwrap_or(path).to_string();
-        let mut request = Request::new(method, &format!("{}{path}", self.base))
-            .map_err(|_| Unavailable::new(format!("the media server's address cannot be used for {route}")))?
-            .policy(AddressPolicy::Anywhere)
-            .connect_timeout(self.timing.connect)
-            .timeout(limit)
-            .max_response_bytes(ceiling)
-            .max_redirects(0)
-            .decompress(false);
-        // Without a secret the control API listens on the loopback only and
-        // checks nothing, so an empty bearer would only be noise.
-        if !self.secret.is_empty() {
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", self.secret))
-                .map_err(|_| Unavailable::new("the media server's secret cannot be sent"))?;
-            value.set_sensitive(true);
-            request = request.header(AUTHORIZATION, value);
-        }
+        let route = route_of(path);
+        let mut request = self.request(method, path, limit)?.max_response_bytes(ceiling);
         if let Some(body) = body {
             request = request
                 .header(
@@ -402,13 +476,22 @@ impl Control {
                 body: collected.body,
                 route,
             }),
-            Err(error) if error.is_timeout() => Err(Unavailable::new(format!(
-                "the media server did not answer {route} in time"
-            ))),
-            Err(error) => Err(Unavailable::new(format!(
-                "the media server could not be reached for {route}: {error}"
-            ))),
+            Err(error) => Err(unreachable(&route, &error)),
         }
+    }
+}
+
+/// What is logged of a path is the route without its query: the path of a
+/// session is no secret, but nothing from a URL belongs in a log.
+fn route_of(path: &str) -> String {
+    path.split('?').next().unwrap_or(path).to_string()
+}
+
+fn unreachable(route: &str, error: &stellarr_outbound::Error) -> Unavailable {
+    if error.is_timeout() {
+        Unavailable::new(format!("the media server did not answer {route} in time"))
+    } else {
+        Unavailable::new(format!("the media server could not be reached for {route}: {error}"))
     }
 }
 
@@ -466,6 +549,10 @@ fn malformed(path: &str) -> Unavailable {
 
 fn session_path(session: &str) -> String {
     format!("v1/sessions/{}", percent_encode(session))
+}
+
+fn source_path(source: &str) -> String {
+    format!("{SOURCES}/{}", percent_encode(source))
 }
 
 #[cfg(test)]

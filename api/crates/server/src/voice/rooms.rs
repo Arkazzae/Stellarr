@@ -17,9 +17,10 @@ use crate::events::{Audience, Event};
 use crate::permissions::authorization::{Held, Scope, held_at};
 use crate::permissions::privileges;
 use crate::permissions::visibility::{self, ChannelKind};
-use crate::realtime::presence::PresenceTracker;
+use crate::realtime::presence::{PresenceTracker, VoiceParticipant};
 use crate::state::AppState;
 use crate::values::Id;
+use crate::voice::players::Listed;
 
 /// Whether the caller may use the room at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,15 +124,57 @@ pub fn conversation_of(
     .optional()
 }
 
+/// Somebody in a room, as its occupancy and the bootstrap list them.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Occupant {
+pub struct Occupant {
     user_id: Id,
     display_name: String,
     muted: bool,
     /// They share a screen; the channel list marks them live.
     sharing: bool,
     camera: bool,
+    /// Only a bot has these; a person is listed without them.
+    #[serde(flatten)]
+    bot: Option<Playing>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Playing {
+    bot: bool,
+    playing: bool,
+    now_playing: Option<String>,
+}
+
+impl Occupant {
+    pub fn person(seat: &VoiceParticipant, display_name: String) -> Occupant {
+        Occupant {
+            user_id: seat.user,
+            display_name,
+            muted: seat.muted,
+            sharing: seat.sharing,
+            camera: seat.camera,
+            bot: None,
+        }
+    }
+
+    /// A bot that plays there. A client that knows nothing of bots shows it as
+    /// somebody who is not muted.
+    pub fn bot(listed: Listed, display_name: String) -> Occupant {
+        Occupant {
+            user_id: listed.author,
+            display_name,
+            muted: listed.muted,
+            sharing: false,
+            camera: false,
+            bot: Some(Playing {
+                bot: true,
+                playing: listed.playing,
+                now_playing: listed.now_playing,
+            }),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -240,7 +283,8 @@ pub fn sees(
     Ok(access.allowed && held_in(db, &access, room, user)?.views())
 }
 
-/// Tells everybody who should see a room its current occupants. The hub and
+/// Tells everybody who should see a room its current occupants, the bot that
+/// plays there after the people. The hub and
 /// the routes that change who sits where share it.
 ///
 /// A server's voice channel shows who is talking to everybody who sees it,
@@ -254,9 +298,11 @@ pub async fn broadcast_snapshot(state: &AppState, room: Id) -> Result<(), DbErro
     // Taken before the lookups below, which finish in no fixed order: the
     // sequence has to follow the order in which seats changed.
     let snapshot = realtime.presence().voice_snapshot(room);
+    let bot = state.voice().players().in_room(room);
     let seated: Vec<Id> = snapshot.participants.iter().map(|p| p.user).collect();
 
-    let looked_up = seated.clone();
+    let mut looked_up = seated.clone();
+    looked_up.extend(bot.as_ref().map(|bot| bot.author));
     let (names, reach) = state
         .database()
         .read(move |db| -> Result<(HashMap<Id, String>, Reach), DbError> {
@@ -272,22 +318,16 @@ pub async fn broadcast_snapshot(state: &AppState, room: Id) -> Result<(), DbErro
         })
         .await?;
 
+    let people = snapshot.participants.iter().filter_map(|seat| {
+        names.get(&seat.user).map(|name| Occupant::person(seat, name.clone()))
+    });
+    let bot = bot.and_then(|bot| {
+        names.get(&bot.author).map(|name| Occupant::bot(bot, name.clone()))
+    });
     let occupancy = Occupancy {
         channel_id: room,
         sequence: snapshot.sequence,
-        participants: snapshot
-            .participants
-            .iter()
-            .filter_map(|participant| {
-                names.get(&participant.user).map(|name| Occupant {
-                    user_id: participant.user,
-                    display_name: name.clone(),
-                    muted: participant.muted,
-                    sharing: participant.sharing,
-                    camera: participant.camera,
-                })
-            })
-            .collect(),
+        participants: people.chain(bot).collect(),
     };
     let Some(audience) = reach.audience(&seated) else {
         return Ok(());

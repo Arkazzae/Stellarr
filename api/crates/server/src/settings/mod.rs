@@ -309,6 +309,46 @@ impl BotGatewayTiming {
     }
 }
 
+/// The timings of a bot that plays in a voice channel: the contract's values
+/// (`sdk/BOT-CONTRACT.md`, section 5), which operators do not set. The Testing
+/// environment alone reads `Testing:BotVoiceTicketMs`, `Testing:BotVoiceEmptyMs`
+/// and `Testing:BotVoiceCallMs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotVoiceTiming {
+    /// How long a ticket opens the sound connection.
+    pub ticket: Duration,
+    /// How long a bot stays where nobody listens.
+    pub empty: Duration,
+    /// How long after an interaction was answered the bot may still join with
+    /// it.
+    pub call: Duration,
+    /// How long it stays when its worker is gone: the grace of the gateway.
+    pub worker: Duration,
+}
+
+impl BotVoiceTiming {
+    fn load(config: &Config, environment: &Environment) -> Result<BotVoiceTiming, SettingError> {
+        let mut timing = BotVoiceTiming {
+            ticket: Duration::from_secs(30),
+            empty: Duration::from_secs(120),
+            call: Duration::from_secs(60),
+            worker: BotGatewayTiming::load(config, environment)?.offline_grace,
+        };
+        if environment.is_testing() {
+            for (key, value) in [
+                ("Testing:BotVoiceTicketMs", &mut timing.ticket),
+                ("Testing:BotVoiceEmptyMs", &mut timing.empty),
+                ("Testing:BotVoiceCallMs", &mut timing.call),
+            ] {
+                if let Some(set) = config.number(key)? {
+                    *value = Duration::from_millis(u64::try_from(set.max(1)).unwrap_or(1));
+                }
+            }
+        }
+        Ok(timing)
+    }
+}
+
 /// The limits on invoking a bot's commands and on what a bot sends on its own
 /// (`sdk/BOT-CONTRACT.md`, section 5): the contract's numbers, which operators
 /// do not set. The Testing environment alone reads `Testing:BotInvocationRate`,
@@ -879,6 +919,8 @@ pub struct Settings {
     pub testing_giphy_url: Option<String>,
     /// The timings of the bot gateway; see [`BotGatewayTiming`].
     pub bot_gateway: BotGatewayTiming,
+    /// The timings of a bot that plays in a voice channel.
+    pub bot_voice: BotVoiceTiming,
     /// The limits on invoking bot commands; see [`BotDispatchLimits`].
     pub bot_dispatch: BotDispatchLimits,
 }
@@ -959,6 +1001,7 @@ impl Settings {
             testing_workers,
             testing_giphy_url,
             bot_gateway: BotGatewayTiming::load(config, &environment)?,
+            bot_voice: BotVoiceTiming::load(config, &environment)?,
             bot_dispatch: BotDispatchLimits::load(config, &environment)?,
             environment,
         })

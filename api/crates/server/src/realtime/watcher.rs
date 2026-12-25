@@ -201,6 +201,7 @@ impl Monitor {
             if let Err(error) = crate::bots::endings::end_invalidated(state).await {
                 tracing::warn!(target: "Stellarr.Api.Realtime", %error, "Could not end invalidated bot interactions");
             }
+            crate::bots::playing::recheck(state, None);
         }
         Ok(())
     }

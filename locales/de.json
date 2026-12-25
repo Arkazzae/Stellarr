@@ -4584,6 +4584,7 @@
     "AuditBotAccepted": "hat Version {version} des Bots {name} akzeptiert",
     "AuditBotOperatorAccepted": "hat {operator} als Betreiber des Bots {name} akzeptiert",
     "AuditBotUninstalled": "hat den Bot {name} deinstalliert",
+    "AuditBotPlaying": "hat den Bot {name} in #{channel} gerufen",
     "BotArgumentRequired": "Diese Option braucht einen Wert.",
     "BotArgumentUnexpected": "Dieser Befehl hat keine Option mit diesem Namen.",
     "BotArgumentText": "Der Wert muss ein Text von 1 bis 512 Bytes ohne Steuerzeichen sein.",
