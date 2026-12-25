@@ -1455,7 +1455,7 @@
     "voice.inputMode.voiceActivity": "Aktywność głosowa",
     "voice.inputMode.voiceActivityHint": "Wysyła, gdy tylko mikrofon Cię słyszy. Bramka mikrofonu niżej decyduje, co jest mową.",
     "voice.inputMode.pushToTalk": "Naciśnij i mów",
-    "voice.inputMode.pushToTalkHint": "Wysyła tylko, gdy trzymasz klawisz mówienia. Klawisz działa, gdy okno Stellarr jest na wierzchu; taki, który działa w każdym oknie, wymaga aplikacji na komputer, której jeszcze nie ma.",
+    "voice.inputMode.pushToTalkHint": "Wysyła tylko, gdy trzymasz klawisz mówienia. Klawisz działa, gdy okno Stellarr jest na wierzchu; taki, który działa w każdym oknie, wymaga aplikacji desktopowej.",
     "voice.talkKey": "Klawisz mówienia",
     "voice.talkKeyDetail": "Przytrzymaj go, aby mówić. Ten sam klawisz jest też w skrótach klawiszowych.",
     "voice.talkKeyMissing": "Nie ma klawisza mówienia, więc nic, co mówisz, nie jest wysyłane. Wybierz go przyciskiem powyżej.",
