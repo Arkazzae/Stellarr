@@ -242,7 +242,7 @@ export function ClientDownloadModal({ open, onClose, loadReleases, onNotificatio
               questions at once: what can be installed and what is running. */}
           {mode !== "installed" && <article className="client-option current">
             <span className="client-option-ico" aria-hidden="true">
-              <Icon name="board" size={20} />
+              <Icon name="globe" size={20} />
             </span>
             <div className="client-option-text">
               <b>{t("client.web")}</b>

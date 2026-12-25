@@ -1509,7 +1509,7 @@
     "voice.inputMode.voiceActivity": "Voice activity",
     "voice.inputMode.voiceActivityHint": "Sends whenever the microphone hears you. The microphone gate below decides what counts as speech.",
     "voice.inputMode.pushToTalk": "Push to talk",
-    "voice.inputMode.pushToTalkHint": "Sends only while you hold the talk key. The key works while the Stellarr window is in front; a key that works in every window needs the desktop app, which is not out yet.",
+    "voice.inputMode.pushToTalkHint": "Sends only while you hold the talk key. The key works while the Stellarr window is in front; a key that works in every window needs the desktop app.",
     "voice.talkKey": "Talk key",
     "voice.talkKeyDetail": "Hold it to speak. The same key is listed under Keyboard shortcuts.",
     "voice.talkKeyMissing": "No talk key is set, so nothing you say is sent. Choose one with the button above.",

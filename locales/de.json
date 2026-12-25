@@ -1455,7 +1455,7 @@
     "voice.inputMode.voiceActivity": "Sprachaktivierung",
     "voice.inputMode.voiceActivityHint": "Sendet, sobald das Mikrofon Sie hört. Das Mikrofon-Noise-Gate weiter unten entscheidet, was als Sprache zählt.",
     "voice.inputMode.pushToTalk": "Push-to-Talk",
-    "voice.inputMode.pushToTalkHint": "Sendet nur, solange Sie die Sprechtaste halten. Die Taste wirkt, solange das Stellarr-Fenster im Vordergrund ist; eine Taste für jedes Fenster braucht die Desktop-App, die es noch nicht gibt.",
+    "voice.inputMode.pushToTalkHint": "Sendet nur, solange Sie die Sprechtaste halten. Die Taste wirkt, solange das Stellarr-Fenster im Vordergrund ist; eine Taste für jedes Fenster braucht die Desktop-App.",
     "voice.talkKey": "Sprechtaste",
     "voice.talkKeyDetail": "Gedrückt halten, um zu sprechen. Dieselbe Taste steht auch unter den Tastenkürzeln.",
     "voice.talkKeyMissing": "Es ist keine Sprechtaste festgelegt, daher wird nichts gesendet, was Sie sagen. Wählen Sie oben eine aus.",
