@@ -100,7 +100,7 @@ impl ChatScene {
                 switch: None,
             })
         };
-        if in_dm {
+        if in_dm && p.bot().is_none() {
             row(Button::FullProfile, web!("dm.fullProfile"));
         }
         if p.conversation.is_none() && !blocked {
@@ -255,7 +255,7 @@ impl ChatScene {
             _ => return false,
         };
         let Some(u) = p.user(id) else { return true };
-        let person = person_of(u);
+        let (person, bot) = (person_of(u), u.is_bot());
         // The same person can be listed twice, in a tab and in the activity
         // column; the card hangs off the one that was pressed.
         let matches: Vec<Rect> = self
@@ -271,7 +271,12 @@ impl ChatScene {
             self.social.card_on = Some((b.clone(), nth));
             self.social.hover = None;
             self.social.friends.menu = None;
-            self.show_person(person, roster::Anchor::Social);
+            if bot {
+                let (author, name) = (person.id, person.display_name);
+                self.open_bot(author, name, roster::Anchor::Social);
+            } else {
+                self.show_person(person, roster::Anchor::Social);
+            }
         }
         true
     }
@@ -297,6 +302,12 @@ impl ChatScene {
             }
             Button::Ask(op) => {
                 self.ask_in_private(op.clone());
+                return true;
+            }
+            Button::Operator => {
+                if let Some((url, link)) = p.operator_page() {
+                    self.follow_link(link, &url);
+                }
                 return true;
             }
             Button::Chat => {

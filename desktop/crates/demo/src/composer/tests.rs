@@ -117,6 +117,7 @@ fn direct(w: u32, h: u32) -> ChatScene {
             }),
             last_message: None,
             held: false,
+            program: None,
         }],
         ..Default::default()
     };

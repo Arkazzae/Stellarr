@@ -6,6 +6,7 @@ use super::paint::{Laid, bots_reason, plain};
 use super::*;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::event::moved;
+use crate::social::PrivateId;
 use crate::transcript::{Front, access};
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::admin::commands::{Unanswered, Why};
@@ -29,6 +30,28 @@ pub(crate) struct Note {
     why: Why,
 }
 
+/// Said of a bot that cannot be called now, by a name on one line.
+pub(crate) fn unavailable(name: &str) -> String {
+    tr_fmt!(
+        "{name} jest teraz niedostępny.",
+        "{name} is not available now.",
+        "{name} ist gerade nicht verfügbar."
+    )
+}
+
+impl Ended {
+    fn note(&self) -> Note {
+        Note {
+            seq: self.seq,
+            name: self.name.clone(),
+            why: self.end.why.clone(),
+        }
+    }
+    /// It is about `message` of the private conversation `talk`.
+    fn in_private(&self, talk: &str, message: &str) -> bool {
+        self.end.conversation.as_deref() == Some(talk) && self.end.message == message
+    }
+}
 impl Note {
     /// What became of the call, and the bot's own reason for a no.
     fn says(&self) -> (String, Option<String>) {
@@ -50,11 +73,7 @@ impl Note {
                 "{name} did not answer: the server's settings changed in the meantime.",
                 "{name} hat nicht geantwortet: Die Einstellungen des Servers haben sich inzwischen geändert."
             ),
-            Why::Unavailable => tr_fmt!(
-                "{name} jest teraz niedostępny.",
-                "{name} is not available now.",
-                "{name} ist gerade nicht verfügbar."
-            ),
+            Why::Unavailable => unavailable(&name),
         };
         let reason = match &self.why {
             Why::Declined(Some(reason)) => Some(bots_reason(reason)),
@@ -91,8 +110,10 @@ impl ChatScene {
         }
         let seq = given.next;
         given.next += 1;
-        let writes = end.bot.as_ref().map(|bot| bot.author_id.clone());
-        let name = end.bot.as_ref().map(|bot| bot.name.clone());
+        // In private there is nobody else it could have been.
+        let there = end.conversation.as_deref();
+        let bot = (end.bot.clone()).or_else(|| self.social.called_in(there?));
+        let name = bot.as_ref().map(|bot| bot.name.clone());
         given.ended.push(Ended { end, seq, name });
         if given.ended.len() > KEPT {
             let old = given.ended.remove(0);
@@ -100,16 +121,29 @@ impl ChatScene {
         }
         self.note_unanswered();
         // It writes no more.
-        if let Some(author) = writes {
-            self.remove_typist(&author);
+        if let Some(bot) = bot {
+            self.remove_typist(&bot.author_id);
         }
+        self.notes_changed();
+    }
+    fn notes_changed(&mut self) {
+        self.social.talk_changed();
+        self.follow_talk();
         self.fit_room();
         self.refresh();
+    }
+    /// The notices of a message in a private conversation, whose rows are
+    /// made with them.
+    pub(crate) fn private_notes(&self, talk: &str, message: &PrivateId) -> Vec<Note> {
+        let ended = self.given.ended.iter();
+        let here = ended.filter(|ended| ended.in_private(talk, message.text()));
+        here.map(Ended::note).collect()
     }
     /// Puts the notices under their messages, as far as those are here.
     pub(crate) fn note_unanswered(&mut self) {
         let (column, style) = (self.geometry.column(), self.appearance.style);
-        for ended in &mut self.given.ended {
+        let ended = self.given.ended.iter_mut();
+        for ended in ended.filter(|ended| ended.end.conversation.is_none()) {
             let room = &mut self.rooms[self.active];
             let of = |row: &Row| {
                 row.remote
@@ -126,11 +160,7 @@ impl ChatScene {
             if ended.name.is_none() {
                 ended.name = called(row, ended.end.reply);
             }
-            row.unanswered.push(Note {
-                seq: ended.seq,
-                name: ended.name.clone(),
-                why: ended.end.why.clone(),
-            });
+            row.unanswered.push(ended.note());
             let height = row.height(column, style);
             room.timeline.set_height(i, height);
         }
@@ -152,8 +182,7 @@ impl ChatScene {
         self.given.ended.retain(|ended| ended.seq != seq);
         self.focus.focused = None;
         self.unnote(seq);
-        self.fit_room();
-        self.refresh();
+        self.notes_changed();
     }
     /// "Zamknij" of every notice under row `i` of `front`.
     pub(crate) fn note_stops(&self, front: &Front, i: usize) -> Vec<(Control, Rect)> {
@@ -173,7 +202,8 @@ impl ChatScene {
         let at = (front.text(), front.row_end(i));
         s.nudged(front.end_nudge(s.scale(), i), |s| {
             for (note, laid) in row.lay_notes(front.column) {
-                self.paint_notice_box(s, &laid, at, Control::Unanswered(i, note.seq));
+                let lit = self.lit_part(front, Control::Unanswered(i, note.seq));
+                self.paint_notice_box(s, &laid, at, lit);
             }
         });
     }
@@ -288,6 +318,7 @@ mod tests {
             id: id.into(),
             message: message.into(),
             reply: message == "m2",
+            conversation: None,
             bot,
             why,
         }));

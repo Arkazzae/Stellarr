@@ -317,13 +317,15 @@ impl Rich {
         Self::read(content, words, cards, &urls, edited)
     }
     /// A private message. None of its links gets a card, as on the web, and
-    /// one that is a GIF's page is that GIF. It calls on nobody.
-    pub(super) fn private(content: &str, by: Reading) -> Option<Box<Self>> {
-        if let Some(gif) = by.gifs.card(content) {
+    /// one that is a GIF's page is that GIF. It calls on nobody. A bot's is
+    /// `marked`, as in a channel.
+    pub(super) fn private(content: &str, by: Reading, marked: bool) -> Option<Box<Self>> {
+        if !marked && let Some(gif) = by.gifs.card(content) {
             return Some(Self::gif(gif));
         }
         let words = Words {
             emoji: Some(by.emoji).filter(|icons| !icons.is_empty()),
+            marked,
             ..Words::default()
         };
         Self::read(content, words, vec![], &HashSet::new(), false)
@@ -434,8 +436,8 @@ pub(crate) fn visible_links(text: &str) -> Vec<String> {
 impl Row {
     /// What `words`, the message's own or their translation, look like here.
     fn reading_of(&self, words: &str, by: Reading) -> Option<Box<Rich>> {
-        if self.private().is_some() {
-            Rich::private(words, by)
+        if let Some(private) = self.private() {
+            Rich::private(words, by, private.bot)
         } else {
             let raw = self.wire().map(|m| m.as_ref());
             Rich::channel(words, raw, self.edited, by)

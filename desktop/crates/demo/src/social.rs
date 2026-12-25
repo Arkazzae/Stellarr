@@ -1,6 +1,7 @@
 mod access;
 mod back;
 mod beside;
+mod bot;
 mod commands;
 mod writing;
 pub(crate) use beside::Beside;
@@ -115,6 +116,8 @@ pub(super) struct Panel {
     notice: &'static str,
     /// The open conversation's messages as they are drawn.
     talk: talk::Talk,
+    /// The bot that writes in it.
+    pub(super) writes: bot::Writes,
     pressed: Option<Button>,
     hover: Option<Button>,
     confirm: Option<Op>,
@@ -194,6 +197,8 @@ enum Button {
     HideChat,
     /// "Pełny profil" in a conversation's profile: the person's card.
     FullProfile,
+    /// The page of whoever runs the bot, where its profile would be.
+    Operator,
     Exit,
     NewChat,
     Friends,
@@ -319,6 +324,9 @@ impl Panel {
         if self.current().is_some_and(|c| self.differs_from(c)) {
             return false;
         }
+        if self.bot().is_some_and(|bot| !bot.available) {
+            return false;
+        }
         if self.unlocked {
             return true;
         }
@@ -338,10 +346,11 @@ impl Panel {
                         .as_ref()
                         .is_some_and(|(id, _)| *id == c.id))
     }
-    /// A call may start here: the conversation allows it and, when it is
-    /// encrypted, its safety code was not said to differ.
+    /// A call may start here: there is a person to call, the conversation
+    /// allows it and, when it is encrypted, its safety code was not said to
+    /// differ.
     pub(super) fn callable(&self, c: &Conversation) -> bool {
-        self.can_call(c) && !self.differs_from(c)
+        c.bot().is_none() && self.can_call(c) && !self.differs_from(c)
     }
     /// The open card's refusal, with the attempts left after a wrong code.
     pub(super) fn refusal(&self) -> std::borrow::Cow<'static, str> {
@@ -583,6 +592,8 @@ impl ChatScene {
             })
             && (message.encrypted.is_none() || message.decrypted);
         let id = message.channel_id.clone();
+        // A bot whose answer is here writes no more.
+        p.writes.typing.leave(&message.author.id);
         p.append(message, shown);
         p.talk_changed();
         self.settle_side();
@@ -2165,6 +2176,9 @@ impl ChatScene {
             x, width: w, end, ..
         } = self.social_area();
         self.draw_messages(s);
+        if let (Some(typing), Some(front)) = (p.writes(), self.private_front()) {
+            self.paint_typing(s, typing, front.view);
+        }
         self.paint_dm_latest(s);
         self.draw_refusal(s);
         self.draw_composer_off(s);
@@ -2524,6 +2538,7 @@ mod tests {
                 }),
                 last_message: None,
                 held: false,
+                program: None,
             }],
             ..Default::default()
         }
@@ -3393,6 +3408,7 @@ mod tests {
                     encryption: None,
                     last_message: None,
                     held: false,
+                    program: None,
                 });
             }
             list.friends.push(Friend {

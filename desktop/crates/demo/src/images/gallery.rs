@@ -226,6 +226,7 @@ impl ChatScene {
             .chain(self.images.stills.deadline())
             .chain(self.call_frame())
             .chain(self.typing.deadline())
+            .chain(self.social.writes.typing.deadline())
             .chain(self.settings_deadline())
             .chain(self.activity_deadline())
             .chain(self.stage_deadline())

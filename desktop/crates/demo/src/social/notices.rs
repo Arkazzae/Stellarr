@@ -327,6 +327,9 @@ impl Panel {
     /// The intro's sentence and its one action.
     fn intro(&self) -> Option<(String, Option<(Button, &'static str)>)> {
         let c = self.current()?;
+        if let Some(bot) = c.bot() {
+            return Some((bot::intro(bot), None));
+        }
         let on = c.encryption.as_ref().filter(|e| e.state == "on");
         // A date the clock cannot read is shown as sent rather than calling
         // an encrypted conversation plain.
@@ -405,7 +408,7 @@ impl Panel {
                 }
                 at += 2;
                 if let Some((_, s)) = paint.as_mut() {
-                    let handle = format!("@{}", c.peer.username);
+                    let handle = format!("@{}", c.handle());
                     label(s, x, LineBox::centred(14, at, 22), x + w, &handle, 14, DIM);
                 }
                 at += 22 + 2 + 8;
@@ -603,9 +606,9 @@ impl Panel {
     pub(super) fn note_words(&self, id: &str) -> Option<String> {
         Some(match self.note_at(id)? {
             Note::Intro => {
-                let peer = &self.current()?.peer;
+                let c = self.current()?;
                 let (text, _) = self.intro()?;
-                format!("{}\n@{}\n{text}", peer.display_name, peer.username)
+                format!("{}\n@{}\n{text}", c.peer.display_name, c.handle())
             }
             Note::Line { text, .. } => text,
             Note::Card { title } => format!("{title}\n{}", web!("e2ee.card.body")),

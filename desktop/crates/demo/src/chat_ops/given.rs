@@ -9,7 +9,7 @@ use stellarr_client::chat_ops::admin::{
 mod paint;
 mod unanswered;
 use unanswered::Ended;
-pub(crate) use unanswered::Note;
+pub(crate) use unanswered::{Note, unavailable};
 
 /// How a line stands. One that is answered leaves: the reply is an ordinary
 /// message in its place.

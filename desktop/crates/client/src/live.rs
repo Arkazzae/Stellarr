@@ -139,7 +139,9 @@ impl Heard {
             "EventSignupChanged" => serde_json::from_value(data.clone()).ok().map(Self::Signup),
             // A message that calls a bot has no line to end, only a notice
             // when nothing comes of it.
-            "CommandFinished" if matches!(data["kind"].as_str(), Some("mention" | "reply")) => {
+            "CommandFinished"
+                if matches!(data["kind"].as_str(), Some("mention" | "reply" | "direct")) =>
+            {
                 admin::commands::Unanswered::read(data).map(Self::Unanswered)
             }
             "CommandFinished" => admin::commands::Interaction::read(data, "outcome")
@@ -410,10 +412,10 @@ fn a_finished_call_is_told_apart_from_a_finished_command() {
     use serde_json::json;
     let ended = |kind: serde_json::Value, outcome: &str| {
         let data = json!({"interactionId":"i","channelId":"c","messageId":null,"reason":null,
-            "kind":kind,"sourceMessageId":"m","outcome":outcome});
+            "kind":kind,"sourceMessageId":"m","conversationId":"dm","outcome":outcome});
         Heard::of("CommandFinished", &data)
     };
-    for kind in ["mention", "reply"] {
+    for kind in ["mention", "reply", "direct"] {
         assert!(matches!(
             ended(json!(kind), "timeout"),
             Some(Heard::Unanswered(_))

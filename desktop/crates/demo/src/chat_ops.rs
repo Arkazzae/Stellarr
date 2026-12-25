@@ -30,7 +30,7 @@ pub(crate) use event::{
 mod form;
 pub(crate) mod given;
 mod integration;
-pub(crate) use integration::reads_history;
+pub(crate) use integration::{isolate, reads_history};
 mod live;
 mod memo;
 mod moderation;

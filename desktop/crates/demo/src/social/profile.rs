@@ -232,6 +232,7 @@ mod tests {
                 }),
                 last_message: None,
                 held: false,
+                program: None,
             }],
             ..Default::default()
         }

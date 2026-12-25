@@ -881,6 +881,13 @@ impl Chat<'_> {
                 {
                     self.out.emit(Event::Typing(n)).await;
                 }
+                // A bot that a private conversation is with writes in it.
+                if self.authorized
+                    && let Some(talk) = &self.vault.opened
+                    && let Some(n) = typing::notice(&data, talk, &self.cache.scope().user_id)
+                {
+                    self.out.emit(Event::Typing(n)).await;
+                }
                 return Ok(());
             }
             "EncryptionAccountChanged" => {

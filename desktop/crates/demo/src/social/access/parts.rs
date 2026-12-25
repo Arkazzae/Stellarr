@@ -175,7 +175,15 @@ impl ChatScene {
                 heading(tree, r, 2, &name);
                 tree.enter();
             }
-            Button::HideProfile => heading(tree, head, 3, web!("common.profile")),
+            Button::HideProfile => {
+                let bot = self.social.bot().is_some();
+                let words = if bot {
+                    bot::about()
+                } else {
+                    web!("common.profile")
+                };
+                heading(tree, head, 3, words)
+            }
             Button::HideChat => heading(tree, head, 3, web!("dm.chat")),
             Button::Run(Op::Read(..)) | Button::Footer(_)
                 if area == Area::Talks && sides.first(true) =>
@@ -242,6 +250,13 @@ impl ChatScene {
             return;
         };
         heading(tree, r, 4, &u.display_name);
+        if let Some(c) = self.social.bot_of(u) {
+            text(tree, r, bot::tag());
+            text(tree, r, &format!("@{}", c.handle()));
+            let operator = c.bot().map_or("", |bot| &bot.operator.name);
+            text(tree, r, web!("integration.card.operator"));
+            return text(tree, r, operator);
+        }
         text(tree, r, &format!("@{}", u.username));
         if let Some(status) = custom(u) {
             text(tree, r, status);

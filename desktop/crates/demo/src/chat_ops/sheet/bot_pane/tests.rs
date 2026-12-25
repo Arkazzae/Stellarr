@@ -203,6 +203,14 @@ fn only_a_name_that_changes_direction_is_isolated() {
     assert_eq!(isolate("a\u{202e}b"), "\u{2068}a\u{202e}b\u{2069}");
 }
 
+/// What stands beside the button at the end.
+fn note(s: &ChatScene) -> String {
+    let foot = |b| match b {
+        Block::Foot(note, _) => Some(note),
+        _ => None,
+    };
+    s.blocks().into_iter().find_map(foot).unwrap()
+}
 /// With a list for each, the first is out of sight at the button, so what was
 /// ticked in both is said there; a reader hears which list a box is in.
 #[test]
@@ -217,13 +225,6 @@ fn a_bot_that_does_both_says_how_many_channels_it_gets_for_each() {
     assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
     s.chat_result(0, ResultView::Admin(Panel::Bots(Arc::new(list))));
     press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
-    let note = |s: &ChatScene| {
-        let foot = |b| match b {
-            Block::Foot(note, _) => Some(note),
-            _ => None,
-        };
-        s.blocks().into_iter().find_map(foot).unwrap()
-    };
     assert_eq!(note(&s), web!("srv.bots.review.needsChannel"));
     press(&mut s, |a| *a == Act::BotRoom(Use::Post, "c1".into()));
     let said = language::filled(
@@ -414,6 +415,54 @@ fn a_bot_without_commands_is_installed_and_managed() {
         Some(bots::Action::Apply { change: bots::ChangeSet::Channels(Use::Answer, rooms), .. })
             if rooms.is_empty()
     ));
+}
+/// One that also answers in private needs no channel, and its owner reads who
+/// receives what is written there.
+#[test]
+fn a_bot_that_answers_in_private_is_installed_without_a_channel() {
+    let listed = |installed: bool, permissions: &[&str]| {
+        let ResultView::Admin(Panel::Bots(list)) = catalogue(installed, false) else {
+            unreachable!()
+        };
+        let mut list = Arc::into_inner(list).unwrap();
+        let kostka = &mut list.bots[0];
+        kostka.app.commands.clear();
+        kostka.app.permissions = permissions.iter().map(|p| (*p).into()).collect();
+        if let Some(held) = &mut kostka.installation {
+            held.permissions = kostka.app.permissions.clone();
+            held.channel_ids.clear();
+        }
+        Arc::new(list)
+    };
+    let direct = "Odpowiadać członkom, którzy napiszą do niego prywatnie";
+    let without = "Bez kanału bot będzie odpowiadać tylko prywatnie.";
+    for (permissions, channels) in [
+        (&["mentions.respond", "direct.respond"][..], true),
+        (&["direct.respond"], false),
+    ] {
+        let mut s = opened(1280, 800, ADMIN, "owner", Pane::Bots);
+        s.sheet.bots.list = Some(listed(false, permissions));
+        press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+        let text = shown(&s);
+        assert!(text.contains(direct));
+        assert!(text.contains("otrzymuje wszystko, co członek napisze do bota prywatnie"));
+        // Nothing is said of channels where there are none to choose.
+        let others = "Nie otrzymuje żadnej innej wiadomości z kanału.";
+        assert_eq!(text.contains(others), channels);
+        assert_eq!(note(&s), if channels { without } else { "" });
+        press(&mut s, |a| *a == Act::BotInstall);
+        assert!(matches!(
+            bot_sent(&mut s),
+            Some(bots::Action::Apply { change: bots::ChangeSet::Install(chosen), .. })
+                if chosen.iter().all(|(_, rooms)| rooms.is_empty())
+        ));
+        s.sheet.bots.list = Some(listed(true, permissions));
+        s.sheet.bots.open = Some("kostka".into());
+        let text = shown(&s);
+        assert!(
+            text.contains("Członkowie mogą pisać do niego prywatnie.") && text.contains(direct)
+        );
+    }
 }
 /// What is said of a command's sender has to stay true for a bot that also
 /// reads the channel.

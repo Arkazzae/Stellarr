@@ -232,16 +232,19 @@ impl ChatScene {
     }
     fn paint_given_lines(&self, s: &mut Surface, given: &Lines<'_>, x: i32, y: i32) {
         for (line, laid) in &given.lines {
-            self.paint_notice_box(s, laid, (x, y), Control::Given(line.seq));
+            let c = Some(Control::Given(line.seq));
+            let lit = (self.focus.hovered == c, self.keyed(self.focus.focused == c));
+            self.paint_notice_box(s, laid, (x, y), lit);
         }
     }
-    /// The box of a line, dashed once it has ended, with `c` in it.
+    /// The box of a line, dashed once it has ended. The pointer and the
+    /// keyboard are on its button as `lit` says.
     pub(super) fn paint_notice_box(
         &self,
         s: &mut Surface,
         laid: &Laid,
         (x, y): (i32, i32),
-        c: Control,
+        lit: (bool, bool),
     ) {
         let card = laid.card(x, y);
         if laid.dismiss.is_none() {
@@ -261,10 +264,10 @@ impl ChatScene {
             }
         }
         if let Some(r) = laid.dismiss {
-            self.paint_dismiss(s, moved(r, x, y), c);
+            self.paint_dismiss(s, moved(r, x, y), lit);
         }
     }
-    fn paint_dismiss(&self, s: &mut Surface, r: Rect, c: Control) {
+    fn paint_dismiss(&self, s: &mut Surface, r: Rect, (hovered, focused): (bool, bool)) {
         let label = web!("integration.command.dismiss");
         let x = r.x + DISMISS.1;
         WORDS.draw(
@@ -274,8 +277,7 @@ impl ChatScene {
             label,
             LILAC,
         );
-        let focused = self.focus.focused == Some(c) && self.focus_visible();
-        if focused || self.focus.hovered == Some(c) {
+        if focused || hovered {
             // Chrome's underline: a tenth of the 13 px, one under the
             // baseline.
             let y = r.y + 4 + baseline(13);

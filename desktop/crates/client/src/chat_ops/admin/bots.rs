@@ -9,11 +9,12 @@ pub struct Party {
     pub url: String,
 }
 /// What a manifest can ask for, as it names it: to answer commands, to answer
-/// its name and replies to it, to read the messages before a call and to post
-/// by itself.
+/// its name and replies to it, to read the messages before a call, to answer
+/// the members who write to it in private and to post by itself.
 pub const COMMANDS: &str = "commands.respond";
 pub const MENTIONS: &str = "mentions.respond";
 pub const HISTORY: &str = "history.read";
+pub const DIRECT: &str = "direct.respond";
 pub const MESSAGES: &str = "messages.send";
 
 /// What a bot does in a channel, which its server's owner allows apart.
@@ -79,6 +80,11 @@ impl App {
     pub fn asks(&self, permission: &str) -> bool {
         self.permissions.iter().any(|name| name == permission)
     }
+    /// It has something to do on a server where no channel is ticked: the
+    /// members write to it in private.
+    pub fn needs_no_channel(&self) -> bool {
+        self.asks(DIRECT)
+    }
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Difference {
@@ -139,7 +145,8 @@ pub struct Catalogue {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeSet {
-    /// The channels for each thing the bot does, at least one of them all.
+    /// The channels for each thing the bot does: at least one of them all,
+    /// unless it [needs none](App::needs_no_channel).
     Install(Vec<(Use, Vec<String>)>),
     Channels(Use, Vec<String>),
     AcceptVersion,
@@ -287,7 +294,8 @@ pub(super) async fn execute(
     let req = match (&entry.installation, change) {
         (None, ChangeSet::Install(chosen))
             if entry.app.enabled
-                && chosen.iter().any(|(_, ids)| !ids.is_empty())
+                && (entry.app.needs_no_channel()
+                    || chosen.iter().any(|(_, ids)| !ids.is_empty()))
                 && chosen.iter().all(|(what, ids)| {
                     entry.app.may(*what) && valid_channels(ids, &current.channels)
                 }) =>

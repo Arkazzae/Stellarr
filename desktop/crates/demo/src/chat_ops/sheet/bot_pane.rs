@@ -14,7 +14,7 @@ use stellarr_client::chat_ops::admin::bots::{
     Installation, Party, Use,
 };
 use stellarr_client::chat_ops::agenda::clock;
-use stellarr_ui::text::{LineBox, bidi};
+use stellarr_ui::text::LineBox;
 
 mod calls;
 
@@ -36,17 +36,6 @@ fn rooms(i: &Installation) -> Vec<(Use, String)> {
         .into_iter()
         .flat_map(|what| i.channels(what).iter().map(move |id| (what, id.clone())))
         .collect()
-}
-/// Names a manifest's author wrote sit in a run isolated for direction, so
-/// a directional character in them cannot reorder what is around them. Text
-/// without one needs no isolation, and the marks would take its whole line
-/// out of the app's own typeface.
-fn isolate(text: &str) -> String {
-    if text.lines().any(bidi::directional) {
-        format!("\u{2068}{text}\u{2069}")
-    } else {
-        text.to_owned()
-    }
 }
 fn same(a: &Party, b: &Party) -> bool {
     a.name == b.name && a.url == b.url
@@ -286,7 +275,7 @@ impl ChatScene {
         let [commands, messages] = Use::ALL.map(|what| self.ticked(what).len());
         let none = commands + messages == 0;
         let note = if none {
-            web!("srv.bots.review.needsChannel").into()
+            calls::no_channel(app).into()
         } else if Use::ALL.into_iter().all(|what| app.may(what)) {
             // The first list is out of sight by now.
             language::filled(
@@ -304,7 +293,7 @@ impl ChatScene {
             note,
             vec![
                 button(web!("common.cancel"), Act::BotBack, Tone::Plain).off(busy),
-                install.off(busy || none),
+                install.off(busy || none && !app.needs_no_channel()),
             ],
         ));
     }
@@ -319,7 +308,7 @@ impl ChatScene {
             )
         };
         b.push(Block::Section(isolate(&app.name)));
-        b.push(Words::empty(explanation(&i.state)));
+        b.push(Words::empty(calls::explanation(i)));
         if !app.enabled {
             b.push(Words::empty(web!("srv.bots.explain.disabled")));
         }
@@ -532,7 +521,8 @@ impl ChatScene {
                 };
                 let uses = Use::ALL.into_iter().filter(|what| entry.app.may(*what));
                 let chosen: Vec<_> = uses.map(|what| (what, self.ticked(what))).collect();
-                if chosen.iter().any(|(_, rooms)| !rooms.is_empty()) {
+                let any = chosen.iter().any(|(_, rooms)| !rooms.is_empty());
+                if any || entry.app.needs_no_channel() {
                     self.bot_apply(ChangeSet::Install(chosen))
                 }
             }

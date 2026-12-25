@@ -15,6 +15,9 @@ pub struct Card {
     /// It reads a channel's recent messages there once it is called.
     #[serde(default, rename = "readsHistory")]
     pub reads_history: bool,
+    /// The reader can write to it in private.
+    #[serde(default)]
+    pub direct: bool,
 }
 #[derive(Debug, Deserialize)]
 pub struct Operator {

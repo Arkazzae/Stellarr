@@ -53,8 +53,8 @@ pub enum Why {
     /// It is not connected, or was called too often.
     Unavailable,
 }
-/// A message of the reader's called a bot, by its name or as a reply to it,
-/// and no answer comes. An answer comes as an ordinary message.
+/// A message of the reader's called a bot, by its name, as a reply to it or
+/// in private, and no answer comes. An answer comes as an ordinary message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unanswered {
     pub id: String,
@@ -62,6 +62,9 @@ pub struct Unanswered {
     pub message: String,
     /// It answered one of the bot's, else it names the bot.
     pub reply: bool,
+    /// The private conversation with the bot it was written in, where every
+    /// message calls the bot.
+    pub conversation: Option<String>,
     /// Which bot it was, where the server says so.
     pub bot: Option<Called>,
     pub why: Why,
@@ -95,6 +98,10 @@ impl Unanswered {
             id: id("interactionId")?,
             message: id("sourceMessageId")?,
             reply: value["kind"] == "reply",
+            conversation: match value["kind"] == "direct" {
+                true => Some(id("conversationId")?),
+                false => None,
+            },
             bot: Called::deserialize(&value["bot"]).ok(),
             why,
         })
@@ -229,6 +236,7 @@ fn a_call_without_an_answer_says_why_and_at_which_message() {
             id: "i".into(),
             message: "m".into(),
             reply: false,
+            conversation: None,
             bot: None,
             why,
         })
@@ -247,6 +255,11 @@ fn a_call_without_an_answer_says_why_and_at_which_message() {
         author_id: "w".into(),
     };
     assert_eq!((named.bot, named.reply), (Some(called), true));
+    // In private the conversation is its place, and there is no channel.
+    let private = json!({"kind":"direct","channelId":null,"conversationId":"dm"});
+    let private = ended("timeout", private).unwrap();
+    assert_eq!(private.conversation.as_deref(), Some("dm"));
+    assert_eq!(ended("timeout", json!({"kind":"direct"})), None);
     // The answer is a message, and one without its message has no place.
     assert_eq!(ended("answered", json!({"messageId":"a"})), None);
     assert_eq!(ended("timeout", json!({"sourceMessageId":null})), None);

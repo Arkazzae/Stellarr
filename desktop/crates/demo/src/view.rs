@@ -257,9 +257,13 @@ pub(super) fn name_face(msg: &Row) -> Face {
 fn tag_face() -> Face {
     Face::new(11, 600)
 }
+/// How wide `.msg-tag` is around `tag`: 6 px inside at both ends.
+pub(super) fn tag_width(tag: &str) -> u32 {
+    tag_face().width(tag) + 12
+}
 /// `.msg-tag`, what sent the message, from (`x`, `y`). Returns its right end.
 pub(super) fn draw_tag(s: &mut Surface, x: i32, y: i32, tag: &str) -> i32 {
-    let r = Rect::new(x, y, tag_face().width(tag) + 12, 18);
+    let r = Rect::new(x, y, tag_width(tag), 18);
     s.rounded(r, 5, OVER);
     tag_face().draw(s, r.x + 6, r.y + 1, tag, DIM);
     r.x + r.width as i32
@@ -482,8 +486,8 @@ impl ChatScene {
         let top = y + msg.author_top(style) as i32;
         let stamp = msg.stamp();
         let tag = msg.tag().or(msg.event_tag());
-        // `.msg-tag`: 11 px at 600, faint on the overlay, 6 px inside.
-        let badge = tag.map_or(0, |name| tag_face().width(name) + 12);
+        // `.msg-tag`: 11 px at 600, faint on the overlay.
+        let badge = tag.map_or(0, tag_width);
         let span = front
             .column
             .saturating_sub(time_face().width(stamp) + 8 + badge + if badge > 0 { 8 } else { 0 });

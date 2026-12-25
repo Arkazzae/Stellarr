@@ -2,7 +2,19 @@ use super::*;
 use crate::roster::{Anchor, Answer, Posted};
 use stellarr_client::chat_ops::admin::Bot;
 use stellarr_client::chat_ops::integration::{Card, Integration};
+use stellarr_ui::text::bidi;
 
+/// Names a manifest's author wrote sit in a run isolated for direction, so
+/// a directional character in them cannot reorder what is around them. Text
+/// without one needs no isolation, and the marks would take its whole line
+/// out of the app's own typeface.
+pub(crate) fn isolate(text: &str) -> String {
+    if text.lines().any(bidi::directional) {
+        format!("\u{2068}{text}\u{2069}")
+    } else {
+        text.to_owned()
+    }
+}
 pub(super) fn tag(kind: Integration) -> &'static str {
     match kind {
         Integration::Bot => "Bot",
@@ -39,6 +51,9 @@ impl Writer {
 }
 impl Row {
     pub(crate) fn tag(&self) -> Option<&'static str> {
+        if self.private().is_some_and(|private| private.bot) {
+            return Some(tag(Integration::Bot));
+        }
         self.wire()?.integration.as_ref().map(|i| tag(i.kind))
     }
 }
