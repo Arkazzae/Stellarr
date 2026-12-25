@@ -185,6 +185,11 @@ impl Row {
                 .get(..10)
                 .is_some_and(|day| prev.and_then(|row| row.time.get(..10)) != Some(day));
         }
+        // The line over a bot's reply names the command it answers, so what
+        // the bot says next, on its own or to another command, is not under it.
+        let marker = self.wire().and_then(|m| m.integration.as_ref());
+        let bot = marker
+            .is_some_and(|m| m.kind == stellarr_client::chat_ops::integration::Integration::Bot);
         self.grouped = prev.is_some_and(|p| {
             let same = match (&p.remote, &self.remote) {
                 (Some(a), Some(b)) => a.author_id == b.author_id,
@@ -194,7 +199,8 @@ impl Row {
                 let (h, m) = s.rsplit(' ').next()?.split_once(':')?;
                 Some(i64::from(h.parse::<u8>().ok()?) * 60 + i64::from(m.parse::<u8>().ok()?))
             };
-            same && self.reply.is_none()
+            same && !bot
+                && self.reply.is_none()
                 && p.time.get(..10) == self.time.get(..10)
                 && (p.time == self.time
                     || minutes(&p.time)
