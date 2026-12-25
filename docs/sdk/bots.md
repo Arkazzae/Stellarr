@@ -110,7 +110,7 @@ npx stellarr bot validate stellarr.bot.json
 dice 1.0.0 · 1 command
 ```
 
-After its commands, if it has any, the line says what else the bot asks for: `answers mentions and replies`, `reads recent messages when it is called`, `posts messages of its own`.
+After its commands, if it has any, the line says what else the bot asks for: `answers mentions and replies`, `reads recent messages when it is called`, `plays in the voice channel it is called from`, `posts messages of its own`.
 
 ```text
 stellarr.bot.json: extra: unknown field.
