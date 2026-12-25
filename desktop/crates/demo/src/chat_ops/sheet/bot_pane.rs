@@ -10,7 +10,7 @@ use super::*;
 use crate::appearance::rows::{TITLE, px, snap};
 use crate::controls::{Place, State};
 use stellarr_client::chat_ops::admin::bots::{
-    Action as Bot, App, Catalogue, Change as Difference, ChangeSet, Entry, Party,
+    Action as Bot, App, Catalogue, Change as Difference, ChangeSet, Entry, Installation, Party, Use,
 };
 use stellarr_client::chat_ops::agenda::clock;
 use stellarr_ui::text::LineBox;
@@ -21,12 +21,19 @@ use stellarr_ui::text::LineBox;
 pub(super) struct BotView {
     pub(super) list: Option<Arc<Catalogue>>,
     pub(super) open: Option<String>,
-    pub(super) rooms: Vec<String>,
+    pub(super) rooms: Vec<(Use, String)>,
     /// The bot and the change last sent, said once its answer lands.
     pub(super) sent: Option<(String, ChangeSet)>,
     pub(super) done: Option<String>,
 }
 
+/// The channels an installation has, each under what it is for.
+fn rooms(i: &Installation) -> Vec<(Use, String)> {
+    Use::ALL
+        .into_iter()
+        .flat_map(|what| i.channels(what).iter().map(move |id| (what, id.clone())))
+        .collect()
+}
 /// Names a manifest's author wrote sit in a run isolated for direction, so
 /// a directional character in them cannot reorder what is around them.
 fn isolate(text: &str) -> String {
@@ -82,8 +89,16 @@ fn difference(c: &Difference) -> String {
         ("option.removed", ..) => web_form!("srv.bots.change.optionRemoved"),
         ("option.type", ..) => web_form!("srv.bots.change.optionType"),
         ("option.required", ..) => web_form!("srv.bots.change.optionRequired"),
-        ("permission.added", ..) => web_form!("srv.bots.change.permissionAdded"),
-        ("permission.removed", ..) => web_form!("srv.bots.change.permissionRemoved"),
+        ("permission.added", ..) => match c.permission.as_deref() {
+            Some("commands.respond") => web_form!("srv.bots.change.mayAnswer"),
+            Some("messages.send") => web_form!("srv.bots.change.mayPost"),
+            _ => web_form!("srv.bots.change.permissionAdded"),
+        },
+        ("permission.removed", ..) => match c.permission.as_deref() {
+            Some("commands.respond") => web_form!("srv.bots.change.mayNotAnswer"),
+            Some("messages.send") => web_form!("srv.bots.change.mayNotPost"),
+            _ => web_form!("srv.bots.change.permissionRemoved"),
+        },
         _ => web_form!("srv.bots.change.other"),
     };
     let command = isolate(&format!("/{}", c.command.as_deref().unwrap_or("")));
@@ -198,28 +213,55 @@ impl ChatScene {
         }
         b.push(fact(web!("srv.bots.review.version"), app.version.as_str()));
 
-        b.push(Block::Section(web!("srv.bots.commands").into()));
-        b.push(Block::Own(Box::new(commands(app))));
+        if app.may(Use::Answer) {
+            b.push(Block::Section(web!("srv.bots.commands").into()));
+            b.push(Block::Own(Box::new(commands(app))));
 
-        b.push(Block::Section(web!("srv.bots.review.sendsTitle").into()));
-        let sends = Prose::default()
-            .last()
-            .note(language::filled(
-                web_form!("srv.bots.review.sends"),
-                &run_by,
-            ))
-            .note(web!("srv.bots.review.sendsNot"))
-            .note(web!("srv.bots.review.reply"));
-        b.push(Block::Own(Box::new(sends)));
+            b.push(Block::Section(web!("srv.bots.review.sendsTitle").into()));
+            let sends = Prose::default()
+                .last()
+                .note(language::filled(
+                    web_form!("srv.bots.review.sends"),
+                    &run_by,
+                ))
+                .note(web!("srv.bots.review.sendsNot"))
+                .note(web!("srv.bots.review.reply"));
+            b.push(Block::Own(Box::new(sends)));
+        }
+        if app.may(Use::Post) {
+            b.push(Block::Section(web!("srv.bots.review.postsTitle").into()));
+            let posts = Prose::default()
+                .last()
+                .note(web!("srv.bots.review.posts"))
+                .note(language::filled(
+                    web_form!("srv.bots.review.postsNot"),
+                    &run_by,
+                ))
+                .note(web!("srv.bots.review.postsSeen"));
+            b.push(Block::Own(Box::new(posts)));
+        }
 
-        b.push(Block::Section(web!("srv.bots.channels").into()));
-        self.bot_rooms(web!("srv.bots.review.channelsHelp"), false, channels, b);
+        for what in Use::ALL.into_iter().filter(|what| app.may(*what)) {
+            let help = match what {
+                Use::Answer => web!("srv.bots.review.channelsHelp"),
+                Use::Post => web!("srv.bots.review.messageChannelsHelp"),
+            };
+            self.bot_rooms(what, vec![help], channels, b);
+        }
+        let none = Use::ALL
+            .into_iter()
+            .all(|what| self.ticked(what).is_empty());
+        let note = if none {
+            web!("srv.bots.review.needsChannel")
+        } else {
+            ""
+        };
         let install = button(web!("srv.bots.install"), Act::BotInstall, Tone::Plain);
         b.push(Block::Foot(
-            String::new(),
+            note.into(),
             vec![
                 button(web!("common.cancel"), Act::BotBack, Tone::Plain).off(busy),
-                install.off(busy || self.ticked().is_empty()),
+                install.off(busy || none),
             ],
         ));
     }
@@ -290,30 +332,52 @@ impl ChatScene {
             let label = language::filled(web_form!("srv.bots.revision.accept"), &newer);
             b.push(accept(&label, Act::BotAcceptVersion));
         }
-        b.push(Block::Section(web!("srv.bots.channels").into()));
-        let none = self.ticked().is_empty();
-        self.bot_rooms(web!("srv.bots.manage.channelsHelp"), none, channels, b);
-        let changed = channels
-            .iter()
-            .any(|(id, _)| i.channel_ids.contains(id) != self.sheet.bots.rooms.contains(id));
-        let save = button(
-            web!("srv.bots.manage.saveChannels"),
-            Act::BotChannels,
-            Tone::Plain,
-        );
-        b.push(Block::Foot(String::new(), vec![save.off(busy || !changed)]));
+        for what in Use::ALL.into_iter().filter(|what| i.may(*what)) {
+            let ticked = self.ticked(what);
+            let (help, empty) = match what {
+                Use::Answer => (
+                    web!("srv.bots.manage.channelsHelp"),
+                    web!("srv.bots.manage.channelsEmpty"),
+                ),
+                Use::Post => (
+                    web!("srv.bots.manage.messageChannelsHelp"),
+                    web!("srv.bots.manage.messageChannelsEmpty"),
+                ),
+            };
+            let notes = if ticked.is_empty() {
+                vec![help, empty]
+            } else {
+                vec![help]
+            };
+            self.bot_rooms(what, notes, channels, b);
+            let saved = i.channels(what);
+            let changed = channels
+                .iter()
+                .any(|(id, _)| saved.contains(id) != ticked.contains(id));
+            let save = button(
+                web!("srv.bots.manage.saveChannels"),
+                Act::BotChannels(what),
+                Tone::Plain,
+            );
+            b.push(Block::Foot(String::new(), vec![save.off(busy || !changed)]));
+        }
     }
-    /// The channels it may answer in, each with a checkbox.
+    /// The channels it may do one thing in, each with a checkbox.
     fn bot_rooms(
         &self,
-        help: &'static str,
-        empty: bool,
+        what: Use,
+        said: Vec<&'static str>,
         channels: &[(String, String)],
         b: &mut Vec<Block>,
     ) {
-        let mut notes = Prose::default().note(help);
-        if empty {
-            notes = notes.note(web!("srv.bots.manage.channelsEmpty"));
+        let title = match what {
+            Use::Answer => web!("srv.bots.channels"),
+            Use::Post => web!("srv.bots.messageChannels"),
+        };
+        b.push(Block::Section(title.into()));
+        let mut notes = Prose::default();
+        for text in said {
+            notes = notes.note(text);
         }
         if channels.is_empty() {
             notes = notes.note(web!("srv.bots.noChannels"));
@@ -321,9 +385,10 @@ impl ChatScene {
         b.push(Block::Own(Box::new(notes)));
         b.extend(channels.iter().map(|(id, name)| {
             Block::Own(Box::new(Tick {
+                what,
                 id: id.clone(),
                 name: format!("#{name}"),
-                on: self.sheet.bots.rooms.contains(id),
+                on: self.bot_room(what, id),
                 off: self.sheet.busy(),
                 rest: 0,
             }))
@@ -341,7 +406,7 @@ impl ChatScene {
         if let Some((name, change)) = v.sent.take() {
             let form = match change {
                 ChangeSet::Install(_) => web_form!("srv.bots.done.installed"),
-                ChangeSet::Channels(_) => web_form!("srv.bots.done.channels"),
+                ChangeSet::Channels(..) => web_form!("srv.bots.done.channels"),
                 ChangeSet::AcceptVersion | ChangeSet::AcceptOperator => {
                     web_form!("srv.bots.done.accepted")
                 }
@@ -362,7 +427,7 @@ impl ChatScene {
             None => v.open = None,
             Some(e) => {
                 if let Some(i) = &e.installation {
-                    v.rooms = i.channel_ids.clone();
+                    v.rooms = rooms(i);
                 }
             }
         }
@@ -395,7 +460,7 @@ impl ChatScene {
                 let rooms = self
                     .bot(&id)
                     .and_then(|e| e.installation.as_ref())
-                    .map(|i| i.channel_ids.clone())
+                    .map(rooms)
                     .unwrap_or_default();
                 let v = &mut self.sheet.bots;
                 v.open = Some(id);
@@ -411,36 +476,46 @@ impl ChatScene {
             }
             Act::Visit(url) => self.action = Some(Action::OpenWeb(url)),
             _ if busy => {}
-            Act::BotRoom(id) => {
+            Act::BotRoom(what, id) => {
+                let room = (what, id);
                 let rooms = &mut self.sheet.bots.rooms;
-                if rooms.contains(&id) {
-                    rooms.retain(|r| r != &id)
+                if rooms.contains(&room) {
+                    rooms.retain(|r| r != &room)
                 } else {
-                    rooms.push(id)
+                    rooms.push(room)
                 }
             }
             Act::BotInstall => {
-                let rooms = self.ticked();
-                if !rooms.is_empty() {
-                    self.bot_apply(ChangeSet::Install(rooms))
+                let open = self.sheet.bots.open.as_deref();
+                let Some(entry) = open.and_then(|id| self.bot(id)) else {
+                    return;
+                };
+                let uses = Use::ALL.into_iter().filter(|what| entry.app.may(*what));
+                let chosen: Vec<_> = uses.map(|what| (what, self.ticked(what))).collect();
+                if chosen.iter().any(|(_, rooms)| !rooms.is_empty()) {
+                    self.bot_apply(ChangeSet::Install(chosen))
                 }
             }
-            Act::BotChannels => {
-                let rooms = self.ticked();
-                self.bot_apply(ChangeSet::Channels(rooms))
+            Act::BotChannels(what) => {
+                let rooms = self.ticked(what);
+                self.bot_apply(ChangeSet::Channels(what, rooms))
             }
             Act::BotAcceptVersion => self.bot_apply(ChangeSet::AcceptVersion),
             Act::BotAcceptOperator => self.bot_apply(ChangeSet::AcceptOperator),
             _ => {}
         }
     }
-    /// The ticked channels in the server's order, as the web sends them.
-    fn ticked(&self) -> Vec<String> {
-        let v = &self.sheet.bots;
-        v.list.as_ref().map_or_else(Vec::new, |l| {
+    fn bot_room(&self, what: Use, id: &str) -> bool {
+        let rooms = &self.sheet.bots.rooms;
+        rooms.iter().any(|(of, room)| *of == what && room == id)
+    }
+    /// The channels ticked for one thing, in the server's order, as the web
+    /// sends them.
+    fn ticked(&self, what: Use) -> Vec<String> {
+        self.sheet.bots.list.as_ref().map_or_else(Vec::new, |l| {
             l.channels
                 .iter()
-                .filter(|(id, _)| v.rooms.contains(id))
+                .filter(|(id, _)| self.bot_room(what, id))
                 .map(|(id, _)| id.clone())
                 .collect()
         })
@@ -558,6 +633,7 @@ impl Drawn for Page {
 }
 /// A channel with a checkbox, which the whole row ticks.
 struct Tick {
+    what: Use,
     id: String,
     name: String,
     on: bool,
@@ -573,7 +649,7 @@ impl Piece for Tick {
     fn place(mut self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         self.rest = f.rest;
         let row = boxed(at.x, px(at.y) + f.rest, at.width, Self::TALL);
-        let act = Act::BotRoom(self.id.clone());
+        let act = Act::BotRoom(self.what, self.id.clone());
         f.targets.push((row, Hit::Act(act), true));
         f.paint.push(Paint::Own(row, self));
         f.spare = Self::TALL - px(row.height as i32);

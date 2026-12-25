@@ -257,6 +257,7 @@ fn field_label(field: &str) -> &str {
         "glyph" => web!("srv.audit.f.glyph"),
         "trim" => web!("srv.audit.f.trim"),
         "channels" => web!("srv.audit.f.channels"),
+        "messageChannels" => web!("srv.audit.f.messageChannels"),
         "version" => web!("srv.audit.f.version"),
         "operator" => web!("srv.audit.f.operator"),
         _ => field,

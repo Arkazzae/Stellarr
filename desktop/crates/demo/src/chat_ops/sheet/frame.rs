@@ -843,7 +843,7 @@ impl ChatScene {
             Some(Hit::Field(_) | Hit::Query) => Cursor::Text,
             Some(Hit::Grip(_)) => Cursor::Grab,
             // A row with a check box of the browser's own keeps the arrow.
-            Some(Hit::Act(Act::BotRoom(_))) => Cursor::Default,
+            Some(Hit::Act(Act::BotRoom(..))) => Cursor::Default,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }

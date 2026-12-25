@@ -8,6 +8,38 @@ pub struct Party {
     pub name: String,
     pub url: String,
 }
+/// What a bot does in a channel, which its server's owner allows apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    /// Answers the commands members give.
+    Answer,
+    /// Posts messages nobody asked for.
+    Post,
+}
+impl Use {
+    pub const ALL: [Self; 2] = [Self::Answer, Self::Post];
+
+    fn permission(self) -> &'static str {
+        match self {
+            Self::Answer => "commands.respond",
+            Self::Post => "messages.send",
+        }
+    }
+    /// The channels for it, as a request names them.
+    fn field(self) -> &'static str {
+        match self {
+            Self::Answer => "channelIds",
+            Self::Post => "messageChannelIds",
+        }
+    }
+}
+/// A server from before bots could post has only ones that answer.
+fn answers() -> Vec<String> {
+    vec![Use::Answer.permission().into()]
+}
+fn may(permissions: &[String], what: Use) -> bool {
+    permissions.iter().any(|name| name == what.permission())
+}
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Command {
     pub name: String,
@@ -25,7 +57,14 @@ pub struct App {
     pub version: String,
     pub enabled: bool,
     pub online: bool,
+    #[serde(default = "answers")]
+    pub permissions: Vec<String>,
     pub commands: Vec<Command>,
+}
+impl App {
+    pub fn may(&self, what: Use) -> bool {
+        may(&self.permissions, what)
+    }
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Difference {
@@ -37,6 +76,7 @@ pub struct Change {
     pub what: String,
     pub command: Option<String>,
     pub option: Option<String>,
+    pub permission: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -49,11 +89,27 @@ pub struct Pending {
 #[serde(rename_all = "camelCase")]
 pub struct Installation {
     pub id: String,
+    /// What it may do here now, of what its owner accepted.
+    #[serde(default = "answers")]
+    pub permissions: Vec<String>,
     pub channel_ids: Vec<String>,
+    #[serde(default)]
+    pub message_channel_ids: Vec<String>,
     pub version: String,
     pub operator: Party,
     pub state: String,
     pub pending: Option<Pending>,
+}
+impl Installation {
+    pub fn may(&self, what: Use) -> bool {
+        may(&self.permissions, what)
+    }
+    pub fn channels(&self, what: Use) -> &[String] {
+        match what {
+            Use::Answer => &self.channel_ids,
+            Use::Post => &self.message_channel_ids,
+        }
+    }
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Entry {
@@ -69,8 +125,9 @@ pub struct Catalogue {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeSet {
-    Install(Vec<String>),
-    Channels(Vec<String>),
+    /// The channels for each thing the bot does, at least one of them all.
+    Install(Vec<(Use, Vec<String>)>),
+    Channels(Use, Vec<String>),
     AcceptVersion,
     AcceptOperator,
     Remove,
@@ -136,7 +193,7 @@ async fn list(api: &Api, scope: &Scope) -> ResultWire<Catalogue> {
         let app = &entry.app;
         if !valid_id(&app.id)
             || !ids.insert(&app.id)
-            || app.commands.is_empty()
+            || app.may(Use::Answer) && app.commands.is_empty()
             || app
                 .commands
                 .iter()
@@ -152,7 +209,9 @@ async fn list(api: &Api, scope: &Scope) -> ResultWire<Catalogue> {
                     "active" | "needs-channel" | "awaiting-operator" | "awaiting-revision"
                 )
                 || i.pending.as_ref().is_some_and(|p| p.version != app.version)
-                || !valid_channels(&i.channel_ids, &channels))
+                || !Use::ALL
+                    .iter()
+                    .all(|what| valid_channels(i.channels(*what), &channels)))
         {
             return Err(INVALID);
         }
@@ -188,6 +247,13 @@ impl Catalogue {
         Ok(entry)
     }
 }
+/// The channels a request sets, each kind under its own name.
+fn fields(chosen: Vec<(Use, Vec<String>)>) -> serde_json::Value {
+    let named = chosen
+        .into_iter()
+        .map(|(what, ids)| (what.field().to_owned(), json!(ids)));
+    serde_json::Value::Object(named.collect())
+}
 pub(super) async fn execute(
     api: &Api,
     scope: &Scope,
@@ -205,17 +271,24 @@ pub(super) async fn execute(
     let entry = current.reviewed(&reviewed, &app)?;
     let path = format!("{}/api/admin/bots/{}", api.origin, id(&app)?);
     let req = match (&entry.installation, change) {
-        (None, ChangeSet::Install(ids))
-            if entry.app.enabled && !ids.is_empty() && valid_channels(&ids, &current.channels) =>
+        (None, ChangeSet::Install(chosen))
+            if entry.app.enabled
+                && chosen.iter().any(|(_, ids)| !ids.is_empty())
+                && chosen.iter().all(|(what, ids)| {
+                    entry.app.may(*what) && valid_channels(ids, &current.channels)
+                }) =>
         {
             api.client
                 .post(format!("{path}/install"))
-                .json(&json!({"channelIds":ids}))
+                .json(&fields(chosen))
         }
-        (Some(_), ChangeSet::Channels(ids)) if valid_channels(&ids, &current.channels) => api
-            .client
-            .put(format!("{path}/channels"))
-            .json(&json!({"channelIds":ids})),
+        (Some(i), ChangeSet::Channels(what, ids))
+            if i.may(what) && valid_channels(&ids, &current.channels) =>
+        {
+            api.client
+                .put(format!("{path}/channels"))
+                .json(&fields(vec![(what, ids)]))
+        }
         (Some(i), ChangeSet::AcceptVersion) if i.pending.is_some() => api
             .client
             .post(format!("{path}/accept"))
@@ -267,6 +340,7 @@ mod tests {
                     version: "1.0".into(),
                     enabled: true,
                     online: false,
+                    permissions: answers(),
                     commands: vec![],
                 },
                 installation: None,
@@ -288,5 +362,36 @@ mod tests {
         );
         assert_eq!(after(|c| c.channels.clear()), Some(STALE));
         assert_eq!(after(|c| c.bots.clear()), Some(GONE));
+        assert_eq!(
+            after(|c| c.bots[0].app.permissions = vec!["messages.send".into()]),
+            Some(VERSION)
+        );
+    }
+
+    #[test]
+    fn a_server_from_before_bots_could_post_has_bots_that_answer() {
+        let old = r#"{"app":{"id":"b","slug":"b","name":"Kostka","description":"","author":{"name":"Ola","url":""},
+            "operator":{"name":"Ola","url":""},"version":"1.0","enabled":true,"online":true,"commands":[]},
+            "installation":{"id":"i","channelIds":["c1"],"version":"1.0","operator":{"name":"Ola","url":""},
+            "state":"active","pending":null}}"#;
+        let entry: Entry = serde_json::from_str(old).unwrap();
+        let held = entry.installation.unwrap();
+        assert!(entry.app.may(Use::Answer) && !entry.app.may(Use::Post));
+        assert!(held.may(Use::Answer) && !held.may(Use::Post));
+        assert_eq!(held.channels(Use::Answer), ["c1"]);
+        assert!(held.channels(Use::Post).is_empty());
+    }
+
+    #[test]
+    fn a_request_names_only_the_channels_it_sets() {
+        let c1 = || vec!["c1".to_owned()];
+        assert_eq!(
+            fields(vec![(Use::Post, c1())]),
+            json!({"messageChannelIds":["c1"]})
+        );
+        assert_eq!(
+            fields(vec![(Use::Answer, c1()), (Use::Post, vec![])]),
+            json!({"channelIds":["c1"],"messageChannelIds":[]})
+        );
     }
 }

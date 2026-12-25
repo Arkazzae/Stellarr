@@ -4,7 +4,7 @@ use stellarr_client::chat_ops::{
     Op, ResultView,
     admin::{
         Panel, Request,
-        bots::{Action, Catalogue, ChangeSet},
+        bots::{Action, Catalogue, ChangeSet, Use},
     },
 };
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
@@ -87,19 +87,30 @@ async fn owner_lifecycle() {
     assert!(list.bots[0].installation.is_none());
     let list = catalogue(
         &mut reader,
-        apply(list, ChangeSet::Install(channels.clone())),
+        apply(
+            list,
+            ChangeSet::Install(vec![(Use::Answer, channels.clone())]),
+        ),
     )
     .await;
     assert_eq!(
         list.bots[0].installation.as_ref().unwrap().channel_ids,
         channels
     );
-    let list = catalogue(&mut reader, apply(list, ChangeSet::Channels(vec![]))).await;
+    let list = catalogue(
+        &mut reader,
+        apply(list, ChangeSet::Channels(Use::Answer, vec![])),
+    )
+    .await;
     assert_eq!(
         list.bots[0].installation.as_ref().unwrap().state,
         "needs-channel"
     );
-    catalogue(&mut reader, apply(list, ChangeSet::Channels(channels))).await;
+    catalogue(
+        &mut reader,
+        apply(list, ChangeSet::Channels(Use::Answer, channels)),
+    )
+    .await;
     let options = json!([{"name":"sides","description":"Sides","type":"integer","required":false}]);
     writer
         .post(format!("{api}/{app}/revisions"))
@@ -221,7 +232,7 @@ async fn reply_names_its_invoker_and_is_removed() {
         Action::Apply {
             reviewed: list,
             app: app.clone(),
-            change: ChangeSet::Install(channels),
+            change: ChangeSet::Install(vec![(Use::Answer, channels)]),
         },
     )
     .await;
