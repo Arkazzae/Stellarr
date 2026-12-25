@@ -40,6 +40,8 @@ pub(super) enum At {
     Settings,
     /// The line over the content, or the picker's failed list.
     Status,
+    /// The line on how to leave full screen.
+    Keyboard,
     /// Loading or a failure, over the content or in the picker's body.
     Notice,
     /// Words that are read, by their place among them.
@@ -322,6 +324,11 @@ impl ChatScene {
         }
         if let Some((_, words)) = Self::status_line(s) {
             status(tree, (side, At::Status), parts.content, words, Live::Polite);
+        }
+        if mode == Mode::Full
+            && let Some((r, words)) = self.keyboard_line()
+        {
+            status(tree, (side, At::Keyboard), r, words, Live::Polite);
         }
         match &parts.card {
             Some((r, words)) => {

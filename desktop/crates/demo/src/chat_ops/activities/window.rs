@@ -706,7 +706,8 @@ impl ChatScene {
                 return false;
             }
             _ if !s.focused && mode != Mode::Full => return false,
-            // Esc is the app's, whatever runs inside.
+            // Esc is the app's, whatever runs inside: one that is not comes
+            // raw (`wants_escape`).
             Event::Key(Key::Escape) => {
                 if mode == Mode::Full {
                     fire = Some(Target::Exit);
@@ -909,6 +910,7 @@ impl ChatScene {
             self.paint_content(s, &parts, session, hover);
             self.paint_full_dock(s, session, hover);
             self.paint_settings(s, &parts, session, hover);
+            self.paint_keyboard_line(s);
             return;
         }
         if let Some(bar) = parts.bar {

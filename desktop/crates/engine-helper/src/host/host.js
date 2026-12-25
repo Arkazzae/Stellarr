@@ -159,9 +159,12 @@ try {
 }
 
 // The call dock over a full-screen activity, which the app draws and tells
-// this page about.
+// this page about, and the keyboard there, for a release that may have it.
 const offersDock = config.dock === true;
+const offersKeyboard = offersDock && permissions.includes("input.keyboardLock");
 let dock = { fullscreen: false, visible: false, held: false, height: 0 };
+let keyboard = { locked: false };
+const shell = () => ({ dock, ...(offersKeyboard ? { keyboard } : {}) });
 
 const word = "stellarr:dev-connect:v1";
 let connected;
@@ -181,7 +184,13 @@ function bind(event) {
     const op = data.input.op;
     try {
       if (op === "shell") {
-        const asked = data.input.dock;
+        const { dock: asked, keyboard: keys } = data.input;
+        // The app has none of a browser's shortcuts and no tab to close, so
+        // the keys are the activity's as they are.
+        if (offersKeyboard && ["hold", "release"].includes(keys)) {
+          port.postMessage({ id: data.id, value: {} });
+          return;
+        }
         if (!offersDock || !["hold", "release", "peek"].includes(asked)) {
           throw Object.assign(new Error("Unknown session operation."), { status: 400 });
         }
@@ -202,7 +211,7 @@ function bind(event) {
         // Its embeds are its own frames where it has an origin, and this page's elsewhere.
         value.embedHosts = own ? embedHosts : embedHosts.filter(host => "https://" + host !== location.origin);
         value.hostedEmbeds = !own;
-        if (offersDock) value.shell = { dock };
+        if (offersDock) value.shell = shell();
         if (offersFiles && value.storage === true) value.storageFiles = true;
       }
       port.postMessage({ id: data.id, value });
@@ -216,8 +225,8 @@ function bind(event) {
 window.addEventListener("message", bind);
 
 // What the app pushes: room updates for the frame, the listener's volume, the
-// dock's state and what became of the devices. A device the person stopped is
-// closed in the app already, and here the activity hears why.
+// dock's and the keyboard's state and what became of the devices. A device the
+// person stopped is closed in the app already, and here the activity hears why.
 window.__stellarrHost = {
   deliver(message) {
     if (message?.update && connected) connected.postMessage({ update: message.update });
@@ -234,7 +243,9 @@ window.__stellarrHost = {
     if (offersDock && next && typeof next === "object") {
       dock = { fullscreen: next.fullscreen === true, visible: next.visible === true, held: next.held === true,
         height: Number.isFinite(next.height) ? Math.max(0, next.height) : 0 };
-      connected?.postMessage({ shell: { dock } });
+      keyboard = { locked: message.shell.keyboard?.locked === true };
+      // Both at once: an activity built with an older SDK takes a missing dock for a hidden one.
+      connected?.postMessage({ shell: shell() });
     }
   },
 };

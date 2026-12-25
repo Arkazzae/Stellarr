@@ -16,7 +16,7 @@ pub(in crate::social) struct Held {
 
 impl ChatScene {
     /// Whether the keyboard is on **Odrzuć**, or on **Odbierz**.
-    pub(super) fn ring_held(&self) -> Option<bool> {
+    pub(crate) fn ring_held(&self) -> Option<bool> {
         let held = self.social.ring.as_ref()?;
         self.banner()?;
         (self.ringing_channel() == Some(held.call.as_str())).then_some(held.decline)

@@ -714,8 +714,14 @@ impl ChatScene {
     }
     /// The window has the keyboard again.
     pub fn caret_back(&mut self, now: u64) {
-        self.blink.away = false;
-        self.blink.since = now
+        self.blink.since = now;
+        if std::mem::take(&mut self.blink.away) {
+            self.place_activity()
+        }
+    }
+    /// The window does not have it.
+    pub(crate) fn window_away(&self) -> bool {
+        self.blink.away
     }
     /// Keeps the caret from blinking, for pictures that are compared.
     pub fn steady_caret(&mut self) {

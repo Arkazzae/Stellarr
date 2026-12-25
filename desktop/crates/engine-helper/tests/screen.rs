@@ -1,5 +1,6 @@
 //! A game's canvas through every change of size full screen brings, as the
-//! app asks for them: drawn by WebGPU, by WebGL 2 and in 2D. The page
+//! app asks for them: drawn by WebGPU, by WebGL 2 and in 2D, the page's own
+//! full screen among them, and what Esc does there. The page
 //! (`tests/screen`) paints the corners of its canvas in four colours and
 //! turns a block in the middle, so a picture that is cut, black or stopped
 //! shows. Needs the engine pack; WebGPU is left out where the engine has no
@@ -8,9 +9,10 @@
 mod support;
 
 use std::time::{Duration, Instant};
+use stellarr_engine::wire::{Key, KeyKind};
 use stellarr_engine::{FromHelper, Open, ToHelper};
 use support::provider::{ORIGIN, Provider};
-use support::{APP_SANDBOX, Run, finding, findings};
+use support::{APP_SANDBOX, Run, expect, finding, findings, native, place};
 
 const CORNERS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]];
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -156,4 +158,67 @@ fn a_canvas_fills_full_screen_and_the_window_every_time() {
         assert!(bad.is_empty(), "{kind}: {bad:?}");
         run.engine.close(support::CLOSE);
     }
+}
+
+fn escape(run: &Run) {
+    for kind in [KeyKind::Down, KeyKind::Up] {
+        run.send(ToHelper::Key(Key {
+            kind,
+            code: 0x1b,
+            native: native(place::ESCAPE),
+            character: 0,
+            unmodified: 0,
+            modifiers: 0,
+        }));
+    }
+}
+
+/// How often the helper said this.
+fn said(run: &Run, wanted: &FromHelper) -> usize {
+    run.said.iter().filter(|e| *e == wanted).count()
+}
+
+/// The app leaves full screen and frees the pointer on Esc by itself. Where
+/// it hands Esc to the page instead, the engine must take neither.
+#[test]
+#[ignore = "needs the engine pack"]
+fn escape_reaches_a_page_in_its_own_full_screen_and_ends_nothing() {
+    let provider = Provider::start(include_str!("screen/index.html"));
+    let kinds = ["webgpu", "webgl2"];
+    let mut run = kinds.iter().find_map(|k| open(k, &provider)).unwrap();
+    run.send(ToHelper::Focus(true));
+    for round in 1..=3 {
+        let [full, window] = SCREENS[round % SCREENS.len()];
+        run.click(200, 100);
+        let into = FromHelper::Fullscreen(true);
+        assert!(until(&mut run, SOON, |run| said(run, &into) == round));
+        resize(&run, full);
+        fills(&mut run, full, "the page's own full screen");
+        run.click(200, full.1 as i32 - 100);
+        let asks = FromHelper::PointerLock(true);
+        assert!(until(&mut run, SOON, |run| said(run, &asks) == round));
+        run.send(ToHelper::PointerLock(true));
+        let locked = |run: &Run| finding(run, "pointer").as_deref() == Some("true");
+        assert!(until(&mut run, SOON, locked), "{:?}", findings(&run));
+
+        escape(&run);
+        let heard = |run: &Run| findings(run).iter().filter(|(w, _)| w == "key").count();
+        assert!(until(&mut run, SOON, |run| heard(run) == round));
+        let key = expect(&mut run, "key", SOON);
+        assert_eq!(key.as_deref(), Some(r#"["Escape","Escape"]"#));
+        run.idle(Duration::from_millis(500));
+        assert!(locked(&run), "Esc took the pointer");
+        assert_eq!(finding(&run, "fullscreen").as_deref(), Some("true"));
+        assert_eq!(said(&run, &FromHelper::Fullscreen(false)), round - 1);
+
+        // Held, the app takes both.
+        run.send(ToHelper::PointerLock(false));
+        run.send(ToHelper::LeaveFullscreen);
+        let out = FromHelper::Fullscreen(false);
+        assert!(until(&mut run, SOON, |run| said(run, &out) == round));
+        assert!(until(&mut run, SOON, |run| !locked(run)));
+        resize(&run, window);
+        fills(&mut run, window, "the window after its own full screen");
+    }
+    run.engine.close(support::CLOSE);
 }

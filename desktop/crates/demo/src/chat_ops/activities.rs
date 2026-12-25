@@ -18,6 +18,7 @@ mod end;
 mod foot;
 mod full;
 mod hint;
+mod keyboard;
 mod page;
 mod picker;
 mod question;
@@ -87,6 +88,8 @@ pub(crate) struct Activities {
     staged: bool,
     /// Whose page the app keeps the pointer for.
     locked: Option<Side>,
+    /// The keyboard of the activity in full screen.
+    keyboard: keyboard::Keyboard,
     /// The rail's footer keeps a row for your own activity, as laid out.
     rail_row: bool,
     /// The engine package pages run in, and how they wake the app.
@@ -801,6 +804,7 @@ impl ChatScene {
             .chain(counting.then(|| a.clock + 1000 - a.clock % 1000))
             .chain(a.notices().map(|n| n.until.unwrap_or(a.clock)))
             .chain(a.toward.as_ref().map(|t| t.until))
+            .chain(a.keyboard.deadline(a.clock))
             .chain(a.sessions.both().flat_map(|s| {
                 let dock = Some(s.dock_until).filter(|t| (1..u64::MAX).contains(t));
                 let load = s.loading.map(|t| t + LOAD_MS);
@@ -837,6 +841,7 @@ impl ChatScene {
             let late = |t: u64| (before..=now).contains(&(t + LOAD_MS));
             redraw |= s.loading.is_some_and(late);
         }
+        redraw |= self.tick_keyboard_lock(before);
         self.sync_body();
         redraw | (self.docks_up() != up)
     }
@@ -859,7 +864,8 @@ impl ChatScene {
         self.activity.dock_file = file;
     }
     /// Whatever changed around the running activities, each hears where it is
-    /// now: after each input, and when the window shows or hides.
+    /// now: after each input, and when the window shows, hides or has the
+    /// keyboard again.
     pub(crate) fn place_activity(&mut self) {
         self.sync_body();
     }
@@ -903,6 +909,7 @@ impl ChatScene {
         self.follow_toward();
         self.follow_stage_keys();
         self.follow_rail_row();
+        self.follow_keyboard_lock();
         let stands = Side::BOTH.map(|side| self.stand_on(side));
         let shares = page::shares(stands.map(|k| k.map_or(0., |k| k.pixels)));
         for (side, share) in Side::BOTH.into_iter().zip(shares) {
@@ -968,6 +975,7 @@ impl ChatScene {
             0
         };
         let always = self.activity.dock_always;
+        let locked = self.keyboard_locked() == Some(side);
         let Some(s) = self.activity.sessions.on_mut(side) else {
             return;
         };
@@ -987,6 +995,7 @@ impl ChatScene {
             visible: s.dock,
             height: dock_height,
             always,
+            locked,
         });
         let loading = s.phase == Phase::Loading || !s.body.ready();
         if loading != s.loading.is_some() {

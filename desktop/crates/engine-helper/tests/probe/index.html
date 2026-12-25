@@ -142,9 +142,9 @@
     worker.onmessage = e => log("bridge-worker", e.data);
     worker.onerror = e => { e.preventDefault(); log("bridge-worker", "error " + (e.message || "refused")); };
   } catch (e) { log("bridge-worker", "error " + e.name + ": " + e.message); }
-  // The session as the SDK opens it: a port for calls (the dock among them)
-  // and one for media (shared files, GIFs), both answered by the app through
-  // the host page.
+  // The session as the SDK opens it: a port for calls (the dock and the
+  // keyboard among them) and one for media (shared files, GIFs), both
+  // answered by the app through the host page.
   const nonce = new URLSearchParams(location.hash.slice(1)).get("stellarr");
   const calls = new MessageChannel(), media = new MessageChannel();
   parent.postMessage({ type: "stellarr:dev-connect:v1", nonce }, "*", [calls.port2]);
@@ -160,7 +160,7 @@
     waiting.get(data?.id)?.(data);
     waiting.delete(data?.id);
   };
-  calls.port1.onmessage = ({ data }) => data?.shell ? log("session-dock", data.shell.dock) : answered(data);
+  calls.port1.onmessage = ({ data }) => data?.shell ? log("session-pushed", data.shell) : answered(data);
   media.port1.onmessage = ({ data }) => { if (data?.op === "reply") answered(data); };
   const outcome = reply => reply.value ?? { error: reply.error ?? null, code: reply.code ?? null };
   el("session").onclick = async () => {
@@ -168,6 +168,8 @@
     log("session-open", { shell: opened.value?.shell ?? null, storageFiles: opened.value?.storageFiles ?? null,
       error: opened.error ?? null, status: opened.status ?? null });
     log("session-shell", outcome(await ask(calls.port1, { input: { op: "shell", dock: "hold" } })));
+    const keys = keyboard => ask(calls.port1, { input: { op: "shell", keyboard } });
+    log("session-keys", [outcome(await keys("hold")), outcome(await keys("release"))]);
     const size = 16 * 1024 * 1024;
     const bytes = new Uint8Array(size);
     for (let i = 0; i < size; i++) bytes[i] = (i * 31 + (i >> 9)) & 255;

@@ -249,16 +249,18 @@ pub struct DockState {
     pub held: bool,
     pub height: u32,
 }
-/// What the app pushes to the host page (`ToHelper::Push` body) for the dock.
-pub fn dock_push(state: DockState) -> String {
+/// What the app pushes to the host page (`ToHelper::Push` body) for the dock
+/// and for the keyboard, whose every key is the page's while it is `locked`
+/// (`session.shell.keyboard`).
+pub fn shell_push(dock: DockState, locked: bool) -> String {
     let DockState {
         fullscreen,
         visible,
         held,
         height,
-    } = state;
-    json!({"shell":{"dock":{"fullscreen":fullscreen,"visible":visible,"held":held,"height":height}}})
-        .to_string()
+    } = dock;
+    let dock = json!({"fullscreen":fullscreen,"visible":visible,"held":held,"height":height});
+    json!({"shell":{"dock":dock,"keyboard":{"locked":locked}}}).to_string()
 }
 /// What the app pushes to the host page for the listener's game volume, 0–1.
 pub fn volume_push(level: f32) -> String {
@@ -769,10 +771,11 @@ mod tests {
             held: false,
             height: 72,
         };
-        let pushed: Value = serde_json::from_str(&dock_push(state)).unwrap();
+        let pushed: Value = serde_json::from_str(&shell_push(state, true)).unwrap();
         assert_eq!(
             pushed,
-            json!({"shell":{"dock":{"fullscreen":true,"visible":true,"held":false,"height":72}}})
+            json!({"shell":{"dock":{"fullscreen":true,"visible":true,"held":false,"height":72},
+                "keyboard":{"locked":true}}})
         );
         let volume = |level| serde_json::from_str::<Value>(&volume_push(level)).unwrap();
         assert_eq!(volume(0.5), json!({"volume":0.5}));
@@ -781,7 +784,7 @@ mod tests {
         for level in [0.0, 0.35, 1.0] {
             assert_eq!(volume_pushed(&volume_push(level)), Some(level));
         }
-        assert_eq!(volume_pushed(&dock_push(state)), None);
+        assert_eq!(volume_pushed(&shell_push(state, false)), None);
         assert_eq!(volume_pushed(r#"{"volume":1,"other":2}"#), None);
         assert_eq!(volume_pushed(r#"{"volume":"loud"}"#), None);
     }

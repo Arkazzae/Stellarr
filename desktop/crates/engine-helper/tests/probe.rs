@@ -192,7 +192,8 @@ fn what_reaches_an_activity_through_the_engine() {
     }));
     let downloads = run.dir.join("downloads");
     let mut permissions = launch.permissions.clone();
-    permissions.extend(["storage.shared".into(), "media.gifs".into()]);
+    let more = ["storage.shared", "media.gifs", "input.keyboardLock"];
+    permissions.extend(more.map(String::from));
     run.send(ToHelper::Resize {
         width: 800,
         height: 600,
@@ -581,9 +582,9 @@ fn what_reaches_an_activity_through_the_engine() {
         }
     }
 
-    // The session, answered by the app through the host page: the dock, a
-    // 16 MiB shared file there and back, and GIFs. A click on the page's
-    // empty part closes the select list first.
+    // The session, answered by the app through the host page: the dock and
+    // the keyboard, a 16 MiB shared file there and back, and GIFs. A click on
+    // the page's empty part closes the select list first.
     run.click(100, 500);
     run.idle(Duration::from_millis(300));
     run.click(310, 420);
@@ -594,11 +595,15 @@ fn what_reaches_an_activity_through_the_engine() {
     };
     let opened = session(&mut run, "session-open", 15);
     let shell = session(&mut run, "session-shell", 10);
-    run.send(ToHelper::Push {
-        body: r#"{"shell":{"dock":{"fullscreen":true,"visible":true,"held":true,"height":48}}}"#
-            .into(),
+    let keys = session(&mut run, "session-keys", 10);
+    let state = json!({
+        "dock": {"fullscreen": true, "visible": true, "held": true, "height": 48},
+        "keyboard": {"locked": true},
     });
-    let dock = session(&mut run, "session-dock", 10);
+    run.send(ToHelper::Push {
+        body: json!({ "shell": state }).to_string(),
+    });
+    let pushed = session(&mut run, "session-pushed", 10);
     let started = Instant::now();
     let put = session(&mut run, "session-put", 60);
     let got = session(&mut run, "session-get", 60);
@@ -611,13 +616,17 @@ fn what_reaches_an_activity_through_the_engine() {
     let opened: Value = serde_json::from_str(&opened).unwrap_or_default();
     assert_eq!(
         opened["shell"],
-        json!({"dock": {"fullscreen": false, "visible": false, "held": false, "height": 0}})
+        json!({
+            "dock": {"fullscreen": false, "visible": false, "held": false, "height": 0},
+            "keyboard": {"locked": false},
+        })
     );
     assert_eq!(opened["storageFiles"], json!(true));
     assert_eq!(shell, "{}");
+    assert_eq!(keys, "[{},{}]");
     assert_eq!(
-        serde_json::from_str::<Value>(&dock).unwrap_or_default(),
-        json!({"fullscreen": true, "visible": true, "held": true, "height": 48})
+        serde_json::from_str::<Value>(&pushed).unwrap_or_default(),
+        state
     );
     let put: Value = serde_json::from_str(&put).unwrap_or_default();
     assert_eq!(put["size"], json!(16 << 20), "{put}");

@@ -15,7 +15,8 @@
 //! - `presence` is the room's people and host, pushed on every change;
 //! - `holds_edge` is `shell.dock.hold()`: the activity keeps full screen's
 //!   bottom edge, unless the player wants the dock there always;
-//! - `dock` is the dock state the host pushes to `session.shell.dock`;
+//! - `dock` is the state the host pushes to `session.shell.dock` and
+//!   `session.shell.keyboard`;
 //! - `trouble` is the frame's own error, which offers the same reload;
 //! - `asks` is what the frame tells the host after the fact: a new picture,
 //!   the focus leaving it at an edge, `shell.dock.peek()`, a download saved,
@@ -29,11 +30,12 @@
 //!   `requestPointerLock`, which the app does with the system's pointer.
 //!
 //! Leaving, ending and the lease stay with the app and the room task. The
-//! keyboard rule is fixed: Esc is always the app's, and a body sees Tab only
-//! through `tab`, which keeps the focus inside or gives it back at an edge.
-//! A body that asks for keys as they are (`raw_keys`) gets each going down
-//! and coming up before what a press means, but never Esc, Tab, a paste or
-//! the call's shortcuts.
+//! keyboard rule is fixed: Esc is the app's, and a body sees Tab only through
+//! `tab`, which keeps the focus inside or gives it back at an edge. A body
+//! that asks for keys as they are (`raw_keys`) gets each going down and
+//! coming up before what a press means, but never Tab, a paste or the call's
+//! shortcuts, and Esc only in full screen where it may lock the keyboard
+//! (`locks_keyboard`).
 use super::*;
 use std::sync::mpsc::Receiver;
 use stellarr_client::chat_ops::activities::Device;
@@ -81,6 +83,8 @@ pub(crate) struct Dock {
     pub height: u32,
     /// The player wants it at the edge always: no activity keeps the edge.
     pub always: bool,
+    /// Every key is the activity's, Esc too (`locks_keyboard`).
+    pub locked: bool,
 }
 
 pub(crate) trait Body: Send {
@@ -133,12 +137,17 @@ pub(crate) trait Body: Send {
     fn raw_keys(&self) -> bool {
         false
     }
+    /// In full screen every key is its own, Esc too, as a release that
+    /// declares `input.keyboardLock` has it on the web; holding Esc leaves.
+    fn locks_keyboard(&self) -> bool {
+        false
+    }
     /// The app gave the activity its keyboard without a press or a Tab, as
     /// Enter on the stage's stop does. A body that hears keys only while it
     /// has the focus takes it here. Called again while the keyboard stays.
     fn take_keys(&mut self) {}
-    /// An event over it, or while the activity has the keyboard; never Esc
-    /// or Tab. Moves go to the room through `handle`. True when used.
+    /// An event over it, or while the activity has the keyboard; never Tab,
+    /// and Esc only raw. Moves go to the room through `handle`. True when used.
     fn input(
         &mut self,
         area: Rect,

@@ -332,6 +332,7 @@ pub mod place {
         }
     }
 
+    pub const ESCAPE: Place = at(9, 0x01, 0x29);
     pub const A: Place = at(38, 0x1e, 0x04);
     pub const C: Place = at(54, 0x2e, 0x06);
     pub const H: Place = at(43, 0x23, 0x0b);

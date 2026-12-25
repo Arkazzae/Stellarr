@@ -24,7 +24,7 @@ pub use files::{CERTIFICATE, Cookie};
 pub use page::Calls;
 pub use page::{
     Caller, Device, DeviceAsk, DeviceWord, DockAsk, DockState, Local, Page, Reply, Tile,
-    device_push, dock_push, level_push, local, stop_push, volume_push, volume_pushed,
+    device_push, level_push, local, shell_push, stop_push, volume_push, volume_pushed,
 };
 pub use quiz::{Board, Move};
 pub use running::Running;
