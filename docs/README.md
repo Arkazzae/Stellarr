@@ -25,7 +25,7 @@ Day-to-day server management, security policies, backups, and external integrati
 
 | Guide | Scope |
 | --- | --- |
-| [Servers, channels, and features](admin/servers-and-features.md) | Channels, threads, polls, 4K60 streams, soundboards, activities, PWA features, roles/permissions, private channels, 1:1 E2EE, and [Discord imports](admin/servers-and-features.md#import-from-discord) |
+| [Servers, channels, and features](admin/servers-and-features.md) | Channels, threads, polls, 4K60 streams, soundboards, activities, the installed app on phones, roles/permissions, private channels, 1:1 E2EE, and [Discord imports](admin/servers-and-features.md#import-from-discord) |
 | [Stellarr Cockpit](admin/cockpit.md) | `/cockpit` operator panel: users, servers, activities, bots, runtime metrics, logs, backups, integrations, and settings |
 | [Operator CLI](admin/cli.md) | `stellarr` commands for health checks, DB settings, sealed secrets, session revocation, MFA recovery, and staged restores |
 | [Incoming webhooks](admin/webhooks.md) | Posting text to a channel with one HTTPS request: the Cockpit switch, creating and rotating URLs, request and response reference, Discord compatibility, rate limits, and keeping URLs secret |

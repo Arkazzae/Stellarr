@@ -23,13 +23,15 @@ Requires two conditions:
 
 ## Web Push
 
-Web Push wakes `web/public/stellarr-worker.js` to display system notifications even when Stellarr tabs are closed, updates the installed PWA's unread badge (counting unread DMs + unread inbox `@mentions` across accessible channels), and deep-links straight to the target message after checking current server access.
+Web Push is for phones and tablets. It wakes `web/public/stellarr-worker.js` to display system notifications even when Stellarr is closed, updates the installed app's unread badge (counting unread DMs + unread inbox `@mentions` across accessible channels), and deep-links straight to the target message after checking current server access.
+
+On a computer, the web client shows notifications while its tab is open and does not register for Web Push. The [desktop app](../../README.md#desktop-app) shows its own while it runs; those for direct messages and events follow the account's push switch too.
 
 Check VAPID readiness in **Cockpit → Integrations → Web Push**. On iPhone and iPad, install the site via **Share → Add to Home Screen** first, open it from the Home Screen icon, and enroll the device under **Settings → Notifications**.
 
 Stellarr enables Web Push by default. On startup it creates one VAPID key pair per instance and stores it encrypted in the instance database. Restarts and upgrades reuse the same identity. A full Stellarr backup containing the database and keys preserves browser subscriptions when you move the instance.
 
-Each person can enable push for their account, register the current device and accept the browser's permission prompt under **Settings → Notifications**.
+Each person can turn push on for their account under **Settings → Notifications**, on any device; the switch covers all their phones and tablets at once, and the desktop app while it runs in the background. To add a phone or tablet, they open the same settings on it, register the device and accept the browser's permission prompt.
 
 If you already supply a VAPID pair, keep both environment values when upgrading. You can set your own contact with `STELLARR_PUSH_SUBJECT`, or turn push off with `STELLARR_PUSH_ENABLED=false`. [Web Push configuration](../install/configuration.md#web-push)
 

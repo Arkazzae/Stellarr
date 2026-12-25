@@ -8,7 +8,7 @@ See [Voice and RTC protocol](./rtc-protocol.md) for hub signaling and client aud
 
 ```mermaid
 flowchart TD
-    Browser["Browser / Installed PWA / Desktop Client"]
+    Browser["Browser / Installed web app (phones) / Desktop Client"]
 
     subgraph Container["Stellarr Container (/data/stellarr)"]
         Nginx["Nginx (:443 TLS / :80 HTTP)"]
@@ -40,7 +40,7 @@ flowchart TD
 | --- | --- | --- |
 | **Static browser build** | `web/` | Single Vite build emitting both `index.html` (web client) and `cockpit/index.html` (Cockpit) into `web/dist/` (`gzip -9`). Served directly by Nginx; no Node.js runtime ships in the image. ESLint enforces zero cross-imports between `src/stellarr/` and `src/cockpit/`. |
 | **Web client** | `web/src/stellarr/` | Channels, DMs, voice/video, activities, offline translation, and themes. Pre-paint `<head>` scripts apply saved theme and locale without flash; signed-in UI, WebRTC, BetterDiscord conversion, and inactive locale chunks load lazily behind a `259,000`-byte gzip entry budget (`web/bundleReport.ts`). |
-| **Service Worker & cache** | `public/stellarr-worker.js`, `lib/deviceStore/` | Caches the active shell keyed by `/release.json` (auto-reloading tabs after upgrades), receives Web Push and OS file shares (`/pwa/share`), and keeps recent channel windows in IndexedDB reconciled against `MessageChanges` (wiped on sign-out/revocation). |
+| **Service Worker & cache** | `public/stellarr-worker.js`, `lib/deviceStore/` | Every tab follows `/release.json` and reloads after an upgrade. On phones and tablets only (`lib/platform/device.ts`), the worker keeps the shell of that release and receives Web Push and OS file shares (`/pwa/share`); a computer registers no worker and links no manifest. The device store keeps recent channel windows in IndexedDB reconciled against `MessageChanges` (wiped on sign-out/revocation). |
 | **Stellarr Cockpit** | `web/src/cockpit/` | Owner-only operator SPA at `/cockpit` backed by `/api/cockpit/*` with independent locale state. |
 | **API & Hub** | `api/crates/server`, `api/crates/hub` | Rust control plane for auth, sessions, servers, permissions, messages, uploads, activities, notifications, backups, and the `stellarr.v1` WebSocket hub (`/hubs/app`). Brokers SFU sessions over `127.0.0.1:5200`. |
 | **Operator CLI** | `api/crates/cli` (`stellarr`) | Direct `/data/stellarr` inspection, settings/secrets editing, session revocation, MFA recovery, and backup staging built on `stellarr_api` ([Operator CLI](./admin/cli.md)). |
