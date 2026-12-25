@@ -798,7 +798,13 @@ impl Controller {
     }
     /// Who sits in each room, as the server just listed them. Lists that
     /// follow count from its own start, which may be a new one.
-    pub fn seat_lists(&mut self, members: HashMap<String, Vec<Member>>) {
+    /// A private call is in no list of the server's, and keeps its people.
+    pub fn seat_lists(&mut self, mut members: HashMap<String, Vec<Member>>) {
+        if let Some(call) = self.direct().map(str::to_owned)
+            && let Some(people) = self.members.remove(&call)
+        {
+            members.insert(call, people);
+        }
         self.members = members;
         self.sequences.clear();
     }
