@@ -52,11 +52,30 @@ The message shows the webhook's name with a `webhook` label that members cannot 
 
 - **No notifications.** `@name`, `@everyone`, `@here`, `@wszyscy`, and `@obecni` stay plain text. Nobody gets an inbox entry, an email, or a push notification, and the text is not styled as a mention.
 - **No previews.** Stellarr does not fetch link previews for the message. A text that is only a GIPHY page link, or the link of a GIF from the instance's [custom GIF provider](gif-providers.md), stays a link and is not turned into a GIF.
-- **Links.** Emphasis, code, and plain `http(s)` addresses render as in any message. A labelled link such as `[label](https://example.com)` shows as that literal text, so a sender cannot hide the destination behind a label.
+- **Links.** Plain `http(s)` addresses render as in any message. A labelled link such as `[label](https://example.com)` shows as that literal text, so a sender cannot hide the destination behind a label.
 - **No edits.** Nobody can edit the message. A member with `manageMessages` in the channel can delete it like any other message.
 - **Everything else is ordinary.** Members can reply, open a thread, react, and pin it under their own permissions. The message counts as unread, is found by search, and is kept in history. Slow mode does not apply to webhooks. The webhook's name opens a card for the integration, not a profile.
 
 No account can be found, mentioned, messaged, or added to a server under a webhook's name.
+
+### Formatting
+
+The text of a webhook, and of a [bot](bots.md), is formatted as a member's message is:
+
+| Write | Members see |
+| --- | --- |
+| `**strong**` or `__strong__` | Bold text |
+| `*emphasis*` or `_emphasis_` | Italic text. Underscores inside a word, as in `snake_case`, stay as they are. |
+| `~~strike~~` | Text struck through |
+| `\|\|spoiler\|\|` | Text hidden until a member clicks it |
+| `` `code` `` | Code in a line. Nothing inside it is formatted. |
+| ` ``` ` on a line of its own, before and after | A block of code. A language after the first one, such as ` ```js `, colors it. |
+| `https://example.com/build/7` | An address members can click |
+| `:name:` | An emoji of this server by that name, if there is one |
+
+Line breaks and blank lines stay. There is nothing else: `#` headings, lists, quotes, tables and HTML show as the characters you sent.
+
+To show one of these characters as it is, put a backslash before it: `\*`, `\_`, `\~`, `\|`, `` \` ``, `\:` and `\\`. `https\://example.com` shows an address without making it a link. Do this to text that somebody else wrote, such as a commit message or a file name, or it can turn half your message italic. In JSON the backslash itself is doubled: `{"content":"\\*not italic\\*"}`. For Node.js, `escapeText` from the [bot SDK](../sdk/bots.md#formatting) does it for a whole text, and it works for a webhook too.
 
 > [!NOTE]
 > A webhook that carries the name of a member is still labelled `webhook`, but clients older than the release that introduced the label show it as an ordinary message. Stellarr raises the minimum client version when the feature ships, so clients that cannot show the label are refused at sign-in.
