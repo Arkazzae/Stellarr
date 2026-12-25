@@ -784,8 +784,6 @@ impl ChatScene {
         let spot = self.row_spot();
         // The members list shows how far it is scrolled under the pointer.
         let listed = self.over_people();
-        // What the pointer leaves in the channel panel goes out.
-        let lit = self.panel_hover();
         let pressed = matches!(event, Event::Down);
         let used = pressed || matches!(event, Event::Secondary);
         if used {
@@ -803,11 +801,18 @@ impl ChatScene {
             Event::Secondary => Some(false),
             _ => None,
         };
+        // The page knows what a move over it changes. What lies over the page
+        // does not say, so its moves are all drawn, and the one that leaves it.
+        let moves = matches!(event, Event::Move(..));
+        let leaves = matches!(event, Event::Leave);
+        let paged = self.shell.page_pointed;
+        self.shell.page_pointed &= !(moves || leaves);
         let redraw = self.handle_event(event, now_ms)
             || landed
             || picked
             || listed != self.over_people()
-            || lit != self.panel_hover();
+            || (moves || leaves) && !paged
+            || moves && !self.shell.page_pointed;
         if pressed {
             self.begin_turning(now_ms)
         }
@@ -1062,6 +1067,7 @@ impl ChatScene {
                     self.point_editor(x, y, true);
                     return true;
                 }
+                self.shell.page_pointed = self.pointer.is_some();
                 let hit = self.hit();
                 let seen = self.bars_changed() | self.range_pointed();
                 if self.focus.hovered == hit {
@@ -1069,8 +1075,9 @@ impl ChatScene {
                 }
                 self.focus.hovered = hit;
                 // A rail row shows its cog under the pointer and moves its
-                // toggle aside, so the pointer may be on another of them now.
-                if matches!(hit, Some(Channel(_) | Voice(_) | ThreadList(_))) {
+                // toggle aside, and a message its toolbar, so the pointer may
+                // be on another of them now.
+                if matches!(hit, Some(Channel(_) | Voice(_) | ThreadList(_) | RowAt(_))) {
                     self.focus.hovered = self.hit();
                 }
             }
