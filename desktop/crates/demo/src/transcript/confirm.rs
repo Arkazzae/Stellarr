@@ -86,7 +86,7 @@ impl ChatScene {
         self.entries.deleting = Some(question);
         self.entries.menu = None;
         self.close_reaction_picker(false);
-        self.focus.hovered = None;
+        self.leave_page();
     }
     /// The open question as it stands, and where its card is.
     fn asked_to_delete(&self) -> Option<(&Deleting, Question<'_>, Asked)> {

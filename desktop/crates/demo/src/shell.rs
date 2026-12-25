@@ -629,9 +629,45 @@ impl ChatScene {
             self.shell.rail_y = end;
         }
     }
+    /// What moved under a resting pointer is lit where it came to rest, but
+    /// only while the page has the pointer: a window or a menu over it keeps
+    /// what it lit itself, and nothing lights up behind it.
     pub(super) fn refresh(&mut self) {
         self.fit_room();
+        if self.shell.page_pointed {
+            if self.window_over() {
+                self.leave_page()
+            } else {
+                self.focus.hovered = self.hit()
+            }
+        }
+    }
+    /// The pointer is on the page itself.
+    pub(super) fn point_page(&mut self) {
+        self.shell.page_pointed = self.pointer.is_some();
         self.focus.hovered = self.hit();
+    }
+    /// Where the pointer is on the page; none while something over the page
+    /// has it. The conversations' page follows it by itself.
+    pub(crate) fn page_pointer(&self) -> Option<(i32, i32)> {
+        self.pointer
+            .filter(|_| self.shell.page_pointed || self.social.open)
+    }
+    /// Something opened between the page and the pointer.
+    pub(super) fn leave_page(&mut self) {
+        self.shell.page_pointed = false;
+        self.focus.hovered = None;
+    }
+    /// Whether something takes the whole window from the page: a dialog over a
+    /// dimmer, a full view or the conversations.
+    pub(super) fn window_over(&self) -> bool {
+        self.appearance.open
+            || self.tools.is_open()
+            || self.sheet.open
+            || self.social.open
+            || self.gallery_open()
+            || self.delete_question_open()
+            || self.shell.share_warning
     }
     pub(super) fn editor_rect(&self) -> Rect {
         if self.focus.focused == Some(Query) {

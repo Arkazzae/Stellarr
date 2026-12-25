@@ -152,7 +152,7 @@ impl ChatScene {
         let Some(desk) = self.open_desk() else {
             return;
         };
-        self.focus.hovered = None;
+        self.leave_page();
         self.suggestions.sheet = Some(Sheet {
             desk,
             base,

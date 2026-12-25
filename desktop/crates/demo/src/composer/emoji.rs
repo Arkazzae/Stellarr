@@ -133,7 +133,7 @@ impl ChatScene {
                     self.dm_pointer_covered(*x, *y)
                 } else {
                     self.panel.unpoint();
-                    self.refresh();
+                    self.leave_page();
                 }
                 return true;
             }

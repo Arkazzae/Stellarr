@@ -249,7 +249,7 @@ impl ChatScene {
         if keyboard {
             self.pointer = None;
         }
-        self.focus.hovered = None;
+        self.leave_page();
         true
     }
     pub(crate) fn close_channel_menu(&mut self) {

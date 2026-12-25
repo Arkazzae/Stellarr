@@ -413,7 +413,7 @@ impl ChatScene {
         self.entries.picker.server(names);
         self.entries.picker.open();
         self.entries.picking = Some(picking);
-        self.focus.hovered = None;
+        self.leave_page();
         if self.live.is_some() {
             // The server's list, newest, replaces the one cached here.
             self.action = Some(Action::Social(stellarr_client::social::Op::Emoji));

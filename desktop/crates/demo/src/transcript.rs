@@ -368,7 +368,7 @@ impl ChatScene {
     /// toolbar that already hangs over one, which the pointer may leave the
     /// entry for.
     pub(crate) fn pointed_entry(&self) -> Option<usize> {
-        let (x, y) = self.pointer?;
+        let (x, y) = self.page_pointer()?;
         if !self.entries_open()
             || self.bar_held()
             || self.under_panel(x, y)

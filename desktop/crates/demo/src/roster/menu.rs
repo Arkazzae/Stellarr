@@ -369,6 +369,7 @@ impl ChatScene {
             pressed: None,
             sliding: false,
         });
+        self.leave_page();
         true
     }
     /// The menu of event `id`, from the dots at `anchor` on its card.
