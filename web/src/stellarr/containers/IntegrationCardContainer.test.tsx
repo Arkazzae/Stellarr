@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { IntegrationCard } from "@/ports";
@@ -18,6 +18,7 @@ const DICE: IntegrationCard = {
   active: true,
   mentions: false,
   readsHistory: false,
+  direct: false,
 };
 
 function open(kind: "bot" | "webhook", name: string, card: () => Promise<IntegrationCard>) {
@@ -70,12 +71,22 @@ describe("the card of a webhook or a bot", () => {
     expect(card).toHaveTextContent("Czyta ostatnie wiadomości, gdy go zawołasz");
   });
 
-  it("offers no message field and no invite, as a person's card does", async () => {
+  it("opens the private conversation with a bot that may be written to, and closes", async () => {
+    open("bot", "Dice", async () => ({ ...DICE, direct: true }));
+    await show();
+
+    fireEvent.click(screen.getByRole("button", { name: "Napisz wiadomość" }));
+
+    expect(stubs.friends.messagePerson).toHaveBeenCalledExactlyOnceWith("a-dice");
+    expect(stubs.profile.close).toHaveBeenCalledOnce();
+  });
+
+  it("offers no message and no invite, as a person's card does", async () => {
     open("bot", "Dice", async () => DICE);
     await show();
 
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: /zaproszenie|Wyślij/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /zaproszenie|Wyślij|Napisz/ })).toBeNull();
     expect(screen.queryByRole("dialog", { name: /^Profil:/ })).toBeNull();
   });
 

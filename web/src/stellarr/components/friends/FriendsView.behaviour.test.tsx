@@ -316,6 +316,19 @@ describe("FriendsView requests and blocks", () => {
     expect(spies.onUnblock).toHaveBeenCalledWith("u6");
   });
 
+  it("lists a blocked bot without the name of its row, and opens the bot's card", async () => {
+    const { user, spies } = view({
+      initialTab: "blocked",
+      blocked: [{ person: person("a-helium", "Helium", "offline"), username: "bot:n7", bot: true }],
+    });
+
+    expect(screen.queryByText(/bot:n7/)).toBeNull();
+    expect(screen.getByText("Zablokowany (nie napiszesz do niego prywatnie)")).toBeTruthy();
+    await user.click(screen.getByText("Helium"));
+
+    expect(spies.onOpenProfile).toHaveBeenCalledWith("a-helium", expect.any(HTMLElement), { kind: "bot", name: "Helium" });
+  });
+
   it("finds a blocked person by username", async () => {
     const { user } = view({
       initialTab: "blocked",

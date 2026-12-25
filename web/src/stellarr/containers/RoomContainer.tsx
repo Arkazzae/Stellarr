@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentProps } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentProps } from "react";
 
 import type { Message, ServerEvent } from "@/ports";
 import { DropOverlay } from "@/components/room/DropOverlay";
@@ -11,7 +11,6 @@ import {
 } from "@/components/room/transcript/Transcript";
 import { CommandNotice } from "@/components/room/transcript/CommandNotice";
 import type { TranscriptNotice } from "@/components/room/transcript/MessageGroup";
-import { Typing } from "@/components/room/transcript/Typing";
 import { RoomHeader } from "@/components/room/RoomHeader";
 import type { AttachmentCallbacks } from "@/lib/messages/parts";
 import { withCallNotices, type UnansweredCall } from "@/state/botCommands/botCalls";
@@ -24,7 +23,6 @@ import {
   useDirectory,
   useEmoji,
   useLanguage,
-  usePorts,
   useProfile,
   useUi,
   useVoice,
@@ -38,23 +36,12 @@ import { EventCardContainer } from "./EventCardContainer";
 import { EventWindowHost } from "./EventWindowHost";
 import { NotificationInboxButton } from "./NotificationInboxContainer";
 import { RoomComposer } from "./RoomComposer";
+import { TypingLine } from "./TypingLine";
 import { useAttachmentViewer } from "./useAttachmentViewer";
 import { useChatTranslation } from "./useChatTranslation";
 import { useThreadLayout } from "./useThreadLayout";
 
-const NOBODY: string[] = [];
 const NO_SECTIONS: TranscriptSectionVM[] = [];
-
-/**
- * Who is typing in the open channel, read where it is drawn. The port keeps
- * the list, so a notice, in this channel or in any other, renders this line
- * and nothing else.
- */
-function RoomTyping({ channelId }: { channelId: string | null }) {
-  const { typing } = usePorts();
-  const read = () => (channelId === null ? NOBODY : typing.typingIn(channelId));
-  return <Typing names={useSyncExternalStore(typing.onTypingChanged, read, read)} />;
-}
 
 /**
  * The open channel's messages. The transcripts are the parts of the room that
@@ -298,7 +285,7 @@ export function RoomContainer({ noticeMessage = null, onNoticeConsumed }: {
             onJumpReady={takeJump}
             covered={inVoice}
           />
-          <RoomTyping channelId={chat.channelId} />
+          <TypingLine placeId={chat.channelId} />
           {threadPanelOpen ? null : composer}
         </div>
 

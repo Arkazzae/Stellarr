@@ -26,7 +26,7 @@ import {
 import { ConfirmProvider } from "@/components/primitives/ConfirmDialog";
 import type { CommandInput } from "@/components/room/composer/commandRegistry";
 import { toParts } from "@/lib/messages/parts";
-import type { ChannelCommands } from "@/ports";
+import type { BotCommandsPort, ChannelCommands } from "@/ports";
 import { ACCEPTED, botCommand, callableBot, fakeBotCommands, finished } from "@/test/botCommands";
 
 import { RoomContainer } from "./RoomContainer";
@@ -77,20 +77,25 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@/state/hooks", () => ({
-  useDirectory: () => mocks.directory,
-  useSession: () => ({ user: { id: "u-maja" } }),
-  useUi: () => mocks.ui,
-  useChannelCommands: () => mocks.bots,
-  useChatRoom: () => mocks.chat,
-  useChatTranscript: () => mocks.chat,
-  useVoice: () => mocks.voice,
-  useEmoji: () => ({ emoji: [] }),
-  useLanguage: () => mocks.language,
-  useAccount: () => ({ preferences: mocks.preferences }),
-  useProfile: () => mocks.profile,
-  usePorts: () => mocks.ports,
-}));
+vi.mock("@/state/hooks", async () => {
+  // The hub's ends reach the room as they do in the app.
+  const { useBotCalls } = await import("@/state/botCommands/useBotCalls");
+  return {
+    useDirectory: () => mocks.directory,
+    useSession: () => ({ user: { id: "u-maja" } }),
+    useUi: () => mocks.ui,
+    useBotCalls: () => useBotCalls(mocks.ports.botCommands as unknown as BotCommandsPort),
+    useChannelCommands: () => mocks.bots,
+    useChatRoom: () => mocks.chat,
+    useChatTranscript: () => mocks.chat,
+    useVoice: () => mocks.voice,
+    useEmoji: () => ({ emoji: [] }),
+    useLanguage: () => mocks.language,
+    useAccount: () => ({ preferences: mocks.preferences }),
+    useProfile: () => mocks.profile,
+    usePorts: () => mocks.ports,
+  };
+});
 
 vi.mock("./CallStage", () => ({ CallStage: () => null }));
 

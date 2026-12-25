@@ -50,6 +50,7 @@ export function finished(overrides: Partial<InteractionResult> = {}): Interactio
   return {
     interactionId: "q9",
     channelId: "c1",
+    conversationId: null,
     outcome: "answered",
     messageId: "m5",
     reason: null,

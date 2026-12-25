@@ -1,10 +1,11 @@
 import { Avatar, type Presence } from "@/components/primitives/Avatar";
+import { BotTag } from "@/components/primitives/BotTag";
 import type { PersonVM } from "@/components/view-models";
 
 export interface FriendIdentityProps {
   person: PersonVM;
-  /** Without the "@"; printed after the display name. */
-  username: string;
+  /** Without the "@"; printed after the display name. A bot has none, and its label is there instead. */
+  username: string | null;
   /** The line under the name. */
   state: string;
   /**
@@ -44,7 +45,7 @@ export function FriendIdentity({
       <span className="fr-who">
         <b>
           <span className="fr-display-name">{person.displayName}</span>
-          <span className="fr-tag">@{username}</span>
+          {username === null ? <BotTag /> : <span className="fr-tag">@{username}</span>}
         </b>
         <span className="fr-state">{state}</span>
       </span>

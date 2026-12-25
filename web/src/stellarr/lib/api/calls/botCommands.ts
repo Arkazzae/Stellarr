@@ -50,7 +50,7 @@ const STATES: readonly InteractionState[] = [
   "unavailable",
 ];
 
-const KINDS: readonly InteractionKind[] = ["command", "mention", "reply"];
+const KINDS: readonly InteractionKind[] = ["command", "mention", "reply", "direct"];
 
 function stateOf(value: unknown): InteractionState | null {
   return STATES.find((state) => state === value) ?? null;
@@ -160,13 +160,17 @@ export const parseAccepted: Parse<AcceptedInteraction> = (value, path) => {
 export const parseInteractionResult: Parse<InteractionResult> = (value, path) => {
   const record = expectRecord(value, path);
   const bot = record["bot"];
+  const kind = kindOf(record, path);
+  // Each way to call happens in one kind of place, and the end says which one.
+  const direct = kind === "direct";
   return {
     interactionId: expectString(record, "interactionId", path),
-    channelId: expectString(record, "channelId", path),
+    channelId: direct ? null : expectString(record, "channelId", path),
+    conversationId: direct ? expectString(record, "conversationId", path) : null,
     outcome: expectState(record, "outcome", path),
     messageId: nullableString(record, "messageId", path),
     reason: nullableString(record, "reason", path),
-    kind: kindOf(record, path),
+    kind,
     sourceMessageId: nullableString(record, "sourceMessageId", path),
     bot: bot === undefined || bot === null ? null : parseBot(bot, `${path}.bot`),
   };

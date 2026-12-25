@@ -25,6 +25,7 @@ export {
   type ActivitySession,
   type PickerRequest,
 } from "./ActivitiesProvider";
+export { useBotCallsContext as useBotCalls } from "./BotCallsProvider";
 export { useChannelCommandsContext as useChannelCommands } from "./ChannelCommandsProvider";
 export {
   useChatContext as useChat,

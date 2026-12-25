@@ -2,17 +2,21 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CommandInput } from "@/components/room/composer/commandRegistry";
-import { BotCommandRefusedError, type ChannelCommands } from "@/ports";
+import { BotCommandRefusedError, type ChannelCommands, type Ports } from "@/ports";
 import { ACCEPTED, botCommand, callableBot, fakeBotCommands, fakeConnection, finished } from "@/test/botCommands";
 
 import { useRoomCommands } from "./useRoomCommands";
 
 const mocks = vi.hoisted(() => ({ ports: null as unknown, channel: null as unknown }));
 
-vi.mock("@/state/hooks", () => ({
-  usePorts: () => mocks.ports,
-  useChannelCommands: () => mocks.channel,
-}));
+vi.mock("@/state/hooks", async () => {
+  const { useBotCalls } = await import("@/state/botCommands/useBotCalls");
+  return {
+    usePorts: () => mocks.ports,
+    useBotCalls: () => useBotCalls((mocks.ports as Pick<Ports, "botCommands">).botCommands),
+    useChannelCommands: () => mocks.channel,
+  };
+});
 
 const DICE = botCommand({
   options: [
@@ -156,7 +160,7 @@ describe("a message that called a bot", () => {
       act(() => hub.end(ended(outcome, "No questions today")));
 
       expect(result.current.calls).toEqual([
-        { id: "q20", channelId: "c1", messageId: "m1", bot: "Helium", outcome, reason: "No questions today" },
+        { id: "q20", placeId: "c1", messageId: "m1", bot: "Helium", outcome, reason: "No questions today" },
       ]);
       expect(result.current.invocations).toEqual([]);
       unmount();

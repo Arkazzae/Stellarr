@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   joinFromPopoutLink: vi.fn(),
   profile: { toggle: vi.fn() },
   bots: { commands: [], bots: [] },
+  calls: { calls: [], dismiss: vi.fn() },
   ports: {
     // The composer's commands ask whether moderation has an endpoint.
     admin: { supported: { moderation: false } },
@@ -62,6 +63,7 @@ vi.mock("@/state/hooks", () => ({
   useDirectory: () => mocks.directory,
   useSession: () => ({ user: { id: "u-maja" } }),
   useUi: () => mocks.ui,
+  useBotCalls: () => mocks.calls,
   useChannelCommands: () => mocks.bots,
   useChatRoom: () => mocks.chat,
   useChatTranscript: () => mocks.chat,

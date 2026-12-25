@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import { IDLE_SOUNDBOARD } from "@/components/voice/soundboardLive";
 import { DEFAULT_KEYBINDINGS } from "@/lib/keybinds/keybinds";
 import type { ChannelCommands, Ports } from "@/ports";
+import type { BotCalls } from "@/state/botCommands/useBotCalls";
 import type {
   AccountValue,
   ActivitiesValue,
@@ -33,6 +34,7 @@ import { useLanguage } from "@/state/LanguageProvider";
 export interface HookStubs {
   account: AccountValue;
   activities: ActivitiesValue;
+  botCalls: BotCalls;
   channelCommands: ChannelCommands;
   chat: ChatValue;
   directory: DirectoryValue;
@@ -59,6 +61,8 @@ const VOICE_SETTINGS = { soundboardVolume: 50, noiseSuppression: "off", opusProf
 const NOTHING_SCHEDULED: never[] = [];
 /** No events on the server, as one array too. */
 const NO_EVENTS: never[] = [];
+/** Nobody writes anywhere, as one array too. */
+const NOBODY: never[] = [];
 
 function defaults(): HookStubs {
   return {
@@ -96,6 +100,7 @@ function defaults(): HookStubs {
       windowBar: null,
       publishWindowBar: vi.fn(),
     }),
+    botCalls: { calls: [], dismiss: vi.fn() },
     channelCommands: { commands: [], bots: [] },
     chat: stub<ChatValue>({
       thread: null,
@@ -218,6 +223,11 @@ function defaults(): HookStubs {
       },
       integrations: {
         card: vi.fn(),
+      },
+      typing: {
+        notifyTyping: vi.fn(),
+        onTypingChanged: () => () => {},
+        typingIn: () => NOBODY,
       },
       botCommands: {
         list: vi.fn(async () => ({ commands: [], bots: [] })),
@@ -350,6 +360,7 @@ export const hooksModule = {
   useActivities: () => stubs.activities,
   useActivitySlot: (slot: "voice" | "personal") => stubs.activities.publishSlot[slot],
   useActivityBar: () => stubs.activities.publishBar,
+  useBotCalls: () => stubs.botCalls,
   useChannelCommands: () => stubs.channelCommands,
   useChat: () => stubs.chat,
   // Each slice of the chat is a part of its whole value.

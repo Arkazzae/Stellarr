@@ -41,6 +41,16 @@ describe("DmRoom header", () => {
     expect(screen.getByText("Nie przeszkadzać · w trasie do Gdańska")).toBeTruthy();
   });
 
+  it("labels a bot, with no presence, no call and what there is to say of it in place of a profile", () => {
+    openRoom({ peer: person("a-helium", "Helium", "offline"), bot: true });
+
+    expect(screen.getByRole("heading", { level: 2, name: /^Helium\s*Bot$/ })).toBeTruthy();
+    expect(screen.queryByText("Poza siecią")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Zadzwoń|kamer/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Profil" })).toBeNull();
+    expect(screen.getByRole("button", { name: "O tym bocie" })).toBeTruthy();
+  });
+
   it("shows and hides the profile from its button and from the person's name", async () => {
     const { user, props } = openRoom({ profilePanelOpen: true });
 

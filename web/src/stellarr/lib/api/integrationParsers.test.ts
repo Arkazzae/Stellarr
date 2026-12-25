@@ -68,6 +68,7 @@ describe("the card of a webhook or a bot", () => {
           active: true,
           mentions: true,
           readsHistory: true,
+          direct: true,
         },
         "card",
       ),
@@ -80,6 +81,7 @@ describe("the card of a webhook or a bot", () => {
       active: true,
       mentions: true,
       readsHistory: true,
+      direct: true,
     });
   });
 
@@ -99,6 +101,7 @@ describe("the card of a webhook or a bot", () => {
     expect(parseIntegrationCard({ id: "a1", kind: "bot", name: "Dice", active: true }, "card")).toMatchObject({
       mentions: false,
       readsHistory: false,
+      direct: false,
     });
   });
 

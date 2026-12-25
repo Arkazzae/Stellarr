@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { DmRoom } from "@/components/friends/DmRoom";
 import { FriendsView } from "@/components/friends/FriendsView";
 import type { FriendRequestVM, FriendVM } from "@/components/view-models";
+import { isBotUsername } from "@/lib/format/authorRow";
 import { formatAgo, formatDate } from "@/lib/format/format";
 import {
   useFriends,
@@ -68,7 +69,12 @@ export function FriendsRoomContainer() {
   );
 
   const blocked = useMemo<FriendVM[]>(
-    () => friends.blocked.map((person) => ({ person: toPerson(person), username: person.username })),
+    () =>
+      friends.blocked.map((person) => ({
+        person: toPerson(person),
+        username: person.username,
+        ...(isBotUsername(person.username) ? { bot: true } : {}),
+      })),
     [friends.blocked],
   );
 
@@ -81,6 +87,7 @@ export function FriendsRoomContainer() {
       <DmRoom
         ref={room}
         peer={toPerson(conversation.peer)}
+        bot={conversation.bot !== undefined}
         {...(status ? { status } : {})}
         railOpen={ui.railOpen}
         onToggleRail={ui.toggleRail}

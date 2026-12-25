@@ -9,6 +9,7 @@ import {
   expectBoolean,
   expectRecord,
   expectString,
+  nullableString,
   optionalNumber,
   optionalString,
   stringArray,
@@ -19,6 +20,7 @@ import type {
   AccountPreferences,
   ClientSettingsSection,
   ClientSettingsSnapshot,
+  ConversationBot,
   EmailChangeAnswer,
   EmailConfirmAnswer,
   FriendRequestAnswer,
@@ -204,12 +206,27 @@ export function parsePasswordAnswer(value: unknown, path: string): PasswordChang
   throw new ApiError("malformed", `${path} returned an unexpected result`);
 }
 
+function parseConversationBot(value: unknown, path: string): ConversationBot {
+  const record = expectRecord(value, path);
+  const operator = expectRecord(record["operator"], `${path}.operator`);
+  return {
+    slug: expectString(record, "slug", path),
+    operator: {
+      name: expectString(operator, "name", `${path}.operator`),
+      url: nullableString(operator, "url", `${path}.operator`),
+    },
+    available: expectBoolean(record, "available", path),
+  };
+}
+
 function parseSocialConversation(value: unknown, path: string): SocialConversation {
   const record = expectRecord(value, path);
   const lastMessage = record["lastMessage"];
+  const bot = record["bot"];
   return {
     id: expectString(record, "id", path),
     peer: parseUser(record["peer"], `${path}.peer`),
+    ...(bot === null || bot === undefined ? {} : { bot: parseConversationBot(bot, `${path}.bot`) }),
     ...(lastMessage === null || lastMessage === undefined
       ? {}
       : { lastMessage: parseMessage(lastMessage, `${path}.lastMessage`) }),

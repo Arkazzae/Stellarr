@@ -162,6 +162,7 @@ describe("reading what an invocation answers and how an interaction ended", () =
     ).toEqual({
       interactionId: "q9",
       channelId: "c8",
+      conversationId: null,
       outcome: "declined",
       messageId: null,
       reason: "Not that one",
@@ -200,6 +201,18 @@ describe("reading what an invocation answers and how an interaction ended", () =
     expect(parseCommandFinished({ ...ended, kind: "mention", sourceMessageId: "m1", bot: null })?.bot).toBeNull();
     expect(parseCommandFinished({ ...ended, kind: "reply", sourceMessageId: "m1" })).toMatchObject({ kind: "reply" });
     expect(parseCommandFinished({ ...ended, kind: "wave", sourceMessageId: "m1" })).toBeNull();
+  });
+
+  it("reads the conversation of a call made in private, and drops an end that does not say where it was", () => {
+    const ended = { interactionId: "q9", outcome: "timeout", messageId: null, reason: null, sourceMessageId: "m1" };
+
+    expect(parseCommandFinished({ ...ended, kind: "direct", channelId: null, conversationId: "dm-1" })).toMatchObject({
+      kind: "direct",
+      channelId: null,
+      conversationId: "dm-1",
+    });
+    expect(parseCommandFinished({ ...ended, kind: "direct", channelId: "c8" })).toBeNull();
+    expect(parseCommandFinished({ ...ended, kind: "mention", channelId: null, conversationId: "dm-1" })).toBeNull();
   });
 
   it("decodes ChannelCommandsChanged as the server and nothing else", () => {

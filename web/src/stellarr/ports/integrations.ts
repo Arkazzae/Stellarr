@@ -21,6 +21,8 @@ export interface IntegrationCard {
   mentions: boolean;
   /** A bot that is given a channel's recent messages when it is called there. */
   readsHistory: boolean;
+  /** A bot the reader can write to in private now. */
+  direct: boolean;
 }
 
 export interface IntegrationsPort {

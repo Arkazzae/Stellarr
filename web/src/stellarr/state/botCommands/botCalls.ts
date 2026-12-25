@@ -3,8 +3,8 @@ import type { TranscriptSectionVM } from "@/components/room/transcript/transcrip
 import type { InteractionResult } from "@/ports";
 
 /*
- * The messages of this reader that called a bot, by its name or by an answer
- * to it, and got no answer. Each becomes a private notice at the message that
+ * The messages of this reader that called a bot, by its name, by an answer to
+ * it or in private, and got no answer. Each becomes a private notice at the message that
  * called. All of it is local: nothing is stored, nobody else sees it and a
  * reload forgets it.
  */
@@ -12,7 +12,8 @@ import type { InteractionResult } from "@/ports";
 export interface UnansweredCall {
   /** The interaction. A message can call several bots, and each call is one. */
   id: string;
-  channelId: string;
+  /** The channel or the private conversation of the message. */
+  placeId: string;
   /** The message that called. */
   messageId: string;
   /** The bot's name; null when it has left the server. */
@@ -30,9 +31,11 @@ const CALLS_LIMIT = 50;
 
 /** The notice an end leaves, or null: an answer is an ordinary message, and a command has a line of its own. */
 function unanswered(result: InteractionResult): UnansweredCall | null {
-  const { interactionId, channelId, kind, sourceMessageId, bot, outcome, reason } = result;
-  if (kind === "command" || sourceMessageId === null || outcome === "pending" || outcome === "answered") return null;
-  return { id: interactionId, channelId, messageId: sourceMessageId, bot: bot?.name ?? null, outcome, reason };
+  const { interactionId, kind, sourceMessageId, bot, outcome, reason } = result;
+  const placeId = result.conversationId ?? result.channelId;
+  if (kind === "command" || placeId === null || sourceMessageId === null) return null;
+  if (outcome === "pending" || outcome === "answered") return null;
+  return { id: interactionId, placeId, messageId: sourceMessageId, bot: bot?.name ?? null, outcome, reason };
 }
 
 export function callsReducer(calls: readonly UnansweredCall[], action: CallsAction): readonly UnansweredCall[] {
@@ -47,15 +50,16 @@ function noticeOf({ id, bot, outcome, reason }: UnansweredCall): CommandNoticeDa
 }
 
 /**
- * The channel's sections with each notice at the message that called. A call
- * whose message is not among them, deleted or not loaded, shows nowhere.
+ * The sections of a channel or of a private conversation with each notice at
+ * the message that called. A call whose message is not among them, deleted or
+ * not loaded, shows nowhere.
  */
 export function withCallNotices(
   sections: TranscriptSectionVM[],
   calls: readonly UnansweredCall[],
-  channelId: string | null,
+  placeId: string | null,
 ): TranscriptSectionVM[] {
-  const here = calls.filter((call) => call.channelId === channelId);
+  const here = calls.filter((call) => call.placeId === placeId);
   if (here.length === 0) return sections;
   const callers = new Set(here.map((call) => call.messageId));
   const called = (group: MessageGroupVM) => group.bodies.some((body) => callers.has(body.id));

@@ -8,6 +8,7 @@ import { ConfirmProvider } from "@/components/primitives/ConfirmDialog";
 import { AppShell } from "@/components/shell/AppShell";
 import { AccountProvider } from "@/state/AccountProvider";
 import { ActivitiesProvider } from "@/state/ActivitiesProvider";
+import { BotCallsProvider } from "@/state/BotCallsProvider";
 import { ChannelCommandsProvider } from "@/state/ChannelCommandsProvider";
 import { ChatProvider } from "@/state/ChatProvider";
 import { DirectoryProvider } from "@/state/DirectoryProvider";
@@ -80,15 +81,17 @@ export function AppContainer(props: LaunchProps = {}) {
                   <KeybindProvider>
                     <EncryptionProvider>
                       <FriendsProvider>
-                        <ChannelCommandsProvider>
-                          <ChatProvider>
-                            <ProfileProvider>
-                              <ActivitiesProvider>
-                                <Shell {...props} />
-                              </ActivitiesProvider>
-                            </ProfileProvider>
-                          </ChatProvider>
-                        </ChannelCommandsProvider>
+                        <BotCallsProvider>
+                          <ChannelCommandsProvider>
+                            <ChatProvider>
+                              <ProfileProvider>
+                                <ActivitiesProvider>
+                                  <Shell {...props} />
+                                </ActivitiesProvider>
+                              </ProfileProvider>
+                            </ChatProvider>
+                          </ChannelCommandsProvider>
+                        </BotCallsProvider>
                       </FriendsProvider>
                     </EncryptionProvider>
                   </KeybindProvider>

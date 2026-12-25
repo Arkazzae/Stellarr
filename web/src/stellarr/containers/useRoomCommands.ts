@@ -5,9 +5,8 @@ import { botArguments, typedBotCommand } from "@/lib/messages/botCommandInput";
 import { BotCommandRefusedError, type BotCommand, type CallableBot } from "@/ports";
 import type { UnansweredCall } from "@/state/botCommands/botCalls";
 import type { Invocation } from "@/state/botCommands/invocations";
-import { useBotCalls } from "@/state/botCommands/useBotCalls";
 import { useCommandInvocations } from "@/state/botCommands/useCommandInvocations";
-import { useChannelCommands, usePorts } from "@/state/hooks";
+import { useBotCalls, useChannelCommands, usePorts } from "@/state/hooks";
 
 /** What the room draws and does about the bots in its open channel. */
 export interface RoomCommands {
@@ -21,7 +20,7 @@ export interface RoomCommands {
   invocations: readonly Invocation[];
   /** Grows with every command taken. */
   accepted: number;
-  /** This reader's messages that called a bot and got no answer, in every channel. */
+  /** This reader's messages that called a bot and got no answer, wherever they are. */
   calls: readonly UnansweredCall[];
   /** Takes a notice away, of a command or of a message, by its interaction. */
   dismiss(id: string): void;
@@ -42,7 +41,7 @@ export function useRoomCommands(channelId: string | null): RoomCommands {
     port,
     connection,
   });
-  const { calls, dismiss: dismissCall } = useBotCalls(port);
+  const { calls, dismiss: dismissCall } = useBotCalls();
   const dismiss = useCallback(
     (id: string) => {
       dismissCommand(id);

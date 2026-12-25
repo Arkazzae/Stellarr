@@ -1236,6 +1236,11 @@
     overflow-wrap: anywhere;
   }
 
+  .pp-who .bot-tag {
+    align-self: flex-start;
+    margin-bottom: 2px;
+  }
+
   .pp-handle {
     font-size: var(--fs-body);
     color: var(--text-faint);

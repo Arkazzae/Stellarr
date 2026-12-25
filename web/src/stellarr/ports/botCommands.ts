@@ -1,11 +1,11 @@
 /*
  * Calling a bot: what a server's bots offer in a channel, the invocation of a
- * command, and how a call ends. A bot is also called by its name in a message
- * or by an answer to one of its messages, which the instance reads from the
- * message itself, so there is nothing to invoke for those. A bot's answer is
- * an ordinary message; this port is the part that is not: the list, the
- * command, the outcome that comes back to the person who called, and the
- * refusals of the command.
+ * command, and how a call ends. A bot is also called by its name in a message,
+ * by an answer to one of its messages or by anything written to it in private,
+ * which the instance reads from the message itself, so there is nothing to
+ * invoke for those. A bot's answer is an ordinary message; this port is the
+ * part that is not: the list, the command, the outcome that comes back to the
+ * person who called, and the refusals of the command.
  */
 
 export type BotOptionType = "string" | "integer" | "boolean";
@@ -67,8 +67,11 @@ export interface BotInvocation {
   requestId: string;
 }
 
-/** How a bot was called: by a command, by its name in a message, or by an answer to its message. */
-export type InteractionKind = "command" | "mention" | "reply";
+/**
+ * How a bot was called: by a command, by its name in a message, by an answer to
+ * its message, or by a message in the private conversation with it.
+ */
+export type InteractionKind = "command" | "mention" | "reply" | "direct";
 
 /**
  * The states an interaction can be in (the contract's section 5). Only a
@@ -95,14 +98,17 @@ export interface AcceptedInteraction {
  */
 export interface InteractionResult {
   interactionId: string;
-  channelId: string;
+  /** Where it was called; null when that was in private. */
+  channelId: string | null;
+  /** The private conversation it was called in, and null otherwise. */
+  conversationId: string | null;
   outcome: InteractionState;
   /** The bot's reply, when it answered. */
   messageId: string | null;
   /** The bot's own words for declining; literal text, which nothing translates. */
   reason: string | null;
   kind: InteractionKind;
-  /** The message that called, for a mention and an answer; null for a command. */
+  /** The message that called; null for a command. */
   sourceMessageId: string | null;
   /** Whom it was put to; null when the bot has left the server, or the instance does not say. */
   bot: BotIdentity | null;

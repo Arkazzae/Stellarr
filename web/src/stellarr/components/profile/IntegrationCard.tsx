@@ -1,3 +1,5 @@
+import { Icon } from "@stellarr/icons";
+import { Button } from "@stellarr/ui";
 import { AnchoredCard } from "@/components/primitives/AnchoredCard";
 import { Avatar } from "@/components/primitives/Avatar";
 import { safeHttpUrl } from "@/lib/format/safeUrl";
@@ -18,16 +20,19 @@ export interface IntegrationCardProps {
   card: IntegrationCardData | null;
   /** Whether the answer is on its way, came, or did not. */
   state: "loading" | "ready" | "failed";
+  /** Opens the private conversation with the bot. The button is there when the card says it may be written to. */
+  onWrite: () => void;
 }
 
 /**
  * The card behind the name of a webhook or a bot.
  *
  * It is not a profile: an integration is nobody's account, so it has no
- * picture to upload, no roster entry and nobody to message or befriend. It
- * says what the message labelled it as, and for a bot how it is called, whether
- * it reads what was said before, which catalog entry it is and who runs it,
- * since what it is given goes to the operator.
+ * picture to upload, no roster entry and nobody to befriend. It says what the
+ * message labelled it as, and for a bot how it is called, whether it reads what
+ * was said before, which catalog entry it is and who runs it, since what it is
+ * given goes to the operator. A bot that answers in private is written to from
+ * here.
  */
 export function IntegrationCard({
   anchor,
@@ -38,6 +43,7 @@ export function IntegrationCard({
   name,
   card,
   state,
+  onWrite,
 }: IntegrationCardProps) {
   const { t } = useLanguage();
   // The server's name is the current one; the message's is what was shown.
@@ -63,7 +69,7 @@ export function IntegrationCard({
       <p className="mp-status">
         {kind === "webhook"
           ? t("integration.card.noteWebhook")
-          : t(card?.mentions === true ? "integration.card.noteCalledBot" : "integration.card.noteBot")}
+          : t(card?.mentions || card?.direct ? "integration.card.noteCalledBot" : "integration.card.noteBot")}
       </p>
 
       {state === "loading" ? <p className="mp-status">{t("common.loading")}</p> : null}
@@ -106,7 +112,16 @@ export function IntegrationCard({
           )}
         </div>
       ) : null}
-      <div className="integration-card-end" />
+      {card?.direct ? (
+        <div className="integration-card-write">
+          <Button type="button" variant="secondary" size="sm" onClick={onWrite}>
+            <Icon name="thread" size={15} />
+            {t("integration.card.write")}
+          </Button>
+        </div>
+      ) : (
+        <div className="integration-card-end" />
+      )}
     </AnchoredCard>
   );
 }
