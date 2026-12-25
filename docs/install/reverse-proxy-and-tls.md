@@ -100,7 +100,7 @@ Moving `STELLARR_HTTPS_PORT` to `8443` frees host port `443` for your proxy, whi
 | Append client IP to `X-Forwarded-For` | Lets the API extract real client IPs once the proxy is listed in `STELLARR_TRUSTED_PROXIES`. |
 | Forward `Upgrade`, `Connection`, and `Origin` | Required for `stellarr.v1` WebSocket upgrades on `/hubs/app`. |
 | Forward WebSocket upgrades under `/hubs/bots` too | [Bot](../admin/bots.md) workers connect there with the `stellarr.bot.v1` subprotocol. They send no `Origin` and no cookie. See [Bot workers](#bot-workers). |
-| Pass the `Authorization` header through unchanged | A bot worker authenticates with `Authorization: Bearer <credential>` on that upgrade. A proxy that removes or replaces the header locks every bot out. |
+| Pass the `Authorization` header through unchanged | A bot worker authenticates with `Authorization: Bearer <credential>` on that upgrade, and on its requests under `/api/bot/`. A proxy that removes or replaces the header locks every bot out. |
 | Max request body `≥ 128 MiB` | Video uploads reach `100 MiB`; container Nginx and the API allow up to `128 MiB`. |
 | Read timeout `> 20 s` | The realtime hub sends keep-alives every `15 s` and WebSocket pings every `20 s`. |
 
@@ -157,10 +157,10 @@ Verify with `curl https://chat.example.com/health` (`{"status":"ready"}`) and co
 
 ### Bot workers
 
-The programs behind [bots](../admin/bots.md) open an outbound WebSocket to `wss://chat.example.com/hubs/bots` and keep it open. The bundled Nginx forwards upgrades under `/hubs/` only, and `/hubs/bots` is under it, so with the container's own TLS nothing needs changing. Behind your proxy:
+The programs behind [bots](../admin/bots.md) open an outbound WebSocket to `wss://chat.example.com/hubs/bots` and keep it open. The bundled Nginx forwards upgrades under `/hubs/` only, and `/hubs/bots` is under it, so with the container's own TLS nothing needs changing. A bot that reads what it is asked about also sends ordinary requests to `https://chat.example.com/api/bot/`. Behind your proxy:
 
 - **Forward upgrades under `/hubs/bots` as you do under `/hubs/app`.** Both examples above proxy the whole host with the `Upgrade` and `Connection` headers, so they already cover it. A configuration that proxies only chosen paths, or a proxy with a WebSocket switch (such as Nginx Proxy Manager's), has to include `/hubs/bots`.
-- **Pass `Authorization` through.** The credential travels in that header, and the instance is the only place that reads it. Caddy and Nginx pass it unchanged unless you configure otherwise. A proxy that adds authentication of its own (basic auth, a single sign-on gateway) would consume or replace the header: exempt `/hubs/bots` from it.
+- **Pass `Authorization` through.** The credential travels in that header, and the instance is the only place that reads it. Caddy and Nginx pass it unchanged unless you configure otherwise. A proxy that adds authentication of its own (basic auth, a single sign-on gateway) would consume or replace the header: exempt `/hubs/bots` and `/api/bot/` from it.
 - **Do not require an `Origin`.** A worker is not a browser and sends none.
 - **Keep the read timeout above 45 seconds.** The instance sends a ping after 20 seconds of silence and drops a connection it has heard nothing from for 45. The Nginx example's `3600s` is plenty, and the bundled Nginx uses `75s`.
 - **List your proxy in `STELLARR_TRUSTED_PROXIES`** (see [Client addresses](#client-addresses)). The instance allows 30 failed bot authentications a minute per client address, and without it every failure is counted against the proxy's address.
