@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as PushModule from "@/lib/notifications/push";
+import { visitFrom } from "@/test/device";
 
 const world = vi.hoisted(() => ({
   port: undefined as unknown as {
@@ -60,6 +61,7 @@ const CAPABILITIES = {
 };
 
 beforeEach(() => {
+  visitFrom("Android phone");
   world.user = { id: "u-1" };
   world.account = {
     preferences: { emailNotifications: false, pushNotifications: false },
@@ -105,6 +107,15 @@ describe("useNotificationDelivery capabilities", () => {
       pushEnabled: false,
       device: { status: "idle" },
     });
+  });
+
+  it("has no device to enroll on a computer, and does not look for its subscription", async () => {
+    visitFrom("Mac");
+
+    const { result } = await mounted();
+
+    expect(result.current).toMatchObject({ pushAvailable: true, device: null });
+    expect(push.inspect).not.toHaveBeenCalled();
   });
 
   it("reports a failed capability read without enabling either switch", async () => {
@@ -158,14 +169,14 @@ describe("useNotificationDelivery device enrollment", () => {
     act(() => result.current?.onEnableDevice());
 
     expect(order).toEqual(["permission"]);
-    expect(result.current?.device.pending).toBe(true);
+    expect(result.current?.device?.pending).toBe(true);
 
     await act(async () => {
       grant("granted");
       await Promise.resolve();
     });
 
-    await waitFor(() => expect(result.current?.device.status).toBe("enrolled"));
+    await waitFor(() => expect(result.current?.device?.status).toBe("enrolled"));
     expect(order).toEqual(["permission", "enroll"]);
     // A device enrollment must not silently turn on the account-wide switch.
     expect(world.account.setPreferences).not.toHaveBeenCalled();
@@ -177,9 +188,9 @@ describe("useNotificationDelivery device enrollment", () => {
 
     await act(async () => result.current?.onEnableDevice());
 
-    await waitFor(() => expect(result.current?.device.pending).toBe(false));
+    await waitFor(() => expect(result.current?.device?.pending).toBe(false));
     expect(push.enroll).not.toHaveBeenCalled();
-    expect(result.current?.device.error).toBe("preference.pushDevicePermissionFailed");
+    expect(result.current?.device?.error).toBe("preference.pushDevicePermissionFailed");
     expect(world.account.setPreferences).not.toHaveBeenCalled();
   });
 
@@ -190,7 +201,7 @@ describe("useNotificationDelivery device enrollment", () => {
     act(() => unsupported.result.current?.onEnableDevice());
 
     expect(push.requestPermission).not.toHaveBeenCalled();
-    expect(unsupported.result.current?.device.error).toBe("preference.pushDeviceUnsupported");
+    expect(unsupported.result.current?.device?.error).toBe("preference.pushDeviceUnsupported");
 
     push.supported.mockReturnValue(true);
     world.port!.getCapabilities.mockResolvedValueOnce({
@@ -202,7 +213,7 @@ describe("useNotificationDelivery device enrollment", () => {
     act(() => noKey.result.current?.onEnableDevice());
 
     expect(push.requestPermission).not.toHaveBeenCalled();
-    expect(noKey.result.current?.device.error).toBe("preference.pushDeviceUnavailable");
+    expect(noKey.result.current?.device?.error).toBe("preference.pushDeviceUnavailable");
   });
 
   it("shows the server failure and lets the module roll the subscription back", async () => {
@@ -210,11 +221,11 @@ describe("useNotificationDelivery device enrollment", () => {
     const { result } = await mounted();
 
     await act(async () => result.current?.onEnableDevice());
-    await waitFor(() => expect(result.current?.device.pending).toBe(false));
+    await waitFor(() => expect(result.current?.device?.pending).toBe(false));
 
     expect(push.enroll).toHaveBeenCalledOnce();
-    expect(result.current?.device.error).toBe("preference.pushDeviceServerFailed");
-    expect(result.current?.device.status).toBe("idle");
+    expect(result.current?.device?.error).toBe("preference.pushDeviceServerFailed");
+    expect(result.current?.device?.status).toBe("idle");
   });
 
   it("does not apply a late enrollment after the account changes", async () => {
@@ -234,8 +245,8 @@ describe("useNotificationDelivery device enrollment", () => {
       await Promise.resolve();
     });
 
-    expect(result.current?.device.status).toBe("idle");
-    expect(result.current?.device.pending).toBe(false);
+    expect(result.current?.device?.status).toBe("idle");
+    expect(result.current?.device?.pending).toBe(false);
   });
 });
 
@@ -244,7 +255,7 @@ describe("useNotificationDelivery failure messages", () => {
     push.enroll.mockRejectedValueOnce(cause);
     const view = await mounted();
     await act(async () => view.result.current?.onEnableDevice());
-    await waitFor(() => expect(view.result.current?.device.pending).toBe(false));
+    await waitFor(() => expect(view.result.current?.device?.pending).toBe(false));
     return view;
   }
 
@@ -264,7 +275,7 @@ describe("useNotificationDelivery failure messages", () => {
 
     // The next attempt starts clean and, once it works, leaves nothing behind.
     await act(async () => result.current?.onEnableDevice());
-    await waitFor(() => expect(result.current?.device.status).toBe("enrolled"));
+    await waitFor(() => expect(result.current?.device?.status).toBe("enrolled"));
     expect(result.current?.device).toMatchObject({ error: null, errorDetail: null });
   });
 
@@ -278,7 +289,7 @@ describe("useNotificationDelivery failure messages", () => {
         ),
       );
 
-      expect(result.current?.device.error).toBe("preference.pushDeviceServiceBrave");
+      expect(result.current?.device?.error).toBe("preference.pushDeviceServiceBrave");
     } finally {
       Reflect.deleteProperty(navigator, "brave");
     }
@@ -293,9 +304,9 @@ describe("useNotificationDelivery failure messages", () => {
   ] as const)("says what a %s failure means", async (code, message) => {
     const { result } = await failWith(new PushEnrollmentError(code));
 
-    expect(result.current?.device.error).toBe(message);
+    expect(result.current?.device?.error).toBe(message);
     // Nothing came from the browser, so there is nothing to quote.
-    expect(result.current?.device.errorDetail).toBeNull();
+    expect(result.current?.device?.errorDetail).toBeNull();
   });
 
   it("lets a cancelled enrollment go without calling it a failure", async () => {
@@ -325,7 +336,7 @@ describe("useNotificationDelivery failure messages", () => {
     const { result } = await mounted();
 
     await act(async () => result.current?.onEnableDevice());
-    await waitFor(() => expect(result.current?.device.pending).toBe(false));
+    await waitFor(() => expect(result.current?.device?.pending).toBe(false));
 
     expect(push.enroll).not.toHaveBeenCalled();
     expect(result.current?.device).toMatchObject({

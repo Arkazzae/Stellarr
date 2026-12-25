@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { NotificationDeliveryProps } from "@/components/account/panes/NotificationsPane";
+import type { NotificationDeliveryDeviceProps, NotificationDeliveryProps } from "@/components/account/panes/NotificationsPane";
 import type { MessageKey } from "@/i18n";
 import {
   PushEnrollmentError,
@@ -14,10 +14,11 @@ import {
   pushManagerSupported,
   requestDeviceNotificationPermission,
 } from "@/lib/notifications/push";
+import { isPhoneOrTablet } from "@/lib/platform/device";
 import type { NotificationDeliveryCapabilities } from "@/ports";
 import { useAccount, usePorts, useSession } from "@/state/hooks";
 
-const IDLE_DEVICE: NotificationDeliveryProps["device"] = {
+const IDLE_DEVICE: NotificationDeliveryDeviceProps = {
   supported: false,
   permission: "unsupported",
   status: "idle",
@@ -85,7 +86,7 @@ export function useNotificationDelivery(open: boolean): NotificationDeliveryProp
   const [savingPush, setSavingPush] = useState(false);
   const [emailError, setEmailError] = useState<MessageKey | null>(null);
   const [pushError, setPushError] = useState<MessageKey | null>(null);
-  const [device, setDevice] = useState<NotificationDeliveryProps["device"]>(() => ({
+  const [device, setDevice] = useState<NotificationDeliveryDeviceProps>(() => ({
     ...IDLE_DEVICE,
     supported: pushManagerSupported(),
     permission: deviceNotificationPermission(),
@@ -153,7 +154,7 @@ export function useNotificationDelivery(open: boolean): NotificationDeliveryProp
 
   const refreshDevice = useCallback(async () => {
     const target = currentUser.current;
-    if (target === null) return;
+    if (target === null || !isPhoneOrTablet()) return;
     if (!pushManagerSupported()) {
       if (!isCurrent(target)) return;
       setDevice({ ...IDLE_DEVICE });
@@ -424,7 +425,7 @@ export function useNotificationDelivery(open: boolean): NotificationDeliveryProp
     savingPush,
     emailError,
     pushError,
-    device,
+    device: isPhoneOrTablet() ? device : null,
     onEmailChange: changeEmail,
     onPushChange: changePush,
     onEnableDevice: enableDevice,
