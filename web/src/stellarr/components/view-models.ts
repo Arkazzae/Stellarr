@@ -225,6 +225,8 @@ export interface CallVM {
   /** Epoch ms the call started, for the dock's elapsed counter. */
   startedAt: number;
   muted: boolean;
+  /** No microphone opens for the call, though this side is not muted. */
+  micMissing?: boolean;
   deafened: boolean;
   cameraOn: boolean;
   cameraPending: boolean;

@@ -143,6 +143,8 @@ export function fakeVoice(overrides: Partial<VoiceValue> = {}): VoiceValue {
     leave: vi.fn(async () => {}),
     reconnect: vi.fn(),
     toggleMute: vi.fn(),
+    pressMicrophone: vi.fn(),
+    hideMicProblem: vi.fn(),
     toggleCamera: vi.fn(),
     toggleShare: vi.fn(),
     watchShare: vi.fn(),

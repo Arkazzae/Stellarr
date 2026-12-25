@@ -51,8 +51,12 @@ describe("what the voice client tells a person", () => {
     current = english;
     const after = micError(live, new TypeError("boom")).message;
 
-    expect(before).toBe("Brak dostępnego mikrofonu. Podłącz go i dołącz ponownie.");
-    expect(after).toBe("No microphone is available. Plug one in and join again.");
+    expect(before).toBe(
+      "Nie znaleziono mikrofonu albo używa go inna aplikacja. Podłącz go lub wybierz inny.",
+    );
+    expect(after).toBe(
+      "No microphone was found, or another app is using it. Plug one in or choose another.",
+    );
   });
 
   it("fills the names and versions in for the reader's language", () => {
@@ -102,7 +106,7 @@ describe("what the voice client tells a person", () => {
         english,
       ),
     ).rejects.toThrow(
-      "Microphone access was blocked. Allow it in your browser settings and join again.",
+      "Microphone access was blocked. Allow it in your browser settings and try again.",
     );
   });
 });

@@ -4,6 +4,7 @@ import { profileFor, usesWorkletSuppression } from "../audioProfiles";
 import { captureMicrophone, type MicCapture } from "./micPipeline";
 import { needsRecapture, type InputMode, type VoiceSettings } from "../settings";
 import type { VoiceStateStore } from "../store";
+import type { VoiceError } from "../types";
 import type { SpeechDetector } from "./vad";
 import { degradedNotice, micError, micSwapFailedError } from "../rtc/webrtcErrors";
 import { addSender, type Link } from "../rtc/webrtcPeer";
@@ -21,6 +22,8 @@ export interface LocalMicrophoneEnv {
   links(): Iterable<Link>;
   /** Cap every microphone sender at the adaptive controller's ceiling. */
   applyEncoding(): Promise<void>;
+  /** Send a microphone that opened in a call without one. */
+  publish(): Promise<void>;
   /** Replace a link whose sender refused to restore the surviving microphone. */
   rebuildLink(link: Link): Promise<void>;
   /** The device ended underneath the call, e.g. a headset was unplugged. */
@@ -57,7 +60,7 @@ export const TALK_RELEASE_TAIL_MS = 200;
  */
 export class LocalMicrophone {
   private active: MicCapture | null = null;
-  /** The settings that produced `active`. */
+  /** The settings that produced `active`, or that opened nothing. */
   private activeSettings: VoiceSettings | null = null;
   /** The mode chosen now, which may be newer than `activeSettings`. */
   private pushToTalk = false;
@@ -137,6 +140,7 @@ export class LocalMicrophone {
     void this.env.speech.add(this.env.selfUserId, capture.monitorStream, true);
 
     this.env.store.set({
+      missingMic: null,
       noiseSuppressionActive: usesWorkletSuppression(capture.noiseSuppression),
       // Reports what is actually running, not what was requested. Claiming
       // "browser suppression took over" while the device is running with
@@ -156,6 +160,22 @@ export class LocalMicrophone {
     });
 
     capture.rawTrack.onended = () => this.env.onDeviceLost();
+  }
+
+  /**
+   * The call goes on without a microphone, as `settings` opened none. The
+   * next `replace` that has a reason to tries again.
+   */
+  miss(error: VoiceError, settings: VoiceSettings): void {
+    this.activeSettings = settings;
+    this.env.store.set({ missingMic: error });
+  }
+
+  /** A microphone opened after the call began without one: it is sent from now on. */
+  async arrive(capture: MicCapture, settings: VoiceSettings): Promise<void> {
+    this.adopt(capture, settings);
+    capture.fadeIn();
+    await this.env.publish();
   }
 
   /** Put the microphone on a link that was just made. */
@@ -213,7 +233,8 @@ export class LocalMicrophone {
    * Without `force`, only a capture-affecting change does anything. If the new
    * device cannot be opened, or the sender cannot take it, the old capture is
    * still running, so the call goes on and the error is reported as
-   * recoverable rather than fatal. A newer request discards the capture, undoing
+   * recoverable rather than fatal. A call without a microphone, or whose own
+   * device ended, goes on without one instead. A newer request discards the capture, undoing
    * sender changes while the previous capture still owns the call. A capture
    * belonging to a later call is never changed. Resolves to whether a new
    * capture took over.
@@ -224,20 +245,28 @@ export class LocalMicrophone {
     superseded: () => boolean,
   ): Promise<boolean> {
     const previous = this.active;
-    if (!previous || (!force && !this.needsReopen(next))) return false;
+    const missing = this.env.store.getSnapshot().missingMic !== null;
+    if ((!previous && !missing) || (!force && !this.needsReopen(next))) return false;
 
     let capture: MicCapture;
     try {
       capture = await captureMicrophone(next, { translate: this.env.translate });
     } catch (cause) {
       if (this.active === previous && !superseded()) {
-        this.env.store.set({ error: { ...micError(this.env.translate, cause), recoverable: true } });
+        const error = micError(this.env.translate, cause);
+        const lost = !previous || previous.rawTrack.readyState === "ended";
+        if (lost) this.miss(error, next);
+        else this.env.store.set({ error });
       }
       return false;
     }
     if (this.active !== previous || superseded()) {
       capture.dispose();
       return false;
+    }
+    if (!previous) {
+      await this.arrive(capture, next);
+      return true;
     }
 
     // Before the track reaches any sender: a capture for push to talk goes

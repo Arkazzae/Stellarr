@@ -145,12 +145,12 @@ export function browserGetUserMedia(): GetUserMedia | null {
   return (constraints) => navigator.mediaDevices.getUserMedia(constraints);
 }
 
-function failureFor(cause: unknown, t: Translator): MicCaptureError {
+function failureFor(cause: unknown, chosen: boolean, t: Translator): MicCaptureError {
   const name = typeof cause === "object" && cause !== null && "name" in cause ? cause.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") {
     return new MicCaptureError("denied", t("voiceClient.micDenied"));
   }
-  if (name === "OverconstrainedError" || name === "NotFoundError") {
+  if (chosen && (name === "OverconstrainedError" || name === "NotFoundError")) {
     return new MicCaptureError("unavailable", t("voiceClient.micGone"));
   }
   return new MicCaptureError("unavailable", t("voiceClient.micMissing"));
@@ -175,7 +175,7 @@ export async function openMicDevice(
   try {
     stream = await getUserMedia({ audio: constraintsFor(requested), video: false });
   } catch (cause) {
-    throw failureFor(cause, t);
+    throw failureFor(cause, settings.inputDeviceId !== null, t);
   }
 
   const track = stream.getAudioTracks()[0];

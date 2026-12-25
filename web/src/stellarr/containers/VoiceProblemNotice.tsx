@@ -83,11 +83,17 @@ function ProblemNotice({ voice, problem }: { voice: VoiceValue; problem: NonNull
       break;
     case "mic-denied":
     case "mic-unavailable":
-      // A microphone that can be fixed without leaving needs no new call.
-      if (!problem.recoverable && channelId !== null) {
-        actions.push({ label: t("room.joinAgain"), onClick: reconnect });
+    case "unsupported":
+      // The call goes on without one, and needs no new call to have it.
+      if (voice.call?.micMissing === true) {
+        actions.push({ label: t("room.retry"), onClick: voice.pressMicrophone });
       }
-      actions.push({ label: t("room.micSettings"), onClick: openDeviceSettings });
+      if (problem.recoverable) {
+        actions.push({ label: t("room.micSettings"), onClick: openDeviceSettings });
+      }
+      if (voice.call?.micMissing === true) {
+        actions.push({ label: t("room.hideProblem"), onClick: voice.hideMicProblem });
+      }
       break;
     case "screen-share":
       if (!voice.localShare) {

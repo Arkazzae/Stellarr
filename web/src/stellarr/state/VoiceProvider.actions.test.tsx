@@ -375,6 +375,59 @@ describe("VoiceProvider soundboard and participant controls", () => {
   });
 });
 
+describe("VoiceProvider without a microphone", () => {
+  const missingMic = { kind: "mic-unavailable", message: "none", recoverable: true } as const;
+
+  function inCallWithout() {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = mount();
+    act(() => fake().set({ channelId: "voice", connection: "connected", missingMic }));
+    return view;
+  }
+
+  it("says so, and the microphone's button tries again instead of muting", () => {
+    const view = inCallWithout();
+    expect(view.result.current.problem).toMatchObject({ message: "none", recoverable: true });
+    expect(view.result.current.call).toMatchObject({ muted: false, micMissing: true });
+
+    act(() => view.result.current.pressMicrophone());
+
+    expect(fake().retryMicrophone).toHaveBeenCalledOnce();
+    expect(fake().setMuted).not.toHaveBeenCalled();
+
+    act(() => fake().set({ missingMic: null }));
+    expect(view.result.current.problem).toBeNull();
+    act(() => view.result.current.pressMicrophone());
+    expect(fake().setMuted).toHaveBeenLastCalledWith(true);
+    expect(fake().retryMicrophone).toHaveBeenCalledOnce();
+  });
+
+  it("stays put away once read, until the person asks for a microphone again", () => {
+    const view = inCallWithout();
+
+    act(() => view.result.current.hideMicProblem());
+    expect(view.result.current.problem).toBeNull();
+    expect(view.result.current.call?.micMissing).toBe(true);
+
+    act(() => view.result.current.pressMicrophone());
+    expect(view.result.current.problem).toMatchObject({ message: "none" });
+  });
+
+  it("lets the shortcut mute beforehand, without a word or an unmuting sound for nobody", () => {
+    const view = inCallWithout();
+
+    act(() => view.result.current.toggleMute());
+    expect(fake().setMuted).toHaveBeenLastCalledWith(true);
+    expect(view.result.current.problem).toBeNull();
+    vi.mocked(playSystemFx).mockClear();
+
+    act(() => view.result.current.pressMicrophone());
+    expect(fake().setMuted).toHaveBeenLastCalledWith(false);
+    expect(playSystemFx).not.toHaveBeenCalled();
+    expect(view.result.current.problem).toMatchObject({ message: "none" });
+  });
+});
+
 describe("VoiceProvider failures", () => {
   it("shapes a client failure into a problem and logs it once", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});

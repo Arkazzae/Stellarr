@@ -19,7 +19,8 @@ import { triggerHaptic } from "@/lib/platform/haptics";
 import { setAndroidCallActive } from "@/lib/voice/androidCallService";
 // `@/ports` re-exports types only, and the idle state is a value that
 // `useSyncExternalStore` needs before any client exists.
-import { IDLE_VOICE_STATE, type VoiceState } from "@/lib/voice/types";
+import { selfSilent } from "@/lib/voice/store";
+import { IDLE_VOICE_STATE, type VoiceError, type VoiceState } from "@/lib/voice/types";
 import type { Sound, SoundboardState, SuppressorDownload } from "@/ports";
 
 import { useAccountContext } from "./AccountProvider";
@@ -97,6 +98,10 @@ export interface VoiceValue {
   /** Repair the call in progress without leaving it, so nobody sees this person go. */
   reconnect: () => void;
   toggleMute: () => void;
+  /** The microphone's button: the mute, or another try while the call has no microphone. */
+  pressMicrophone: () => void;
+  /** Puts away the word that the call has no microphone, until there is news of it. */
+  hideMicProblem: () => void;
   toggleDeafen: () => void;
   toggleCamera: () => void;
   toggleShare: () => void;
@@ -145,6 +150,7 @@ export type VoiceCallValue = Pick<
   | "cameraSupported"
   | "suppressorDownload"
   | "toggleMute"
+  | "pressMicrophone"
   | "toggleDeafen"
   | "toggleCamera"
   | "toggleShare"
@@ -195,6 +201,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   // ref because nothing renders it: it is read back once, when a client appears.
   const pendingJoin = useRef<{ channelId: string; private: boolean } | null>(null);
   const [deafened, setDeafened] = useState(false);
+  // What the person has read about the missing microphone. Another reason, or
+  // the same after they asked for a microphone again, is said anew.
+  const [hiddenMicProblem, setHiddenMicProblem] = useState<VoiceError | null>(null);
   // The opt-in names one concrete stream, so a new stream is opt-in by
   // construction and no state needs syncing from the render phase.
   const [watchedShareKey, setWatchedShareKey] = useState<string | null>(null);
@@ -327,7 +336,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
 
   const lastLoggedError = useRef<string | null>(null);
   useEffect(() => {
-    const error = state.error;
+    const error = state.error ?? state.missingMic;
     if (error === null) {
       lastLoggedError.current = null;
       return;
@@ -336,7 +345,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     if (lastLoggedError.current === key) return;
     lastLoggedError.current = key;
     console.error(`[voice:${error.kind}] ${error.message}`);
-  }, [state.error]);
+  }, [state.error, state.missingMic]);
 
   const sources = useSettled(
     useMemo(() => shareSourcesOf(state, userId), [state, userId]),
@@ -376,6 +385,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     userId,
     shareKeys: sources.map((source) => source.key),
     arrivals: preferences.joinLeaveSound,
+    pushToTalk,
   });
 
   const room = presentation?.id === state.channelId ? presentation : null;
@@ -457,8 +467,28 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     const muted = !client.getSnapshot().muted;
     client.setMuted(muted);
     triggerHaptic("selection");
-    playSystemFx(muted ? "mute" : "unmute");
+    // Without a microphone nobody hears this side yet; the sound comes with it.
+    if (muted || client.getSnapshot().missingMic === null) playSystemFx(muted ? "mute" : "unmute");
+    setHiddenMicProblem(null);
   }, [holder]);
+
+  const pressMicrophone = useCallback(() => {
+    const client = holder.getClient();
+    if (client === null) return;
+    const { muted, missingMic } = client.getSnapshot();
+    if (muted || missingMic === null) {
+      toggleMute();
+      return;
+    }
+    triggerHaptic("selection");
+    setHiddenMicProblem(null);
+    void client.retryMicrophone().catch(() => {});
+  }, [holder, toggleMute]);
+
+  const hideMicProblem = useCallback(
+    () => setHiddenMicProblem(holder.getState().missingMic),
+    [holder],
+  );
 
   const toggleDeafen = useCallback(() => {
     const next = !deafened;
@@ -548,9 +578,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     title: roomName,
     subtitle:
       room?.privateCall === true ? t("voice.mediaSessionPrivate") : t("voice.mediaSessionChannel"),
-    muted: state.muted,
+    muted: selfSilent(state),
     cameraActive: state.localCamera !== null,
-    onToggleMute: toggleMute,
+    onToggleMute: pressMicrophone,
     onHangup: hangUp,
   });
 
@@ -583,7 +613,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       sources,
     ],
   );
-  const problem = useMemo(() => voiceProblemForUi(state.error, t), [state.error, t]);
+  // That the call has no microphone is said after anything else that failed,
+  // and not to somebody who muted themselves or has read it.
+  const missingMic =
+    state.muted || state.missingMic === hiddenMicProblem ? null : state.missingMic;
+  const shownError = state.error ?? missingMic;
+  const problem = useMemo(() => voiceProblemForUi(shownError, t), [shownError, t]);
   const call = useSettled(view.call, sameCall);
   const others = useSettled(
     useMemo(
@@ -627,6 +662,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       leave,
       reconnect,
       toggleMute,
+      pressMicrophone,
+      hideMicProblem,
       toggleDeafen,
       toggleCamera,
       toggleShare,
@@ -651,6 +688,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       leave,
       reconnect,
       toggleMute,
+      pressMicrophone,
+      hideMicProblem,
       toggleDeafen,
       toggleCamera,
       toggleShare,
@@ -675,6 +714,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       cameraSupported: state.cameraSupported,
       suppressorDownload: state.suppressorDownload,
       toggleMute,
+      pressMicrophone,
       toggleDeafen,
       toggleCamera,
       toggleShare,
@@ -689,6 +729,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       state.cameraSupported,
       state.suppressorDownload,
       toggleMute,
+      pressMicrophone,
       toggleDeafen,
       toggleCamera,
       toggleShare,

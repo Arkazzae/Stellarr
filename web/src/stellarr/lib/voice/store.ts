@@ -57,6 +57,11 @@ export class VoiceStateStore {
   }
 }
 
+/** Whether nobody hears this side: it is muted, or the call has no microphone of its. */
+export function selfSilent(state: Pick<VoiceState, "muted" | "missingMic">): boolean {
+  return state.muted || state.missingMic !== null;
+}
+
 function sameOptional<T>(a: T | null, b: T | null, same: (x: T, y: T) => boolean): boolean {
   return a === b || (a !== null && b !== null && same(a, b));
 }
@@ -78,6 +83,8 @@ function isSameState(a: VoiceState, b: VoiceState): boolean {
     a.talking === b.talking &&
     a.error?.kind === b.error?.kind &&
     a.error?.message === b.error?.message &&
+    a.missingMic?.kind === b.missingMic?.kind &&
+    a.missingMic?.message === b.missingMic?.message &&
     a.screenSharePending === b.screenSharePending &&
     a.cameraPending === b.cameraPending &&
     a.cameraSupported === b.cameraSupported &&

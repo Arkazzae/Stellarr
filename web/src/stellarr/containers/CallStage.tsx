@@ -147,6 +147,7 @@ export function CallStage({ fullscreenTarget }: CallStageProps) {
         <ActivityDevPreview key={"preview-" + joinedChannelId} channel={joinedChannelId} muted={voice.state.muted} cameraOn={voice.call?.cameraOn} />}
       <VoiceControlBar
         muted={voice.state.muted}
+        micMissing={voice.call?.micMissing}
         talkKey={bindings[TALK_ACTION]}
         talking={voice.state.talking}
         deafened={voice.call?.deafened ?? false}
@@ -165,7 +166,7 @@ export function CallStage({ fullscreenTarget }: CallStageProps) {
         // While an activity has the stage, full screen is the activity's: the
         // room around it would leave its panel, which is drawn outside the room.
         fullscreenTarget={onStage ? () => activityPanelOf("voice") : fullscreenTarget}
-        onToggleMute={voice.toggleMute}
+        onToggleMute={voice.pressMicrophone}
         onToggleDeafen={voice.toggleDeafen}
         onToggleCamera={voice.toggleCamera}
         onSelectMicrophone={openDeviceSettings}

@@ -75,7 +75,7 @@ Push to talk stays inside the client. `VoiceClient.setTalking(held, cut?)` repor
 ```
 
 - **Envelope validation:** Clients omit `fromUserId` (populated from session); omitting `toUserId` broadcasts to the room (`≤ 128 KiB` limit).
-- **Seat vs. room state:** The hub copies `muted` and stream presence (`sharing`, `camera`) into room occupancy (`VoiceParticipantChanged`), visible outside the call as well. `watching` stays inside relayed room signals only.
+- **Seat vs. room state:** The hub copies `muted` and stream presence (`sharing`, `camera`) into room occupancy (`VoiceParticipantChanged`), visible outside the call as well. `watching` stays inside relayed room signals only. A side whose microphone does not open keeps its seat and reports `muted: true` until one does.
 - **1:1 E2EE noise guard:** Unencrypted 1:1 receivers keep remote tracks muted until the peer's `state` signal arrives, automatically upgrading to SFrame decryption if `encrypted: true` is announced ([End-to-end encrypted calls](./stellarr-media.md#end-to-end-encrypted-calls)).
 
 > [!NOTE]

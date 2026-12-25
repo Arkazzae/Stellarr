@@ -33,6 +33,7 @@ export function rtcIncompatibility(
   });
 }
 
+/** Why no microphone opened. A call never ends for it, nor fails to begin. */
 export function micError(t: Translator, cause: unknown): VoiceError {
   if (cause instanceof MicCaptureError) {
     const kind =
@@ -41,10 +42,17 @@ export function micError(t: Translator, cause: unknown): VoiceError {
         : cause.kind === "unsupported"
           ? "unsupported"
           : "mic-unavailable";
-    return { kind, message: cause.message };
+    return { kind, message: cause.message, recoverable: true };
   }
-  return { kind: "mic-unavailable", message: t("voiceClient.micMissing") };
+  return { kind: "mic-unavailable", message: t("voiceClient.micMissing"), recoverable: true };
 }
+
+/** The microphone has not opened yet: the browser may still be asking the person. */
+export const micLateError = (t: Translator): VoiceError => ({
+  kind: "mic-unavailable",
+  message: t("voiceClient.micLate"),
+  recoverable: true,
+});
 
 /** Expired credentials and an unreachable server call for different retries. */
 export function iceConfigError(t: Translator, cause: unknown): VoiceError {

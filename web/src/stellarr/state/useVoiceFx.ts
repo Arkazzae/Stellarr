@@ -9,6 +9,7 @@ interface FxSnapshot {
   channelId: VoiceState["channelId"];
   peerIds: ReadonlySet<string>;
   shareKeys: ReadonlySet<string>;
+  micMissing: boolean;
 }
 
 interface VoiceFxInput {
@@ -19,6 +20,8 @@ interface VoiceFxInput {
   shareKeys: readonly string[];
   /** The "join and leave sounds" preference. */
   arrivals: boolean;
+  /** The talk key decides when this side is heard. */
+  pushToTalk: boolean;
 }
 
 /**
@@ -32,11 +35,22 @@ interface VoiceFxInput {
  * the clip as the person joins, so by the time the media layer confirms the
  * arrival the soundboard already knows whose it was.
  *
+ * A microphone that turns up in a call that had none sounds as an unmute does:
+ * from then on this side is heard, though nobody pressed anything.
+ *
  * Someone who turned arrivals off hears neither, their own included. A share
  * has sounds of its own, which that preference does not touch.
  */
-export function useVoiceFx({ soundboard, state, userId, shareKeys: keys, arrivals }: VoiceFxInput) {
-  const { connection, channelId } = state;
+export function useVoiceFx({
+  soundboard,
+  state,
+  userId,
+  shareKeys: keys,
+  arrivals,
+  pushToTalk,
+}: VoiceFxInput) {
+  const { connection, channelId, muted } = state;
+  const micMissing = state.missingMic !== null;
 
   // Speaking levels replace `state.peers` many times a second; keying on the
   // ids keeps the effect asleep until membership actually changes.
@@ -55,11 +69,11 @@ export function useVoiceFx({ soundboard, state, userId, shareKeys: keys, arrival
     [shareKeysKey],
   );
 
-  const previous = useRef<FxSnapshot>({ connection, channelId, peerIds, shareKeys });
+  const previous = useRef<FxSnapshot>({ connection, channelId, peerIds, shareKeys, micMissing });
 
   useEffect(() => {
     const before = previous.current;
-    previous.current = { connection, channelId, peerIds, shareKeys };
+    previous.current = { connection, channelId, peerIds, shareKeys, micMissing };
 
     // Asking consumes the answer, so each arrival is asked about exactly once.
     const hadOwnClip = (id: string | null): boolean =>
@@ -82,6 +96,7 @@ export function useVoiceFx({ soundboard, state, userId, shareKeys: keys, arrival
       const departed = [...before.peerIds].some((id) => !peerIds.has(id));
       if (unannounced.length > 0 && arrivals) playSystemFx("join");
       if (departed && arrivals) playSystemFx("leave");
+      if (before.micMissing && !micMissing && !muted && !pushToTalk) playSystemFx("unmute");
     }
 
     // One sound per change, however many screens it brings or takes.
@@ -89,5 +104,5 @@ export function useVoiceFx({ soundboard, state, userId, shareKeys: keys, arrival
     const ended = [...before.shareKeys].some((key) => !shareKeys.has(key));
     if (started) playSystemFx("stream");
     else if (ended && !left && channelId !== null) playSystemFx("leave");
-  }, [soundboard, arrivals, connection, channelId, peerIds, shareKeys, userId]);
+  }, [soundboard, arrivals, pushToTalk, connection, channelId, peerIds, shareKeys, micMissing, muted, userId]);
 }

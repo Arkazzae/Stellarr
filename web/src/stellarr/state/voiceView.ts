@@ -76,6 +76,7 @@ export function sameCall(a: CallVM | null, b: CallVM | null): boolean {
     a.encrypted === b.encrypted &&
     a.startedAt === b.startedAt &&
     a.muted === b.muted &&
+    a.micMissing === b.micMissing &&
     a.deafened === b.deafened &&
     a.cameraOn === b.cameraOn &&
     a.cameraPending === b.cameraPending &&
@@ -226,6 +227,7 @@ function deriveCall(input: VoiceViewInput, privateCall: boolean): CallVM | null 
     ...(state.encrypted ? { encrypted: true } : {}),
     startedAt,
     muted: state.muted,
+    ...(state.missingMic !== null && !state.muted ? { micMissing: true } : {}),
     deafened: input.deafened,
     cameraOn: state.localCamera !== null,
     cameraPending: state.cameraPending,

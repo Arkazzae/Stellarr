@@ -8,7 +8,7 @@ import {
   worstSample,
   type MediaCounters,
 } from "./stats";
-import type { VoiceStateStore } from "../store";
+import { selfSilent, type VoiceStateStore } from "../store";
 import { iceRefreshFailedError, iceRefreshPartialError } from "./webrtcErrors";
 import type { Link, MediaFlow } from "./webrtcPeer";
 import type { CallTopology, LinkReading } from "./webrtcTopology";
@@ -125,7 +125,7 @@ export class CallHealth {
     const round = await this.env.topology().sample();
     if (this.env.activeSession() !== session) return false;
     const { store } = this.env;
-    round.settle(store.getSnapshot().muted);
+    round.settle(selfSilent(store.getSnapshot()));
     const { media } = store.getSnapshot().transport;
     return media === "connected" || media === "ready";
   }
@@ -155,7 +155,7 @@ export class CallHealth {
       totals.packetsReceived += media.packetsReceived;
     }
 
-    round.settle(store.getSnapshot().muted);
+    round.settle(selfSilent(store.getSnapshot()));
     // Beside the snapshot: they move with every packet and nothing draws them.
     store.setCounters(totals);
     await this.publishDiagnostics(round.readings, signalingRttMs);
