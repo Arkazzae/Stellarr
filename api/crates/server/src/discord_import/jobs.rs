@@ -14,8 +14,10 @@ use super::{
     plan::{self, History, Options},
 };
 use crate::database::DbError;
+use crate::instance::servers::Server;
 use crate::instance::starter::Starter;
 use crate::permissions::ownership;
+use crate::servers::listing;
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 
@@ -465,9 +467,9 @@ async fn run(
     plan::select(current, &job.options)?;
     let report = report_json(writer.tally(server).await.map_err(storage_error)?)?;
 
-    state
+    let opened = state
         .database()
-        .write(move |tx| -> Result<(), DbError> {
+        .write(move |tx| -> Result<Option<Server>, DbError> {
             let owner_role = tx.query_row(
                 "SELECT \"Id\" FROM \"ServerRoles\" WHERE \"ServerId\" = ?1 AND \"IsOwner\" = 1",
                 [server],
@@ -487,10 +489,14 @@ async fn run(
              WHERE \"ImportId\" = ?1",
                 params![id, report],
             )?;
-            Ok(())
+            Ok(Server::find(tx, server)?)
         })
         .await
-        .map_err(storage_error)
+        .map_err(storage_error)?;
+    if let Some(opened) = opened {
+        listing::shown(state.events(), vec![actor], server, &opened.dto());
+    }
+    Ok(())
 }
 
 async fn copy_history(

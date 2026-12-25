@@ -193,7 +193,7 @@ pub async fn join(
     };
     let done = join::joined(taken.entry, &state)?;
     let server = taken.server;
-    join::publish(&state, caller.user, server.id, done).await;
+    join::publish(&state, caller.user, &server, done).await;
     Ok(json_response(
         StatusCode::OK,
         &Joined {

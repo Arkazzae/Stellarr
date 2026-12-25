@@ -20,6 +20,7 @@ use crate::permissions::audit::{self, AuditEvent};
 use crate::permissions::authorization::{Scope, allows};
 use crate::permissions::membership::ActiveServer;
 use crate::permissions::privileges::MANAGE_SERVER;
+use crate::servers::listing;
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 
@@ -100,7 +101,7 @@ pub async fn upload(
     let sentence = state.messages().get(MessageKey::AuditServerIconChanged, &[])?;
     let written = state
         .database()
-        .write(move |tx| -> Result<(Option<String>, ServerDto), DbError> {
+        .write(move |tx| -> Result<(Option<String>, (ServerDto, Vec<Id>)), DbError> {
             attachment.insert(tx)?;
             let (previous, name): (Option<String>, String) = tx.query_row(
                 "SELECT \"IconUrl\", \"Name\" FROM \"Servers\" WHERE \"Id\" = ?1",
@@ -124,15 +125,17 @@ pub async fn upload(
                     changes: Vec::new(),
                 },
             )?;
-            Ok((previous, server_dto(tx, server)?))
+            let listed = listing::members(tx, server)?;
+            Ok((previous, (server_dto(tx, server)?, listed)))
         })
         .await;
-    let (previous, dto) = stored_or_rollback(&state, vec![key], written.map_err(ApiError::from)).await?;
+    let (previous, (dto, listed)) = stored_or_rollback(&state, vec![key], written.map_err(ApiError::from)).await?;
     drop(lease);
     retire_if_unreferenced(&state, previous, None).await;
     state
         .events()
         .publish(Event::new(Audience::Server(server), "ServerUpdated", &dto));
+    listing::shown(state.events(), listed, server, &dto);
     Ok(created(url.clone(), &IconDto { icon_url: Some(url) }))
 }
 
@@ -146,9 +149,9 @@ pub async fn remove(
         return Err(ApiError::forbidden());
     }
     let sentence = state.messages().get(MessageKey::AuditServerIconRemoved, &[])?;
-    let (previous, dto) = state
+    let (previous, dto, listed) = state
         .database()
-        .write(move |tx| -> Result<(Option<String>, ServerDto), DbError> {
+        .write(move |tx| -> Result<(Option<String>, ServerDto, Vec<Id>), DbError> {
             let (previous, name): (Option<String>, String) = tx.query_row(
                 "SELECT \"IconUrl\", \"Name\" FROM \"Servers\" WHERE \"Id\" = ?1",
                 [server],
@@ -158,7 +161,9 @@ pub async fn remove(
                 "UPDATE \"Servers\" SET \"IconUrl\" = NULL WHERE \"Id\" = ?1",
                 [server],
             )?;
+            let mut listed = Vec::new();
             if previous.is_some() {
+                listed = listing::members(tx, server)?;
                 audit::record(
                     tx,
                     server,
@@ -173,13 +178,14 @@ pub async fn remove(
                     },
                 )?;
             }
-            Ok((previous, server_dto(tx, server)?))
+            Ok((previous, server_dto(tx, server)?, listed))
         })
         .await?;
     retire_if_unreferenced(&state, previous, None).await;
     state
         .events()
         .publish(Event::new(Audience::Server(server), "ServerUpdated", &dto));
+    listing::shown(state.events(), listed, server, &dto);
     Ok(json_response(StatusCode::OK, &IconDto { icon_url: None }))
 }
 

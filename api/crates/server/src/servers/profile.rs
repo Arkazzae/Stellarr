@@ -15,7 +15,8 @@ use crate::permissions::authorization::{self, Scope};
 use crate::permissions::membership::ActiveServer;
 use crate::permissions::privileges::MANAGE_SERVER;
 use crate::state::AppState;
-use super::Object;
+use crate::values::Id;
+use super::{Object, listing};
 
 const MAX_NAME_LENGTH: usize = 80;
 const MAX_DESCRIPTION_LENGTH: usize = 280;
@@ -92,7 +93,7 @@ pub async fn update(
         .database()
         .write({
             let state = state.clone();
-            move |tx| -> Result<Option<Server>, DbError> {
+            move |tx| -> Result<Option<(Server, Vec<Id>)>, DbError> {
                 let messages = state.messages();
                 // Read again where nothing can change it: the person may have
                 // lost the permission, or the server may be gone.
@@ -160,11 +161,17 @@ pub async fn update(
                         },
                     )?;
                 }
-                Ok(Server::find(tx, server)?)
+                // The list of servers shows the name and the picture alone.
+                let listed = if before.name == new_name {
+                    Vec::new()
+                } else {
+                    listing::members(tx, server)?
+                };
+                Ok(Server::find(tx, server)?.map(|updated| (updated, listed)))
             }
         })
         .await?;
-    let Some(updated) = updated else {
+    let Some((updated, listed)) = updated else {
         return Err(ApiError::forbidden());
     };
     let dto: ServerDto = updated.dto();
@@ -173,5 +180,6 @@ pub async fn update(
         "ServerUpdated",
         &dto,
     ));
+    listing::shown(state.events(), listed, server, &dto);
     Ok(crate::http::json_response(axum::http::StatusCode::OK, &dto))
 }

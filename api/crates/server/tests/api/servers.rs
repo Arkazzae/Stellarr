@@ -407,9 +407,10 @@ async fn a_new_server_greets_its_owner_in_its_first_channel_and_says_so_to_its_a
         .unwrap();
     assert_eq!(welcome, ("**Maya** has joined the server. Say hello!".to_string(), true));
     let events = &server.events()[before..];
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["name"], "MessageCreated");
-    assert_eq!(events[0]["audience"]["server"], id);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["name"], "ServerListChanged");
+    assert_eq!(events[1]["name"], "MessageCreated");
+    assert_eq!(events[1]["audience"]["server"], id);
 }
 
 #[tokio::test]
@@ -1293,10 +1294,11 @@ async fn the_profile_changes_name_description_and_visibility_and_each_change_is_
     assert_eq!(dto["description"], "Evenings");
     assert_eq!(dto["isPublic"], true);
     let events = &server.events()[before..];
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), 2);
     assert_eq!(events[0]["name"], "ServerUpdated");
     assert_eq!(events[0]["audience"]["server"], id);
     assert_eq!(events[0]["payload"], dto);
+    assert_eq!(events[1]["name"], "ServerListChanged");
     let connection = server.database();
     let mut statement = connection
         .prepare("SELECT \"Action\", \"Summary\", \"TargetType\", \"TargetName\", \"ChangesJson\" FROM \"ServerAuditEntries\" WHERE \"ServerId\" = ?1 ORDER BY \"CreatedAt\"")
@@ -1849,8 +1851,62 @@ async fn only_the_owner_may_delete_the_server_and_it_goes_with_everything_it_hol
     }
     assert_eq!(count_of(&server, "SELECT count(*) FROM \"Channels\" WHERE \"ServerId\" = ?1", &id), 0);
     assert_eq!(count(&server, "SELECT count(*) FROM \"Users\" WHERE \"Username\" = 'ada'"), 1);
-    assert!(server.events()[before..].is_empty());
+    // The two who were on it are told, and not the one who was only invited.
+    let events = &server.events()[before..];
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_list_changed(&events[0], &id, &Value::Null, &[&maya, &ada]);
     assert_eq!(delete(&maya.client, "/api/admin/server", Some(&id)).await.status, 403, "she is no longer a member");
+}
+
+/// The event says that the server stands like this in the lists of these
+/// people, and is for nobody else.
+fn assert_list_changed(event: &Value, id: &str, dto: &Value, people: &[&Person]) {
+    assert_eq!(event["name"], "ServerListChanged");
+    assert_eq!(event["payload"], json!({ "serverId": id, "server": dto }));
+    let users = event["audience"]["users"].as_array().unwrap();
+    let mut told: Vec<&str> = users.iter().map(|user| user.as_str().unwrap()).collect();
+    let mut expected: Vec<&str> = people.iter().map(|person| person.id.as_str()).collect();
+    told.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(told, expected);
+}
+
+#[tokio::test]
+async fn everybody_hears_what_changes_in_their_own_list_of_servers() {
+    let server = Server::start().await;
+    server.found("owner").await;
+    let maya = server.register("maya").await;
+    let ada = server.register("ada").await;
+    let named = |name: &str| events_named(&server, name);
+
+    let made = post(&maya.client, "/api/servers", None, Some(&json!({ "name": "Crew" }))).await;
+    let dto = made.json::<Value>();
+    let id = dto["id"].as_str().unwrap().to_string();
+    let told = named("ServerListChanged");
+    assert_eq!(told.len(), 1);
+    assert_list_changed(&told[0], &id, &dto, &[&maya]);
+
+    let invite = make_invite(&maya.client, &id, json!({})).await;
+    let path = format!("/api/invites/{}/join", invite.1);
+    for _ in 0..2 {
+        assert_eq!(post(&ada.client, &path, None, None).await.status, 200);
+    }
+    let told = named("ServerListChanged");
+    assert_eq!(told.len(), 2, "she joins once");
+    assert_list_changed(&told[1], &id, &dto, &[&ada]);
+
+    // The list has no room for a description, so only a new name is told.
+    let change = async |body: Value| {
+        let answer = patch(&maya.client, "/api/admin/server", Some(&id), &body).await;
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        answer.json::<Value>()
+    };
+    change(json!({ "description": "Evenings", "isPublic": true })).await;
+    assert_eq!(named("ServerListChanged").len(), 2);
+    let dto = change(json!({ "name": "Crew 2" })).await;
+    let told = named("ServerListChanged");
+    assert_eq!(told.len(), 3);
+    assert_list_changed(&told[2], &id, &dto, &[&maya, &ada]);
 }
 
 #[tokio::test]

@@ -4,10 +4,11 @@
 use axum::http::StatusCode;
 use stellarr_messages::{MessageKey, Messages};
 
-use super::announce;
+use super::{announce, listing};
 use crate::database::DbError;
 use crate::http::{ApiError, Problem};
 use crate::instance::admission::{self, Admission};
+use crate::instance::servers::Server;
 use crate::instance::users::User;
 use crate::instance::welcome::Welcome;
 use crate::state::AppState;
@@ -55,6 +56,7 @@ pub fn enter(
 
 /// What a join left to announce.
 pub struct Done {
+    pub added: bool,
     pub welcome: Option<Welcome>,
     pub cleared: usize,
 }
@@ -63,8 +65,14 @@ pub struct Done {
 pub fn joined(entry: Entry, state: &AppState) -> Result<Done, ApiError> {
     match entry {
         Entry::Joined {
-            welcome, cleared, ..
-        } => Ok(Done { welcome, cleared }),
+            added,
+            welcome,
+            cleared,
+        } => Ok(Done {
+            added,
+            welcome,
+            cleared,
+        }),
         Entry::Banned => Err(ApiError::forbidden()),
         Entry::NoMemberRole => Err(Problem::new(StatusCode::SERVICE_UNAVAILABLE)
             .title(state.messages().get(MessageKey::ServerHasNoMemberRole, &[])?)
@@ -73,9 +81,12 @@ pub fn joined(entry: Entry, state: &AppState) -> Result<Done, ApiError> {
 }
 
 /// Tells the hub what the join changed, once it has been committed.
-pub async fn publish(state: &AppState, user: Id, server: Id, done: Done) {
+pub async fn publish(state: &AppState, user: Id, server: &Server, done: Done) {
+    if done.added {
+        listing::shown(state.events(), vec![user], server.id, &server.dto());
+    }
     announce::welcomed(state, done.welcome).await;
     if done.cleared > 0 {
-        crate::inbox::announce_invitations_changed(state.events(), user, server);
+        crate::inbox::announce_invitations_changed(state.events(), user, server.id);
     }
 }

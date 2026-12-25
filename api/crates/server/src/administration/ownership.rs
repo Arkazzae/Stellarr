@@ -15,7 +15,7 @@ use crate::permissions::membership::{self, ActiveServer};
 use crate::permissions::ownership;
 use crate::permissions::roles::Member;
 use crate::permissions::access_changed::{self, ViewChange};
-use crate::servers::Object;
+use crate::servers::{Object, listing};
 use crate::state::AppState;
 use crate::values::Id;
 
@@ -120,7 +120,7 @@ pub async fn delete(
         .database()
         .write({
             let state = state.clone();
-            move |tx| -> Result<Result<Vec<Id>, ApiError>, DbError> {
+            move |tx| -> Result<Result<(Vec<Id>, Vec<Id>), ApiError>, DbError> {
                 let owns: bool = tx
                     .query_row(
                         "SELECT r.\"IsOwner\" FROM \"ServerMembers\" m JOIN \"ServerRoles\" r ON r.\"Id\" = m.\"RoleId\"
@@ -140,17 +140,20 @@ pub async fn delete(
                         .map_err(|e| DbError::Task(e.to_string()))?;
                     return Ok(Err(Problem::new(StatusCode::CONFLICT).title(title).into()));
                 }
-                // The voice rooms the server has, read before they go with it.
+                // The voice rooms and the people it has, read before they go
+                // with it.
                 let rooms = crate::voice::voice_channels_of(tx, server)?;
+                let people = listing::members(tx, server)?;
                 if ownership::delete_server(tx, server)? {
-                    Ok(Ok(rooms))
+                    Ok(Ok((rooms, people)))
                 } else {
                     Ok(Err(ApiError::not_found()))
                 }
             }
         })
         .await?;
-    let rooms = outcome?;
+    let (rooms, people) = outcome?;
+    listing::gone(state.events(), people, server);
     // Whoever sat in one of its voice rooms is taken out of it.
     crate::voice::unseat(&state, server, Some(rooms))
         .await
