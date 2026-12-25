@@ -66,6 +66,8 @@ export const POSTS = "messages.send";
 export const MENTIONS = "mentions.respond";
 /** The permission to read a channel's recent messages while it answers a call there. */
 export const READS = "history.read";
+/** The permission to answer members in a private conversation, which each of them opens. It takes no channel. */
+export const DIRECT = "direct.respond";
 
 /** An admitted bot as its current revision describes it. */
 export interface BotApp {
@@ -84,7 +86,7 @@ export interface BotApp {
    * is enabled again.
    */
   enabled: boolean;
-  /** What the bot asks for: of `ANSWERS`, `MENTIONS`, `READS` and `POSTS`, at least one that lets it do something. */
+  /** What the bot asks for: of `ANSWERS`, `MENTIONS`, `READS`, `DIRECT` and `POSTS`, at least one that lets it do something. */
   permissions: string[];
   commands: ManifestCommand[];
 }

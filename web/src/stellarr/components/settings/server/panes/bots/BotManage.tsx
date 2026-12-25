@@ -11,13 +11,13 @@ import { ChannelPicker } from "./ChannelPicker";
 import {
   CallPermissions,
   PartyLine,
-  STATE_EXPLANATION,
   canBeCalled,
   connection,
   describeChange,
   hasCallPermissions,
   isolate,
   sameParty,
+  stateExplanation,
 } from "./botText";
 
 type Installed = BotEntry & { installation: NonNullable<BotEntry["installation"]> };
@@ -91,7 +91,7 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
     <>
       <SettingsSection title={isolate(app.name)} bodyClassName="sec-list ss-list">
         <p className="acc-security-item acc-security-empty" role="status">
-          {t(STATE_EXPLANATION[installation.state])}
+          {t(stateExplanation(installation))}
         </p>
         {app.enabled ? null : (
           <p className="acc-security-item acc-security-empty" role="status">

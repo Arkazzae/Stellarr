@@ -1,5 +1,5 @@
 import type { MessageKey, Translator } from "@/i18n";
-import { ANSWERS, MENTIONS, POSTS, READS } from "@/ports";
+import { ANSWERS, DIRECT, MENTIONS, POSTS, READS } from "@/ports";
 import type { BotApp, BotChange, BotChangeWhat, BotInstallation, ManifestCommand, BotInstallationState, ManifestOptionType, BotParty } from "@/ports";
 
 /**
@@ -17,12 +17,20 @@ export function sameParty(a: BotParty, b: BotParty): boolean {
 }
 
 /** What each state of an installation means for the owner, and what they can do about it. */
-export const STATE_EXPLANATION: Readonly<Record<BotInstallationState, MessageKey>> = {
+const STATE_EXPLANATION: Readonly<Record<BotInstallationState, MessageKey>> = {
   active: "srv.bots.explain.active",
   "needs-channel": "srv.bots.explain.needsChannel",
   "awaiting-revision": "srv.bots.explain.awaitingRevision",
   "awaiting-operator": "srv.bots.explain.awaitingOperator",
 };
+
+/** The state in a sentence. A bot that answers in private works without a channel, and then there is none to speak of. */
+export function stateExplanation({ state, permissions, channelIds, messageChannelIds }: BotInstallation): MessageKey {
+  const channels = channelIds.length + messageChannelIds.length;
+  return state === "active" && channels === 0 && permissions.includes(DIRECT)
+    ? "srv.bots.explain.activeDirect"
+    : STATE_EXPLANATION[state];
+}
 
 /** The state of an installation in a word or two, for the list. */
 export const STATE_LABEL: Readonly<Record<BotInstallationState, MessageKey>> = {
@@ -68,7 +76,7 @@ const CHANGE: Readonly<Record<Exclude<BotChangeWhat, "description">, MessageKey>
   other: "srv.bots.change.other",
 };
 
-/** Whether members can call it, whichever way: what the first list of channels is for. */
+/** Whether members can call it in a channel, whichever way: what the first list of channels is for. */
 export function canBeCalled(permissions: readonly string[]): boolean {
   return permissions.includes(ANSWERS) || permissions.includes(MENTIONS);
 }
@@ -77,6 +85,7 @@ export function canBeCalled(permissions: readonly string[]): boolean {
 const CALL_PERMISSION: Readonly<Record<string, MessageKey>> = {
   [MENTIONS]: "srv.bots.permission.mentions",
   [READS]: "srv.bots.permission.history",
+  [DIRECT]: "srv.bots.permission.direct",
 };
 
 /** Whether there is anything for `CallPermissions` to name. */

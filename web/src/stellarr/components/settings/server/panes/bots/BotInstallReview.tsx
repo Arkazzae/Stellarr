@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 
 import { Button } from "@stellarr/ui";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { ANSWERS, MENTIONS, POSTS, READS, type BotApp, type BotChannels } from "@/ports";
+import { ANSWERS, DIRECT, MENTIONS, POSTS, READS, type BotApp, type BotChannels } from "@/ports";
 import { useLanguage } from "@/state/hooks";
 
 import { ChannelPicker } from "./ChannelPicker";
@@ -32,7 +32,7 @@ export interface BotInstallReviewProps {
   /** The server's text channels. */
   channels: readonly { id: string; name: string }[];
   busy: boolean;
-  /** Installs for these channels, at least one of either kind. */
+  /** Installs for these channels: at least one of either kind, or none for a bot that answers in private. */
   onInstall: (channels: BotChannels) => void;
   onCancel: () => void;
 }
@@ -42,7 +42,7 @@ export interface BotInstallReviewProps {
  * it, what a member's command or message to it sends to whoever runs it, who
  * sees the reply, what it means that the bot may post of its own accord, and
  * which channels it may do each in. The channels start unchosen and at least
- * one is needed.
+ * one is needed, unless the bot answers in private, which takes none.
  */
 export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: BotInstallReviewProps) {
   const { t } = useLanguage();
@@ -52,18 +52,22 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
   const mentions = app.permissions.includes(MENTIONS);
   const reads = app.permissions.includes(READS);
   const called = canBeCalled(app.permissions);
+  const direct = app.permissions.includes(DIRECT);
   const posts = app.permissions.includes(POSTS);
   const none = answering.size + posting.size === 0;
   const chosen = (selected: ReadonlySet<string>) =>
     channels.filter((channel) => selected.has(channel.id)).map((channel) => channel.id);
   const same = sameParty(app.author, app.operator);
-  // It closes the last list of channels, whichever that is. With two lists the
-  // first is out of sight by then, so it says how many were chosen in each.
+  // It closes the last list of channels, whichever that is, and what is said
+  // of calls when there is no list. With two lists the first is out of sight by
+  // then, so it says how many were chosen in each.
   const foot = (
     <div className="sec-row ss-foot">
       <span className="ss-foot-note">
         {none
-          ? t("srv.bots.review.needsChannel")
+          ? called || posts
+            ? t(direct ? "srv.bots.review.onlyPrivate" : "srv.bots.review.needsChannel")
+            : null
           : called && posts
             ? t("srv.bots.review.chosen", { commands: chosen(answering).length, messages: chosen(posting).length })
             : null}
@@ -76,7 +80,7 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
           type="button"
           variant="secondary"
           size="sm"
-          disabled={busy || none}
+          disabled={busy || (none && !direct)}
           onClick={() =>
             onInstall({
               ...(called ? { channelIds: chosen(answering) } : {}),
@@ -142,12 +146,16 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
           {mentions ? (
             <p className="set-note">{t("srv.bots.review.callsSends", { operator: isolate(app.operator.name) })}</p>
           ) : null}
-          <p className="set-note">
-            {reads
-              ? t("srv.bots.review.callsHistory", { operator: isolate(app.operator.name) })
-              : t("srv.bots.review.callsOnly")}
-          </p>
+          {reads ? (
+            <p className="set-note">{t("srv.bots.review.callsHistory", { operator: isolate(app.operator.name) })}</p>
+          ) : mentions ? (
+            <p className="set-note">{t("srv.bots.review.callsOnly")}</p>
+          ) : null}
           {mentions ? <p className="set-note">{t("srv.bots.review.callsReply")}</p> : null}
+          {direct ? (
+            <p className="set-note">{t("srv.bots.review.direct", { operator: isolate(app.operator.name) })}</p>
+          ) : null}
+          {called || posts ? null : foot}
         </SettingsSection>
       ) : null}
 
