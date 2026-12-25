@@ -149,7 +149,7 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
             })}
           </p>
           <p className="set-note">{t("srv.bots.revision.differences")}</p>
-          <ul className="set-note" aria-label={t("srv.bots.revision.differencesLabel")}>
+          <ul className="set-note ss-points" aria-label={t("srv.bots.revision.differencesLabel")}>
             {pending.difference.changes.map((change, index) => (
               <li key={index}>{describeChange(t, change)}</li>
             ))}

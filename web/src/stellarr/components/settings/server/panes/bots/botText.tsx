@@ -117,7 +117,7 @@ export function CommandList({ commands, t }: { commands: readonly ManifestComman
           </b>{" "}
           <bdi>{command.description}</bdi>
           {command.options.length === 0 ? null : (
-            <ul>
+            <ul className="ss-options">
               {command.options.map((option) => (
                 <li key={option.name}>
                   <bdi>{option.name}</bdi>{" "}

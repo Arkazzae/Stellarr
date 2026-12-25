@@ -236,6 +236,10 @@ describe("the bots pane: the install review", () => {
     await user.click(within(answers).getByRole("checkbox", { name: "#games" }));
     expect(within(posts).getByRole("checkbox", { name: "#games" })).not.toBeChecked();
     await user.click(within(posts).getByRole("checkbox", { name: "#general" }));
+    // The first list is out of sight beside the button, so the count of both is there.
+    await user.click(within(posts).getByRole("checkbox", { name: "#games" }));
+    expect(screen.getByText(t("srv.bots.review.chosen", { commands: 1, messages: 2 }))).toBeVisible();
+    await user.click(within(posts).getByRole("checkbox", { name: "#games" }));
     await user.click(screen.getByRole("button", { name: t("srv.bots.install") }));
 
     expect(p.onInstall).toHaveBeenCalledExactlyOnceWith("a-dice", {

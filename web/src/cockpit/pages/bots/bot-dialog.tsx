@@ -143,7 +143,7 @@ function ManifestFacts({ manifest, previous }: { manifest: BotManifest; previous
       <section className="space-y-2 text-sm">
         <h3 className="font-medium">{t("bots.permissions")}</h3>
         {manifest.permissions.length > 0 ? (
-          <ul className="space-y-1">
+          <ul className="space-y-2">
             {manifest.permissions.map((name) => {
               const { label, more } = permissionLabel(name);
               return (
