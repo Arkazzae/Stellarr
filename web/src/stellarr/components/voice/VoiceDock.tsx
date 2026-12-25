@@ -164,6 +164,7 @@ function DockControls({
     onOpenChange: (open: boolean) => setPanel(open ? id : null),
   });
 
+  const silent = call.muted || call.micMissing === true;
   const cameraLabel = call.cameraPending
     ? t("voiceBar.cameraStarting")
     : call.cameraOn
@@ -174,10 +175,10 @@ function DockControls({
     <div className="dock-ctrl">
       <span className="dock-grp">
         <DockToggle
-          icon={call.muted ? "micSlash" : "mic"}
-          pressed={call.muted}
+          icon={silent ? "micSlash" : "mic"}
+          pressed={silent}
           pressedClass="muted"
-          title={microphoneTitle(t, call.muted, settings.inputMode, talkKey)}
+          title={microphoneTitle(t, call.muted, settings.inputMode, talkKey, call.micMissing)}
           label={t("voice.microphone")}
           onClick={onToggleMute}
         />

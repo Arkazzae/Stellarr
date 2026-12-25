@@ -66,6 +66,8 @@ export interface CallTopology {
   mediaSessionClosed(event: MediaSessionClosedEvent): void;
   /** Offer again on every link that is free to take an offer. */
   renegotiate(): Promise<void>;
+  /** A microphone opened in a call that had none: send it on every link. */
+  publishMicrophone(): Promise<void>;
   /** Cap every microphone sender at the adaptive controller's current ceiling. */
   applyMicEncoding(): Promise<void>;
   /** Choose what to receive; what is no longer wanted stops playing at once. */

@@ -413,6 +413,8 @@ export class FakeVoiceClient implements VoiceClient {
     });
   });
 
+  retryMicrophone = vi.fn(async () => {});
+
   setTalking = vi.fn<(held: boolean, cut?: boolean) => void>();
 
   setDeafened = vi.fn();

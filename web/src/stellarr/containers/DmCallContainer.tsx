@@ -111,6 +111,7 @@ export function DmCallContainer({ fullscreenTarget }: DmCallContainerProps) {
         // calls do not play.
         <VoiceControlBar
           muted={voice.state.muted}
+          micMissing={voice.call?.micMissing}
           talkKey={bindings[TALK_ACTION]}
           talking={voice.state.talking}
           deafened={call?.deafened ?? false}
@@ -123,7 +124,7 @@ export function DmCallContainer({ fullscreenTarget }: DmCallContainerProps) {
           suppressorDownload={voice.suppressorDownload}
           cameraSupported={voice.cameraSupported}
           fullscreenTarget={fullscreenTarget}
-          onToggleMute={voice.toggleMute}
+          onToggleMute={voice.pressMicrophone}
           onToggleDeafen={voice.toggleDeafen}
           onToggleCamera={voice.toggleCamera}
           onSelectMicrophone={openDeviceSettings}

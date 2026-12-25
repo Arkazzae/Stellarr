@@ -39,6 +39,8 @@ export interface CaptureDeps extends GraphDeps {
   getUserMedia?: GetUserMedia;
   /** Words the failures. Without one they follow the page's language. */
   translate?: Translator;
+  /** The browser gave the device; what is left is the graph around it. */
+  deviceOpened?: () => void;
 }
 
 /**
@@ -58,6 +60,7 @@ export async function captureMicrophone(
   }
 
   const opened = await openMicDevice(settings, getUserMedia, t);
+  deps.deviceOpened?.();
   const { stream: raw, track: rawTrack } = opened;
   const { contentHint } = profileFor(settings);
   rawTrack.contentHint = contentHint;

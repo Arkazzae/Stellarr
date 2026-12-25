@@ -14,13 +14,18 @@ import {
 import { AdaptiveBitrateController } from "./bitrate";
 import { cameraIsSupported } from "../video/camera";
 import { LifecycleWatcher } from "./lifecycle";
-import { snapshotVoiceDevices, watchVoiceDevices, type VoiceDeviceSnapshot } from "../capture/deviceMonitor";
+import {
+  snapshotVoiceDevices,
+  watchMicrophoneAllowed,
+  watchVoiceDevices,
+  type VoiceDeviceSnapshot,
+} from "../capture/deviceMonitor";
 import type { VoiceIceProvider } from "./iceSession";
 import { captureMicrophone, MicCaptureError, type MicCapture } from "../capture/micPipeline";
 import { ParticipantPreferencesStore } from "../participantPreferences";
 import { clampParticipantVolume } from "../playback/remoteMixer";
 import { DEFAULT_SETTINGS, needsRecapture, type VoiceSettings } from "../settings";
-import { VoiceStateStore } from "../store";
+import { selfSilent, VoiceStateStore } from "../store";
 import type {
   VoiceClient,
   VoiceError,
@@ -40,6 +45,7 @@ import {
   iceConfigError,
   joinFailedError,
   micError,
+  micLateError,
   moveFailedError,
   rejoinFailedError,
   rtcIncompatibility,
@@ -115,6 +121,18 @@ export interface WebRtcVoiceClientOptions {
 }
 
 /**
+ * How long joining waits for the browser to give the microphone. It may ask
+ * the person first, and nothing says that they will answer.
+ */
+const MIC_PATIENCE_MS = 3_000;
+
+/** What came of opening the microphone: the capture, or why there is none. */
+type OpenedMicrophone = { settings: VoiceSettings } & (
+  | { capture: MicCapture; error?: undefined }
+  | { capture: null; error: VoiceError }
+);
+
+/**
  * Voice over WebRTC, signalled through the realtime hub.
  *
  * This class is the facade the UI sees through `VoiceClient`. It keeps apart
@@ -169,6 +187,8 @@ export class WebRtcVoiceClient implements VoiceClient {
   private watching: { userId: UserId; streamId: string } | null = null;
   private disposed = false;
   private deviceSnapshot: VoiceDeviceSnapshot | null = null;
+  /** The microphone the call joined for, until the browser has answered. */
+  private opening: Promise<OpenedMicrophone> | null = null;
   /**
    * The stream this side's microphone and camera are both sent in, one per
    * call. Sharing it is what lets the browsers of the others play the face
@@ -253,6 +273,7 @@ export class WebRtcVoiceClient implements VoiceClient {
       voiceStream: () => this.currentVoiceStream(),
       links: () => this.topology.links(),
       applyEncoding: () => this.topology.applyMicEncoding(),
+      publish: () => this.topology.publishMicrophone(),
       rebuildLink: (link) => this.topology.rebuild(link),
       onDeviceLost: () => {
         void this.recaptureAfterDeviceLoss();
@@ -443,14 +464,32 @@ export class WebRtcVoiceClient implements VoiceClient {
     this.adoptCrypto(decided.crypto);
     if (decided.crypto === null) this.watchSwitch(channelId);
 
-    const opened = await this.openMicrophone(session);
-    if (!opened) return;
+    // The call begins with or without a microphone. A browser that is still
+    // asking the person for one does not hold it up either.
+    let patience: ReturnType<typeof setTimeout> | undefined;
+    const settled = () => clearTimeout(patience);
+    const unanswered = new Promise<null>((resolve) => {
+      patience = setTimeout(() => resolve(null), MIC_PATIENCE_MS);
+    });
+    const opening = this.openMicrophone(session, settled).finally(() => {
+      settled();
+      if (this.opening === opening) this.opening = null;
+    });
+    this.opening = opening;
+    const opened = await Promise.race([opening, unanswered]);
     if (this.isStale(session)) {
-      opened.capture.dispose();
+      void opening.then(({ capture }) => capture?.dispose());
       return;
     }
-    this.microphone.adopt(opened.capture, opened.settings);
-    if (this.microphone.needsReopen(this.settings)) {
+    if (opened === null) {
+      this.microphone.miss(micLateError(this.t), this.settings);
+      void opening.then((late) => this.takeLateMicrophone(session, late));
+    } else if (opened.capture === null) {
+      this.microphone.miss(opened.error, opened.settings);
+    } else {
+      this.microphone.adopt(opened.capture, opened.settings);
+    }
+    if (opened !== null && this.microphone.needsReopen(this.settings)) {
       // The settings changed while the device was opening.
       await this.reopenMicrophone();
       if (this.isStale(session)) return;
@@ -604,6 +643,14 @@ export class WebRtcVoiceClient implements VoiceClient {
     this.store.set({ muted });
     this.publishPeers();
     void this.broadcastState();
+    // Asking to be heard is asking for a microphone too.
+    if (!muted) void this.retryMicrophone();
+  }
+
+  async retryMicrophone(): Promise<void> {
+    if (this.channelId === null || this.store.getSnapshot().missingMic === null) return;
+    // A browser that is still asking the person is not asked again.
+    if (this.opening === null) await this.reopenMicrophone();
   }
 
   setTalking(held: boolean, cut = false): void {
@@ -720,13 +767,17 @@ export class WebRtcVoiceClient implements VoiceClient {
 
     if (this.channelId === null) return;
     const session = this.session;
+    const missing = this.store.getSnapshot().missingMic !== null;
     const swapped = await this.microphone.replace(
       next,
       change.recaptureMic,
       () => this.isStale(session) || this.supersedesCapture(next),
     );
+    if (this.isStale(session)) return;
+    const changed = missing !== (this.store.getSnapshot().missingMic !== null);
+    if (changed) this.publishPeers();
     // A person who missed an earlier state frame is caught up by this one.
-    if (swapped) void this.broadcastState();
+    if (swapped || changed) void this.broadcastState();
   }
 
   /** A newer request is waiting that would make a capture for `current` stale. */
@@ -768,35 +819,38 @@ export class WebRtcVoiceClient implements VoiceClient {
     const plan = planDeviceChange(this.settings, previous, next);
     if (!plan) return;
     if (Object.keys(plan.persist).length > 0) this.options.updateSettings?.(plan.persist);
-    await this.settingsQueue.push(plan.change);
+    // A call without a microphone tries whatever was plugged in, unless the
+    // browser would have to ask the person for it.
+    const { missingMic } = this.store.getSnapshot();
+    const recaptureMic =
+      missingMic === null
+        ? plan.change.recaptureMic
+        : missingMic.kind === "mic-unavailable" && this.opening === null;
+    await this.settingsQueue.push({ ...plan.change, recaptureMic });
   }
 
   // ------------------------------------------------------------- microphone
 
   /**
-   * Open the microphone for joining.
+   * Open the microphone for joining, or say why none opens.
    *
-   * A device id persisted from a headset that is gone must not stop the person
-   * from joining: it is retried once on the system route, and the working
-   * choice is remembered. A permission failure deliberately does not take that
-   * path, since a second prompt cannot repair a denied origin. Null when the
-   * join failed or was superseded meanwhile.
+   * A device id persisted from a headset that is gone is retried once on the
+   * system route, and the working choice is remembered. A permission failure
+   * deliberately does not take that path, since a second prompt cannot repair
+   * a denied origin. `deviceOpened` runs once the browser gave the device.
    */
-  private async openMicrophone(
-    session: number,
-  ): Promise<{ capture: MicCapture; settings: VoiceSettings } | null> {
+  private async openMicrophone(session: number, deviceOpened: () => void): Promise<OpenedMicrophone> {
+    const deps = { translate: this.t, deviceOpened };
     let settings = this.settings;
     try {
-      return { capture: await captureMicrophone(settings, { translate: this.t }), settings };
+      return { capture: await captureMicrophone(settings, deps), settings };
     } catch (cause) {
-      if (session !== this.session) return null;
       const retryable =
         settings.inputDeviceId !== null &&
         cause instanceof MicCaptureError &&
         cause.kind === "unavailable";
-      if (!retryable) {
-        this.abortJoin(micError(this.t, cause));
-        return null;
+      if (!retryable || this.isStale(session)) {
+        return { capture: null, error: micError(this.t, cause), settings };
       }
     }
 
@@ -804,11 +858,29 @@ export class WebRtcVoiceClient implements VoiceClient {
     this.settings = settings;
     this.options.updateSettings?.({ inputDeviceId: null });
     try {
-      return { capture: await captureMicrophone(settings, { translate: this.t }), settings };
+      return { capture: await captureMicrophone(settings, deps), settings };
     } catch (cause) {
-      if (session === this.session) this.abortJoin(micError(this.t, cause));
-      return null;
+      return { capture: null, error: micError(this.t, cause), settings };
     }
+  }
+
+  /** The browser's answer about the microphone, after the call went on without one. */
+  private async takeLateMicrophone(session: number, opened: OpenedMicrophone): Promise<void> {
+    // Another one may have opened meanwhile, from a device plugged in since.
+    const wanted = !this.isStale(session) && this.store.getSnapshot().missingMic !== null;
+    if (opened.capture === null) {
+      if (wanted) this.microphone.miss(opened.error, opened.settings);
+      return;
+    }
+    if (!wanted) {
+      opened.capture.dispose();
+      return;
+    }
+    await this.microphone.arrive(opened.capture, opened.settings);
+    if (this.isStale(session)) return;
+    this.publishPeers();
+    void this.broadcastState();
+    if (this.microphone.needsReopen(this.settings)) await this.reopenMicrophone();
   }
 
   private releaseMicrophone(): void {
@@ -832,6 +904,7 @@ export class WebRtcVoiceClient implements VoiceClient {
       watchVoiceDevices((devices) => {
         void this.handleDevicesChanged(devices);
       }),
+      watchMicrophoneAllowed(() => void this.retryMicrophone()),
       realtime.on("VoiceParticipantChanged", (event) => {
         if (event.channelId === this.channelId) void this.topology.reconcile(event.participants);
       }),
@@ -919,7 +992,7 @@ export class WebRtcVoiceClient implements VoiceClient {
       connection: "connecting",
       transport: {
         signaling: "connecting",
-        media: this.microphone.capture === null ? "idle" : this.topology.transport().media,
+        media: this.topology.transport().media,
         peerCount: 0,
         connectedPeerCount: 0,
       },
@@ -1018,7 +1091,7 @@ export class WebRtcVoiceClient implements VoiceClient {
 
   private statePayload(): string {
     return encodeRtcState({
-      muted: this.store.getSnapshot().muted,
+      muted: selfSilent(this.store.getSnapshot()),
       screenStreamId: this.screen.streamId,
       cameraStreamId: this.camera.streamId,
       encrypted: this.crypto !== null,
@@ -1181,7 +1254,7 @@ export class WebRtcVoiceClient implements VoiceClient {
     this.endEncryption();
     // A switch that failed before its seat moved gives up the one it kept.
     if (this.seatHeld) this.giveUpSeat();
-    this.store.set({ connection: "failed", error, encrypted: false });
+    this.store.set({ connection: "failed", error, missingMic: null, encrypted: false });
   }
 
   private markConnected(): void {
@@ -1203,7 +1276,7 @@ export class WebRtcVoiceClient implements VoiceClient {
     return {
       userId: this.options.selfUserId,
       displayName: this.selfDisplayName,
-      muted: this.store.getSnapshot().muted,
+      muted: selfSilent(this.store.getSnapshot()),
       speaking,
       playbackVolume: 100,
       gated: false,

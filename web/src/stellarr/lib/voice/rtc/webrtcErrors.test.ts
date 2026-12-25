@@ -38,6 +38,8 @@ describe("micError", () => {
     expect(micError(polish, new MicCaptureError(failure, "komunikat"))).toEqual({
       kind,
       message: "komunikat",
+      // The call goes on without it.
+      recoverable: true,
     });
   });
 

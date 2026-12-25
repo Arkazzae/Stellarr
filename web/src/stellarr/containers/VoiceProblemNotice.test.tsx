@@ -74,14 +74,26 @@ describe("VoiceProblemNotice", () => {
     expect(buttonNames()).toEqual([t("room.cameraSettings")]);
   });
 
-  it("offers to join again when a microphone failure cost the call its audio", async () => {
+  it("tries again, opens the settings or goes away while the call has no microphone", async () => {
     const user = userEvent.setup();
-    voiceWith({ problem: problem("mic-denied") });
+    voiceWith({
+      problem: problem("mic-denied", true),
+      call: { micMissing: true } as VoiceValue["call"],
+    });
     render(<VoiceProblemNotice />);
 
-    expect(buttonNames()).toEqual([t("room.joinAgain"), t("room.micSettings")]);
+    expect(buttonNames()).toEqual([
+      t("room.retry"),
+      t("room.micSettings"),
+      t("room.hideProblem"),
+    ]);
+    await user.click(button("room.retry"));
+    expect(mocks.voice.pressMicrophone).toHaveBeenCalledOnce();
     await user.click(button("room.micSettings"));
     expect(mocks.ui.openModal).toHaveBeenCalledExactlyOnceWith("voice");
+    await user.click(button("room.hideProblem"));
+    expect(mocks.voice.hideMicProblem).toHaveBeenCalledOnce();
+    expect(mocks.voice.join).not.toHaveBeenCalled();
   });
 
   it("offers only the settings when the microphone can be fixed inside the call", () => {

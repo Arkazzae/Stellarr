@@ -80,6 +80,32 @@ function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean
 }
 
 /**
+ * Runs `onAllowed` when the browser lets the page use the microphone from now
+ * on. A browser that does not tell leaves that to the person's next try.
+ */
+export function watchMicrophoneAllowed(onAllowed: () => void): () => void {
+  let status: PermissionStatus | null = null;
+  let stopped = false;
+  const onChange = () => {
+    if (status?.state === "granted") onAllowed();
+  };
+  void (async () => {
+    try {
+      const found = await navigator.permissions.query({ name: "microphone" as PermissionName });
+      if (stopped) return;
+      status = found;
+      found.addEventListener("change", onChange);
+    } catch {
+      // Older browsers have no permissions, or do not know this one.
+    }
+  })();
+  return () => {
+    stopped = true;
+    status?.removeEventListener("change", onChange);
+  };
+}
+
+/**
  * One debounced, race-safe `devicechange` subscription.
  *
  * Chromium commonly emits several events for one USB headset (input, output,

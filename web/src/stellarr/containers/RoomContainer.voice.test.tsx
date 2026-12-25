@@ -358,7 +358,7 @@ describe("RoomContainer call controls", () => {
     await user.click(screen.getByRole("button", { name: t("voiceBar.cinema") }));
     await user.click(screen.getByRole("button", { name: t("voiceBar.disconnect") }));
 
-    expect(mocks.voice.toggleMute).toHaveBeenCalledOnce();
+    expect(mocks.voice.pressMicrophone).toHaveBeenCalledOnce();
     expect(mocks.voice.toggleCamera).toHaveBeenCalledOnce();
     expect(mocks.voice.toggleShare).toHaveBeenCalledOnce();
     expect(mocks.ui.toggleCinema).toHaveBeenCalledOnce();

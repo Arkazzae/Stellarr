@@ -63,6 +63,7 @@ beforeEach(() => {
     voiceStream: () => VOICE_STREAM,
     links: () => peers.values(),
     applyEncoding,
+    publish: async () => undefined,
     rebuildLink,
     onDeviceLost,
     talkingChanged,

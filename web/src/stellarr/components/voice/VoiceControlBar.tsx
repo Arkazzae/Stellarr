@@ -59,6 +59,8 @@ export type BarActivity =
 
 export interface VoiceControlBarProps {
   muted: boolean;
+  /** The call has no microphone: the button says so and looks for one again. */
+  micMissing?: boolean;
   /** The talk key, which the microphone's title names in push to talk; null while none is set. */
   talkKey?: KeyChord | null;
   /** Push to talk has the microphone open: the button shows it on, as the camera's does. */
@@ -130,6 +132,7 @@ export interface VoiceControlBarProps {
  */
 export function VoiceControlBar({
   muted,
+  micMissing = false,
   talkKey = null,
   talking = false,
   deafened,
@@ -199,9 +202,10 @@ export function VoiceControlBar({
 
   const cinemaTitle = cinema ? t("voiceBar.cinemaExit") : t("voiceBar.cinema");
   const fullscreenTitle = fullscreen ? t("voiceBar.fullscreenExit") : t("voiceBar.fullscreen");
-  const micTitle = microphoneTitle(t, muted, settings.inputMode, talkKey);
+  const silent = muted || micMissing;
+  const micTitle = microphoneTitle(t, muted, settings.inputMode, talkKey, micMissing);
   const pushToTalk = settings.inputMode === "pushToTalk";
-  const micClass = muted ? "vc-btn muted" : pushToTalk && talking ? "vc-btn on" : "vc-btn";
+  const micClass = silent ? "vc-btn muted" : pushToTalk && talking ? "vc-btn on" : "vc-btn";
   const soundTitle = deafened ? t("shell.unmuteSound") : t("shell.muteSound");
   const cameraTitle = cameraPending
     ? t("voiceBar.cameraStarting")
@@ -218,12 +222,12 @@ export function VoiceControlBar({
             <button
               type="button"
               className={micClass}
-              aria-pressed={muted}
+              aria-pressed={silent}
               title={micTitle}
               aria-label={t("voice.microphone")}
               onClick={onToggleMute}
             >
-              <Icon name={muted ? "micSlash" : "mic"} size={19} />
+              <Icon name={silent ? "micSlash" : "mic"} size={19} />
             </button>
             <MicMenu
               {...drawerState("mic")}

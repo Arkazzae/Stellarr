@@ -343,6 +343,19 @@ export class Sfu implements CallTopology {
     return session ? this.requestOffer(session) : Promise.resolve();
   }
 
+  publishMicrophone(): Promise<void> {
+    const session = this.session;
+    // Without a session, the next one takes the microphone from the start.
+    if (!session) return Promise.resolve();
+    this.sendMicrophone(session.link);
+    return this.requestOffer(session);
+  }
+
+  private sendMicrophone(link: Link): void {
+    this.deps.microphone.addTo(link);
+    this.negotiator.tuneMicSender(link);
+  }
+
   async applyMicEncoding(): Promise<void> {
     const sender = this.session?.link.micSender;
     if (sender) await applyEncoding(sender, this.deps.bitrate());
@@ -524,8 +537,7 @@ export class Sfu implements CallTopology {
     connection.onconnectionstatechange = () => this.connectionChanged(session);
 
     // The captures outlive any one connection; a new one carries them all.
-    this.deps.microphone.addTo(link);
-    this.negotiator.tuneMicSender(link);
+    this.sendMicrophone(link);
     this.deps.camera.addTo(link);
     this.deps.screen.addTo(link);
     if (!link.micSender && !link.cameraSender && !link.screenVideoSender) {

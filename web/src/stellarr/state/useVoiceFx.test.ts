@@ -33,6 +33,7 @@ interface Props {
   state: VoiceState;
   shareKeys?: readonly string[];
   arrivals?: boolean;
+  pushToTalk?: boolean;
 }
 
 const ownClips = new Set<string>();
@@ -42,8 +43,8 @@ const soundboard = {
 
 function mount(initial: Props) {
   return renderHook(
-    ({ state, shareKeys = [], arrivals = true }: Props) =>
-      useVoiceFx({ soundboard, state, userId: "me", shareKeys, arrivals }),
+    ({ state, shareKeys = [], arrivals = true, pushToTalk = false }: Props) =>
+      useVoiceFx({ soundboard, state, userId: "me", shareKeys, arrivals, pushToTalk }),
     { initialProps: initial },
   );
 }
@@ -57,6 +58,20 @@ beforeEach(() => {
 });
 
 describe("useVoiceFx", () => {
+  it.each([
+    [{}, ["unmute"]],
+    [{ muted: true }, []],
+    [{ pushToTalk: true }, []],
+  ])("tells of a microphone that turns up where it makes you heard: %o", (how, sounds) => {
+    const { muted = false, pushToTalk = false } = how as { muted?: boolean; pushToTalk?: boolean };
+    const missingMic = { kind: "mic-unavailable", message: "none" } as const;
+    const { rerender } = mount({ state: call({ muted, missingMic }), pushToTalk });
+
+    rerender({ state: call({ muted }), pushToTalk });
+
+    expect(played()).toEqual(sounds);
+  });
+
   it("chimes when this user's connection is confirmed, and when the call ends", () => {
     const view = mount({ state: call({ connection: "connecting" }) });
     expect(played()).toEqual([]);

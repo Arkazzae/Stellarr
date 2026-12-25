@@ -147,6 +147,11 @@ export interface VoiceState {
   talking: boolean;
   peers: VoicePeer[];
   error: VoiceError | null;
+  /**
+   * Why the call goes on without a microphone, or null while it has one or is
+   * still opening it. The others are told that this side is muted meanwhile.
+   */
+  missingMic: VoiceError | null;
   /** The local share, when this user is the one sharing. */
   localScreen: VoiceScreenShare | null;
   /** True while `startScreenShare` waits on the picker. */
@@ -189,6 +194,7 @@ export const IDLE_VOICE_STATE: VoiceState = Object.freeze({
   talking: false,
   peers: [],
   error: null,
+  missingMic: null,
   localScreen: null,
   screenSharePending: false,
   localCamera: null,
@@ -239,6 +245,8 @@ export interface VoiceClient {
   /** Updates the local identity without reopening any call media. */
   setDisplayName(displayName: string): void;
   setMuted(muted: boolean): void;
+  /** Asks again for the microphone the call goes on without; nothing while it has one. */
+  retryMicrophone(): Promise<void>;
   /**
    * Push to talk: the talk key went down (`true`) or came up. A release
    * keeps the microphone open for the release tail, so the end of the last

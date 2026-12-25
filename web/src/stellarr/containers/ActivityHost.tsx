@@ -5,6 +5,7 @@ import { Icon } from "@stellarr/icons";
 import { ActivityIcon } from "@/components/activities/ActivityIcon";
 import { ConfirmDialog, useConfirm } from "@/components/primitives/ConfirmDialog";
 import { Popover } from "@/components/primitives/Popover";
+import { microphoneTitle } from "@/components/voice/microphoneTitle";
 import { createActivityAssets } from "@/lib/activities/assets";
 import { createActivityFiles } from "@/lib/activities/sharedFiles";
 import { ActivityCameraTransport } from "@/lib/activities/camera";
@@ -482,6 +483,7 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
   const fullscreenTitle = fullscreen ? t("voiceBar.fullscreenExit") : t("activities.fullscreen");
   const leaveLabel = voice ? t("activities.leave") : t("activities.close");
   const callControls = voice && call.call !== null;
+  const silent = call.call?.muted === true || call.call?.micMissing === true;
   const requested = DEVICES.filter((kind) => session.permissions.includes(`media.${kind}`));
   const level = gameMuted ? 0 : gameVolume / 100;
 
@@ -587,13 +589,13 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
               <>
                 <button
                   type="button"
-                  className={call.call?.muted ? "vc-btn muted" : "vc-btn"}
-                  aria-pressed={call.call?.muted ?? false}
+                  className={silent ? "vc-btn muted" : "vc-btn"}
+                  aria-pressed={silent}
                   aria-label={t("voice.microphone")}
-                  title={call.call?.muted ? t("voiceBar.unmute") : t("voiceBar.mute")}
-                  onClick={call.toggleMute}
+                  title={microphoneTitle(t, call.call?.muted ?? false, "voiceActivity", null, call.call?.micMissing)}
+                  onClick={call.pressMicrophone}
                 >
-                  <Icon name={call.call?.muted ? "micSlash" : "mic"} size={18} />
+                  <Icon name={silent ? "micSlash" : "mic"} size={18} />
                 </button>
                 <button
                   type="button"

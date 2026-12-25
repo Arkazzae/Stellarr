@@ -307,6 +307,8 @@ function defaults(): HookStubs {
       setParticipantGate: vi.fn(),
       setParticipantSuppression: vi.fn(),
       toggleMute: vi.fn(),
+      pressMicrophone: vi.fn(),
+      hideMicProblem: vi.fn(),
       toggleDeafen: vi.fn(),
       toggleCamera: vi.fn(),
       toggleShare: vi.fn(),

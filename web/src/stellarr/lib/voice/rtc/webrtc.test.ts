@@ -1978,21 +1978,6 @@ describe("joining and leaving", () => {
     expect(FakePeerConnection.instances).toHaveLength(0);
   });
 
-  it("reports a blocked microphone and never reaches the hub", async () => {
-    getUserMedia.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
-    const client = build();
-
-    await client.join(CHANNEL);
-
-    expect(client.getSnapshot()).toMatchObject({
-      connection: "failed",
-      channelId: CHANNEL,
-      error: { kind: "mic-denied" },
-    });
-    expect(ice.beginSession).not.toHaveBeenCalled();
-    expect(realtime.joinVoice).not.toHaveBeenCalled();
-    expect(realtime.openMediaSession).not.toHaveBeenCalled();
-  });
 
   it("does not retry a blocked microphone on another device", async () => {
     settings = { ...settings, inputDeviceId: "usb-mic" };
@@ -2002,7 +1987,7 @@ describe("joining and leaving", () => {
     await client.join(CHANNEL);
 
     expect(getUserMedia).toHaveBeenCalledTimes(1);
-    expect(client.getSnapshot().error?.kind).toBe("mic-denied");
+    expect(client.getSnapshot().missingMic?.kind).toBe("mic-denied");
   });
 
   it("joins on the system microphone when a persisted device is gone", async () => {
@@ -2096,6 +2081,169 @@ describe("joining and leaving", () => {
     expect(client.getSnapshot()).toMatchObject({ connection: "connected", error: null });
     expect(peerOf(client, "u-b")?.muted).toBe(false);
     expect(peerOf(client, "u-nobody")).toBeUndefined();
+  });
+});
+
+describe("a call without a microphone", () => {
+  const refused = (name: string) => new DOMException("no", name);
+
+  /** Join while the browser gives no microphone, for `name`. */
+  async function joinedWithout(name: string, client = build()) {
+    getUserMedia.mockRejectedValueOnce(refused(name));
+    const pc = await answered(client);
+    await watchingDevices();
+    return { client, pc };
+  }
+
+  function lastState(): { muted: boolean } {
+    return JSON.parse(statesSent().at(-1)!.payload) as { muted: boolean };
+  }
+
+  it.each([
+    ["NotFoundError", "mic-unavailable"],
+    ["NotAllowedError", "mic-denied"],
+    ["NotReadableError", "mic-unavailable"],
+    ["OverconstrainedError", "mic-unavailable"],
+  ])("takes its seat after a %s, is heard by nobody and hears the others", async (name, kind) => {
+    const { client, pc } = await joinedWithout(name);
+
+    expect(client.getSnapshot()).toMatchObject({
+      connection: "connected",
+      channelId: CHANNEL,
+      muted: false,
+      error: null,
+      missingMic: { kind, recoverable: true },
+    });
+    expect(realtime.joinVoice).toHaveBeenCalledTimes(1);
+    // The others are told, so that nobody waits for an answer.
+    expect(peerOf(client, "u-a")?.muted).toBe(true);
+    expect(lastState().muted).toBe(true);
+    expect(pc.transceivers.map(({ direction }) => direction)).toEqual(["recvonly"]);
+
+    expect(sinksPlaying(await hearB(pc))).not.toHaveLength(0);
+    // A side that sends nothing for want of a microphone is no broken link.
+    pc.stats = [inbound("b1", 10)];
+    pc.setState("connected");
+    await sampleStats(client);
+    nextRound();
+    pc.stats = [inbound("b1", 20)];
+    await sampleStats(client);
+    expect(client.getSnapshot().transport.media).toBe("connected");
+  });
+
+  it("is heard in the same call once a microphone is plugged in", async () => {
+    const { client, pc } = await joinedWithout("NotFoundError");
+
+    changeDevices([mediaDevice("audioinput", "usb-mic")]);
+
+    await vi.waitFor(() => expect(lastState().muted).toBe(false), { timeout: 1_000 });
+    expect(client.getSnapshot()).toMatchObject({ connection: "connected", missingMic: null });
+    expect(peerOf(client, "u-a")?.muted).toBe(false);
+    expect(pc.transceivers.at(-1)).toMatchObject({ direction: "sendonly", sender: { track: micTrack } });
+    expect(micTrack.enabled).toBe(true);
+    await vi.waitFor(() => expect(realtime.mediaOfKind("offer")).toHaveLength(2));
+    expect(realtime.joinVoice).toHaveBeenCalledTimes(1);
+    expect(realtime.openMediaSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays muted when a microphone turns up for somebody who muted themselves", async () => {
+    const { client } = await joinedWithout("NotFoundError");
+    client.setMuted(true);
+
+    changeDevices([mediaDevice("audioinput", "usb-mic")]);
+
+    await vi.waitFor(() => expect(client.getSnapshot().missingMic).toBeNull(), { timeout: 1_000 });
+    expect(client.getSnapshot().muted).toBe(true);
+    expect(micTrack.enabled).toBe(false);
+    expect(lastState().muted).toBe(true);
+  });
+
+  it("asks a browser that refused only when the person tries again or allows it", async () => {
+    const permission = Object.assign(new EventTarget(), { state: "denied" });
+    Object.assign(navigator, { permissions: { query: async () => permission } });
+    const { client } = await joinedWithout("NotAllowedError");
+    getUserMedia.mockRejectedValueOnce(refused("NotAllowedError"));
+
+    changeDevices([mediaDevice("audioinput", "usb-mic")]);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    const told = client.getSnapshot().missingMic;
+    await client.retryMicrophone();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    // The same answer is no news.
+    expect(client.getSnapshot().missingMic).toBe(told);
+
+    permission.state = "granted";
+    permission.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(client.getSnapshot().missingMic).toBeNull());
+    expect(lastState().muted).toBe(false);
+  });
+
+  it("does not wait for a browser that is still asking the person", async () => {
+    vi.useFakeTimers();
+    const answer = deferred<FakeMediaStream>();
+    getUserMedia.mockReturnValueOnce(answer.promise);
+    const client = build();
+    const joining = client.join(CHANNEL);
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(client.getSnapshot().connection).toBe("requesting-mic");
+
+    await vi.advanceTimersByTimeAsync(100);
+    await joining;
+    expect(client.getSnapshot()).toMatchObject({
+      connection: "connected",
+      missingMic: { recoverable: true },
+    });
+    expect(lastState().muted).toBe(true);
+    // It is asked once, however often the button is pressed.
+    await client.retryMicrophone();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    answer.resolve(new FakeMediaStream([micTrack], "mic-a"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getSnapshot().missingMic).toBeNull();
+    expect(lastState().muted).toBe(false);
+    expect(latestConnection().transceivers.at(-1)?.sender.track).toBe(micTrack);
+  });
+
+  it("gives back a microphone allowed after the call was left", async () => {
+    vi.useFakeTimers();
+    const answer = deferred<FakeMediaStream>();
+    getUserMedia.mockReturnValueOnce(answer.promise);
+    const client = build();
+    const joining = client.join(CHANNEL);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await joining;
+
+    await client.leave();
+    answer.resolve(new FakeMediaStream([micTrack], "mic-a"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(micTrack.stop).toHaveBeenCalled();
+    expect(client.getSnapshot()).toMatchObject({ channelId: null, missingMic: null });
+  });
+
+  it("goes on when its only microphone is unplugged, and says so", async () => {
+    const client = build();
+    const pc = await joined(client);
+    getUserMedia.mockRejectedValueOnce(refused("NotFoundError"));
+
+    Object.assign(micTrack, { readyState: "ended" });
+    micTrack.onended?.(new Event("ended"));
+
+    await vi.waitFor(() => expect(lastState().muted).toBe(true));
+    expect(client.getSnapshot()).toMatchObject({
+      connection: "connected",
+      missingMic: { kind: "mic-unavailable" },
+    });
+
+    const next = fakeTrack();
+    getUserMedia.mockResolvedValueOnce(new FakeMediaStream([next], "mic-b"));
+    await client.retryMicrophone();
+    expect(pc.transceivers[0]?.sender.track).toBe(next);
+    expect(client.getSnapshot().missingMic).toBeNull();
+    expect(lastState().muted).toBe(false);
   });
 });
 

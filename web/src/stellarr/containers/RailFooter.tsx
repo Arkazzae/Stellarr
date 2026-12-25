@@ -129,7 +129,7 @@ const RailCallDock = memo(function RailCallDock() {
       // as from the bar's arrow.
       onOpenSoundSettings={() => ui.openModal("voice")}
       cameraSupported={voice.cameraSupported}
-      onToggleMute={voice.toggleMute}
+      onToggleMute={voice.pressMicrophone}
       onToggleDeafen={voice.toggleDeafen}
       onToggleCamera={voice.toggleCamera}
       onToggleShare={voice.toggleShare}
