@@ -84,8 +84,8 @@ impl ChatScene {
         let was = &t.timeline;
         let place = (was.offset() < was.max_offset()).then(|| was.offset());
         t.rows.remove(n);
+        t.press_without(n);
         t.group();
-        t.down = None;
         t.selected = (t.selected.filter(|&m| m != n)).map(|m| m - usize::from(m > n));
         self.reflow_thread();
         if let (Some(y), Some(t)) = (place, &mut self.panel.reader) {

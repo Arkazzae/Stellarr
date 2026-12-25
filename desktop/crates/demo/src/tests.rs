@@ -543,6 +543,65 @@ fn replacing_rows_during_mouse_press_cancels_message_action() {
     assert!(scene.has_drafts());
 }
 
+/// The button goes down on `r`, and comes up there once `update` arrived.
+fn press_through(scene: &mut ChatScene, r: Rect, update: impl FnOnce(&mut ChatScene)) {
+    scene.event(Event::Move(r.x + 1, r.y + 1), 0);
+    scene.event(Event::Down, 0);
+    update(scene);
+    scene.event(Event::Up, 0);
+}
+#[test]
+fn a_button_held_while_an_update_arrives_is_pressed() {
+    let mut scene = live_chat();
+    scene.event(Event::Text("Hej".into()), 0);
+    let send = control(&scene, Control::Send);
+    press_through(&mut scene, send, |scene| {
+        assert!(scene.on_typing(0, "u".into(), "Zofia".into(), 9000));
+    });
+    assert_eq!(scene.take_action(), Some(Action::Send(0, "Hej".into())));
+}
+#[test]
+fn a_press_on_a_message_goes_along_with_it() {
+    let ids = (0..70).map(|i| i.to_string()).collect::<Vec<_>>();
+    // Older ones come in above, and it has another number at the same place.
+    // A newer one takes that place.
+    for (then, answered) in [(&ids[..69], Some("68")), (&ids[10..], None)] {
+        let mut scene = live_chat();
+        scene.snapshot(0, rows(&ids[10..69]), true);
+        let last = scene.room().messages.len() - 1;
+        let e = scene.entry_rect(last);
+        scene.event(Event::Move(e.x + 20, e.y + 4), 0);
+        let mut tools = scene.toolbar_buttons(last).into_iter();
+        let reply = tools.find(|b| b.0 == Control::Reply(last)).unwrap().1;
+        press_through(&mut scene, reply, |scene| {
+            scene.snapshot(0, rows(then), false)
+        });
+        let mode = scene.room().mode.as_ref();
+        assert_eq!(mode.map(|shell::Mode::Reply(id, _)| id.as_str()), answered);
+    }
+}
+#[test]
+fn a_press_on_a_link_opens_that_link_alone() {
+    let ids = ["a".to_string()];
+    let show = |scene: &mut ChatScene, link: &'static str| {
+        let linked = rows(&ids).map(|mut m| {
+            m.content = link;
+            m
+        });
+        scene.snapshot(0, linked, false)
+    };
+    let old = "https://example.org/a";
+    for (link, opens) in [(old, true), ("https://example.org/b", false)] {
+        let mut scene = live_chat();
+        show(&mut scene, old);
+        let (x, y) = scene.channel_front().words(0);
+        press_through(&mut scene, Rect::new(x + 4, y + 7, 1, 1), |scene| {
+            show(scene, link)
+        });
+        assert_eq!(scene.take_action().is_some(), opens, "{link}");
+    }
+}
+
 #[test]
 fn multiline_ime_selection_and_formatting() {
     let mut scene = live_chat();

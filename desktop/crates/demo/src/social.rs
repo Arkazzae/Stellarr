@@ -826,6 +826,7 @@ impl ChatScene {
                     p.friends.ask = None;
                     p.friends.call = None;
                     p.conversation = None;
+                    p.pressed = None;
                     p.unlocked = false;
                     p.history = false;
                     p.security = None;
@@ -843,7 +844,6 @@ impl ChatScene {
             }
             p.list = list;
             p.home.waiting = false;
-            p.pressed = None;
             self.friends_synced();
             self.read_missed();
             return seen;
@@ -1491,6 +1491,8 @@ impl ChatScene {
         };
         let hit = match event {
             Event::Move(x, y) => self.talk_hit(&controls, (x, y)),
+            // What was under the pointer may have moved since it did.
+            Event::Up => self.pointer.and_then(|at| self.talk_hit(&controls, at)),
             _ => None,
         };
         // Whatever is under way, the field writes only with the keyboard.
@@ -1548,7 +1550,7 @@ impl ChatScene {
                 return;
             }
             Event::Up => match p.pressed.take() {
-                Some(b) if p.hover.as_ref() == Some(&b) => b,
+                Some(b) if hit.as_ref() == Some(&b) => b,
                 _ => return,
             },
             Event::Leave | Event::Blur => {

@@ -144,9 +144,14 @@ impl Suggestions {
                 .map(|name| people::matching(named, &name.query, groups))
         };
         let p = &mut self.people;
-        p.found = found.unwrap_or_default();
+        let before = std::mem::replace(&mut p.found, found.unwrap_or_default());
         p.selected = p.selected.min(p.found.len().saturating_sub(1));
-        p.pressed = None;
+        // A press stays with whom it is on.
+        let held = p.pressed.and_then(|i| before.get(i));
+        p.pressed = held.and_then(|held| {
+            let same = |c: &people::Candidate| (&c.id, &c.word) == (&held.id, &held.word);
+            p.found.iter().position(same)
+        });
     }
 }
 

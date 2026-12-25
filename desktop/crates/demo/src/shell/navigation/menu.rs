@@ -333,6 +333,7 @@ impl ChatScene {
             }
             Event::Down if inside(self.pointer) => {
                 self.focus.press();
+                self.note_press(self.focus.pressed);
                 true
             }
             Event::Up if inside(self.pointer) => {

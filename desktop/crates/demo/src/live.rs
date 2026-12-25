@@ -375,7 +375,6 @@ impl ChatScene {
                 .retain(|id, _| voice_rooms.iter().any(|room| room.id == *id));
             v.rooms = voice_rooms;
         }
-        self.focus.pressed = None;
         self.refresh();
     }
     pub fn update_text_channel(&mut self, index: usize, name: String, topic: String) {
@@ -528,17 +527,13 @@ impl ChatScene {
         }
         let Some(l) = &mut self.live else { return };
         l.older = older;
-        // Row indices move with the merge: a control held on a row lets
-        // go, and one focused on a message follows the message below.
+        // Row indices move with the merge: a control focused on a message
+        // follows it below, and one that is pressed when all is in place.
         let held = self.focus.focused.and_then(|c| {
             let i = transcript::row_control(c)?;
             Some((self.room().messages.get(i)?.id(i), c))
         });
-        let pressed = self.focus.pressed;
-        if matches!(pressed, Some(Control::RowAt(_) | Control::Picture(..)))
-            || pressed.and_then(transcript::row_control).is_some()
-        {
-            self.focus.pressed = None;
+        if let Some(Control::RowAt(_) | Control::Picture(..)) = self.focus.pressed {
             self.focus.focused = None;
         }
         let found = self

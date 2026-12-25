@@ -71,6 +71,29 @@ impl Composer {
     pub(super) fn recent(&mut self, list: &[String]) {
         self.recent = list.to_vec();
     }
+    /// The recents there are tiles for.
+    fn recents(&self) -> impl Iterator<Item = &String> {
+        self.recent.iter().filter(|v| self.cell_of(v).is_some())
+    }
+    /// The emoji on tile `id`, and whether the tile is one of the recents.
+    fn on_tile(&self, id: usize) -> Option<(bool, String)> {
+        if let Some(row) = EMOJI.get(id) {
+            return Some((false, row.0.to_owned()));
+        }
+        let k = id - EMOJI.len();
+        Some(match self.emoji.get(k) {
+            Some(name) => (false, name.clone()),
+            None => (true, self.recents().nth(k - self.emoji.len())?.clone()),
+        })
+    }
+    /// The tile that shows it now.
+    fn tile_of(&self, (recent, value): &(bool, String)) -> Option<usize> {
+        if !recent {
+            return self.cell_of(value);
+        }
+        let k = self.recents().position(|v| v == value)?;
+        Some(EMOJI.len() + self.emoji.len() + k)
+    }
     /// The cell of emoji `value`: the server's own by its code, or the
     /// table's by its glyph, with or without the emoji presentation mark.
     fn cell_of(&self, value: &str) -> Option<usize> {
@@ -570,17 +593,25 @@ impl EmojiPicker {
         self.panel.extra = Composer::default();
     }
     /// The server's emoji, read again. The same list leaves an open grid as
-    /// it is; another ends a press on it.
+    /// it is; with another a press goes along with the emoji it is on.
     pub fn server(&mut self, names: Vec<String>) {
         if self.server == names {
             return;
         }
         self.server = names;
         if self.is_open() {
+            let tiles = &mut self.panel.extra;
+            let held = match self.panel.pressed {
+                Some(Button::Item(id)) => tiles.on_tile(id),
+                _ => None,
+            };
+            tiles.emoji.clone_from(&self.server);
+            if let Some(Button::Item(_)) = self.panel.pressed {
+                let tile = held.and_then(|held| tiles.tile_of(&held));
+                self.panel.pressed = tile.map(Button::Item);
+            }
             self.panel.hover = None;
-            self.panel.pressed = None;
             self.panel.home.focus = None;
-            self.panel.extra.emoji.clone_from(&self.server);
         }
     }
     pub fn draw(

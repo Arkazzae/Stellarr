@@ -431,6 +431,39 @@ fn docked_panel_follows_a_channel_switch_and_cancels_a_pending_search() {
 }
 
 #[test]
+fn a_pinned_message_held_while_the_list_changes_is_the_one_used() {
+    use stellarr_client::chat_ops::ThreadChange;
+    let mut c = scene(1280, 720);
+    c.composer_permissions(vec!["manageMessages".into()]);
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    let (a, b) = (
+        pin("a", "2026-01-02T00:00:00Z"),
+        pin("b", "2026-01-03T00:00:00Z"),
+    );
+    c.lookup_result(0, t, ResultView::Rows(vec![a.clone(), b.clone()], None));
+    let r = c.panel_target_rect(Target::Unpin(0)).unwrap();
+    let hold = |c: &mut ChatScene| {
+        c.event(Event::Move(r.x + 3, r.y + 3), 0);
+        c.event(Event::Down, 0);
+    };
+    // One more is pinned, and is under the pointer now.
+    hold(&mut c);
+    let Some(Action::Lookup(0, t, _)) = c.panel.reload(0) else {
+        panic!()
+    };
+    let new = pin("c", "2026-01-04T00:00:00Z");
+    c.lookup_result(0, t, ResultView::Rows(vec![a, b, new], None));
+    c.event(Event::Up, 0);
+    assert_eq!((ids(&c), &c.panel.unpin), (vec!["c", "b", "a"], &None));
+    // Another one goes from under it.
+    hold(&mut c);
+    c.thread_changed(0, ThreadChange::Removed("a".into()));
+    c.event(Event::Up, 0);
+    assert_eq!(c.panel.unpin.as_deref(), Some("c"));
+}
+
+#[test]
 fn pinned_message_deleted_while_open_leaves_at_once_and_reloads() {
     let mut c = scene(1280, 720);
     c.composer_permissions(vec!["manageMessages".into()]);

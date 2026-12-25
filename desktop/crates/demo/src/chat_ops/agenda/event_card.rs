@@ -766,15 +766,19 @@ pub(super) fn show_list(t: &mut Tools, rows: Vec<Meeting>) {
         .and_then(|s| s.list)
         .map(|b| *b)
         .unwrap_or_default();
-    // Focus follows its event, wherever the new rows put it.
-    let focused = match list.focus {
+    // Focus follows its event, wherever the new rows put it, and so does a
+    // press.
+    let [focused, pressed] = [list.focus, list.down].map(|item| match item {
         Some(Item::Row(i)) => list.rows.get(i).map(|e| e.id.clone()),
         _ => None,
-    };
+    });
     list.rows = rows;
     list.loading = false;
     if let Some(id) = focused {
         list.focus = list.rows.iter().position(|e| e.id == id).map(Item::Row)
+    }
+    if let Some(id) = pressed {
+        list.down = list.rows.iter().position(|e| e.id == id).map(Item::Row)
     }
     let error = std::mem::take(&mut t.error);
     t.show(web!("event.list"), "", vec![]);
@@ -1054,6 +1058,25 @@ mod tests {
         let list = c.events_list().unwrap();
         assert_eq!(list.rows.len(), 3);
         assert_eq!(list.focus, Some(Item::Row(0)), "still on event b");
+    }
+    #[test]
+    fn an_event_held_while_an_earlier_one_comes_in_opens_neither() {
+        let mut c = scene();
+        c.open_events(None);
+        c.take_action();
+        let a = meeting("a", "2026-11-28T19:00:00Z", None);
+        c.chat_result(0, ResultView::Agenda(View::Events(vec![a.clone()])));
+        c.events_list_mut().unwrap().now = Some(at("2026-11-26T12:00:00Z"));
+        let r = c.events_list_layout().unwrap().rows[0].rect;
+        for e in [Event::Move(r.x + 30, r.y + 10), Event::Down] {
+            c.event(e, 0);
+        }
+        let new = meeting("b", "2026-11-27T19:00:00Z", None);
+        show_list(&mut c.tools, vec![new, a]);
+        let first = &c.events_list_layout().unwrap().rows[0];
+        assert_eq!((first.at, first.rect), (0, r));
+        c.event(Event::Up, 0);
+        assert!(c.window_event().is_none() && c.events_list().is_some());
     }
     #[test]
     fn a_loading_card_still_closes_with_escape() {

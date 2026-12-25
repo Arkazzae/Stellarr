@@ -366,9 +366,9 @@ impl Queue {
     pub(in crate::chat_ops) fn take(&mut self, mut rows: Vec<Scheduled>) {
         rows.retain(|r| self.source.holds(r));
         rows.sort_by_key(|r| (r.state == "failed", clock::parse(&r.send_at)));
-        let focused = self.focus.and_then(|f| {
-            let i = f.row()?;
-            Some((f, self.rows.get(i)?.id.clone()))
+        let [focused, pressed] = [self.focus, self.down].map(|spot| {
+            let spot = spot?;
+            Some((spot, self.rows.get(spot.row()?)?.id.clone()))
         });
         self.rows = rows;
         self.loading = false;
@@ -385,6 +385,9 @@ impl Queue {
         self.copied = self.copied.take().filter(alive);
         if let Some((spot, id)) = focused {
             self.focus = self.index(&id).map(|i| spot.on(i));
+        }
+        if let Some((spot, id)) = pressed {
+            self.down = self.index(&id).map(|i| spot.on(i));
         }
     }
     fn waiting(&self) -> usize {

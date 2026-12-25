@@ -42,6 +42,14 @@ impl Navigation {
             SectionKey::Section(_) => &s.title,
         })
     }
+    /// What the `i`th group is known by, wherever it stands.
+    pub(super) fn key(&self, i: usize) -> Option<&str> {
+        Some(match &self.groups.get(i)?.key {
+            SectionKey::Text => "text",
+            SectionKey::Voice => "voice",
+            SectionKey::Section(id) => id,
+        })
+    }
 }
 impl ChatScene {
     pub fn active_server(&self) -> usize {

@@ -996,6 +996,29 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
 }
 
 #[test]
+fn a_press_in_a_thread_outlives_reading_it_again() {
+    let mut c = scene(680, 900);
+    load(&mut c, true, 3);
+    c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
+    let chip = c.thread_front().unwrap().chips(1)[0];
+    c.event(Event::Move(chip.x + 2, chip.y + 6), 0);
+    c.event(Event::Down, 0);
+    c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
+    c.event(Event::Up, 0);
+    assert!(matches!(c.take_action(), Some(Action::Chat(0, Op::React(id, ..))) if id == "1"));
+    // What stands around the messages is no different.
+    let Action::Lookup(0, token, _) = c.panel.request(0, None) else {
+        panic!()
+    };
+    let close = c.thread_head_buttons(c.thread_rect())[1].1;
+    c.event(Event::Move(close.x + 2, close.y + 2), 0);
+    c.event(Event::Down, 0);
+    c.lookup_result(0, token, ResultView::Thread("0".into(), rows(3)));
+    c.event(Event::Up, 0);
+    assert!(!c.panel.reading());
+}
+
+#[test]
 fn changes_cancel_row_clicks_and_stale_dialogs() {
     let mut c = scene(680, 900);
     load(&mut c, true, 3);
@@ -1004,7 +1027,10 @@ fn changes_cancel_row_clicks_and_stale_dialogs() {
     let (chip, dots) = (front.chips(1)[0], front.dots(1));
     c.event(Event::Move(chip.x + 2, chip.y + 6), 0);
     c.event(Event::Down, 0);
-    c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
+    // Another reaction comes to stand where the pressed one was.
+    let mut changed = rich_rows(3);
+    changed[1].reactions.remove(0);
+    c.thread_result(ResultView::Thread("0".into(), changed));
     c.event(Event::Up, 0);
     assert!(c.take_action().is_none());
     // The phone's dots raise the message's actions.

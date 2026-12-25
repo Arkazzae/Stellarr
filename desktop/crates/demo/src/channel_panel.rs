@@ -204,7 +204,8 @@ pub(super) struct ChannelPanel {
     scroll: u32,
     /// The scrollbar's thumb held, and how far below its top.
     grab: Option<i32>,
-    down: Option<Target>,
+    /// What the button went down on, see [ChatScene::panel_press].
+    down: Option<list::Press>,
     pressed: Option<Hit>,
     /// The button went down in the field's words and is still held.
     selecting: bool,
@@ -476,7 +477,6 @@ impl ChatScene {
             return;
         }
         p.busy = false;
-        p.pressed = None;
         if p.reader.is_some() {
             self.thread_result(result);
             return;

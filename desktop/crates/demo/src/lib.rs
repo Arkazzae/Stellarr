@@ -587,6 +587,7 @@ impl ChatScene {
             self.shell.menu = None;
             self.close_channel_menu();
             self.field_menu.close();
+            self.focus.pressed = None;
         }
         if width >= 768 {
             self.shell.drawer = false;
@@ -657,7 +658,6 @@ impl ChatScene {
         self.reflow_thread();
         self.reflow_panel();
 
-        self.focus.pressed = None;
         self.settle_talk();
         self.refresh();
     }
@@ -762,6 +762,7 @@ impl ChatScene {
 
     /// Apply one input. True requests a redraw even for the final stationary frame.
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
+        self.follow_press();
         let event = self.far_in_words(event);
         self.clicks.hear(&event, now_ms);
         self.shell.turning.hear(&event, now_ms);
@@ -789,7 +790,8 @@ impl ChatScene {
         if used {
             self.hush_titles(pressed)
         }
-        let let_go = matches!(event, Event::Up | Event::Leave | Event::Blur);
+        let released = matches!(event, Event::Up);
+        let let_go = released || matches!(event, Event::Leave | Event::Blur);
         let picked = self.pick_follow(&event, now_ms);
         let yields = match event {
             Event::Extend(_) if self.pick_has_keys() => None,
@@ -818,6 +820,10 @@ impl ChatScene {
         }
         if pressed {
             self.begin_turning(now_ms)
+        }
+        if released {
+            // Whatever took it, nothing is held down any more.
+            self.focus.pressed = None
         }
         let redraw = self.activity_pointed() || redraw;
         let redraw = self.title_pointed() || redraw;
@@ -1091,6 +1097,7 @@ impl ChatScene {
             Event::Down => {
                 self.point_page();
                 self.focus.press();
+                self.note_press(self.focus.pressed);
                 if self.focus.pressed.is_some_and(Control::rests) {
                     (self.focus.focused, self.focus.pressed) = (None, None);
                 }
@@ -1111,8 +1118,7 @@ impl ChatScene {
                 }
             }
             Event::Up => {
-                self.point_page();
-                if let Some(c) = self.focus.release()
+                if let Some(c) = self.release_press()
                     && !matches!(c, Input | Query)
                 {
                     self.activate(c);

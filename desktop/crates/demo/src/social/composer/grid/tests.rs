@@ -184,7 +184,7 @@ fn the_arrows_cross_sections_and_leave_for_the_search() {
 }
 
 #[test]
-fn a_list_read_again_keeps_its_place_and_ends_a_press_only_if_it_changed() {
+fn a_list_read_again_keeps_its_place_and_a_press_on_what_is_still_there() {
     let at = place(414);
     let mut picker = open(&[":sun:", ":leaf:"]);
     press(&mut picker, at, &Button::Category(4));
@@ -195,9 +195,22 @@ fn a_list_read_again_keeps_its_place_and_ends_a_press_only_if_it_changed() {
     let r = rect(&g, &Button::Category(0)).unwrap();
     picker.event(&Event::Move(r.x + 4, r.y + 4), at);
     picker.event(&Event::Down, at);
-    picker.server(vec![":cat:".into()]);
+    picker.server(vec![":cat:".into(), ":sun:".into()]);
     picker.event(&Event::Up, at);
-    assert_eq!(grid(&picker, at).offset, g.offset);
+    assert_eq!(grid(&picker, at).offset, 0);
+    // The sun keeps its place, and gives it to the leaf.
+    let sun = rect(&grid(&picker, at), &Button::Item(EMOJI.len() + 1)).unwrap();
+    for (names, picked) in [
+        ([":sun:", ":leaf:"], None),
+        ([":leaf:", ":sun:"], Some(":sun:")),
+    ] {
+        picker.server(vec![":cat:".into(), ":sun:".into()]);
+        picker.event(&Event::Move(sun.x + 4, sun.y + 4), at);
+        picker.event(&Event::Down, at);
+        picker.server(names.map(String::from).to_vec());
+        assert_eq!(picker.event(&Event::Up, at).as_deref(), picked, "{names:?}");
+    }
+    picker.open();
     // A press beside a grid that takes one pick closes it.
     picker.event(&Event::Move(0, 0), at);
     picker.event(&Event::Down, at);

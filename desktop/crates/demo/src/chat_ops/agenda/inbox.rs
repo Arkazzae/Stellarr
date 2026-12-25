@@ -32,6 +32,22 @@ pub(in crate::chat_ops) enum Spot {
     Trash(usize),
     Older,
 }
+impl Spot {
+    fn row(self) -> Option<usize> {
+        match self {
+            Self::Row(i) | Self::Tick(i) | Self::Trash(i) => Some(i),
+            _ => None,
+        }
+    }
+    fn on(self, i: usize) -> Self {
+        match self {
+            Self::Row(_) => Self::Row(i),
+            Self::Tick(_) => Self::Tick(i),
+            Self::Trash(_) => Self::Trash(i),
+            s => s,
+        }
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 enum Pending {
     /// Accepts the invitation a row holds.
@@ -225,6 +241,9 @@ impl Inbox {
             return;
         }
         self.pending = self.pending.take().filter(|p| *p != Pending::First);
+        let pressed = self
+            .down
+            .and_then(|spot| Some((spot, self.items.get(spot.row()?)?.id.clone())));
         let fresh: Vec<String> = page.items.iter().map(|n| n.id.clone()).collect();
         let floor = page.items.iter().map(|n| n.sequence).min();
         let first_page = page.items.len();
@@ -240,6 +259,11 @@ impl Inbox {
         }
         self.items = page.items;
         self.items.extend(kept);
+        if let Some((spot, id)) = pressed {
+            // New ones came in above: a press stays with its own.
+            let place = self.items.iter().position(|n| n.id == id);
+            self.down = place.map(|i| spot.on(i));
+        }
         let last = self.items.len().saturating_sub(1);
         self.focus = self.focus.map(|f| match f {
             Spot::Row(i) | Spot::Tick(i) | Spot::Trash(i) if i > last => Spot::Close,
@@ -1366,6 +1390,22 @@ mod tests {
         assert_eq!(c.inbox().unwrap().items.len(), 3);
         assert!(c.tools.is_open());
         c.draw(&mut Surface::new(1280, 800));
+    }
+    #[test]
+    fn a_bin_held_while_a_notice_comes_in_removes_no_other() {
+        let mut c =
+            ChatScene::connected(1280, 800, "S".into(), "Me".into(), vec!["general".into()]);
+        let old = notice("a", 2, false, None);
+        open(&mut c, vec![old.clone()], 1, None);
+        let r = c.inbox_layout().unwrap().rect(Spot::Trash(0)).unwrap();
+        for e in [Event::Move(r.x + 3, r.y + 3), Event::Down] {
+            c.event(e, 0);
+        }
+        let new = notice("b", 3, false, None);
+        show_inbox(&mut c.tools, page(vec![new, old], 2, None));
+        assert_eq!(c.inbox_layout().unwrap().rect(Spot::Trash(0)), Some(r));
+        c.event(Event::Up, 0);
+        assert_eq!(c.take_action(), None);
     }
     #[test]
     fn what_the_pointer_rests_on_in_the_inbox_says_more() {

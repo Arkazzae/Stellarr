@@ -23,6 +23,12 @@ pub(crate) enum Part {
 }
 
 impl Reader {
+    /// Row `at` is gone. A press on a row after it goes along with that one,
+    /// and a press on it is over.
+    pub(super) fn press_without(&mut self, at: usize) {
+        let held = self.down.take().filter(|(n, _)| *n != at);
+        self.down = held.map(|(n, on)| (n - usize::from(n > at), on));
+    }
     /// Message `n`'s ID.
     pub(super) fn id(&self, n: usize) -> Option<&str> {
         self.rows.get(n)?.wire().map(|m| m.id.as_str())
