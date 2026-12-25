@@ -13,7 +13,7 @@ use stellarr_client::chat_ops::admin::bots::{
     Action as Bot, App, Catalogue, Change as Difference, ChangeSet, Entry, Installation, Party, Use,
 };
 use stellarr_client::chat_ops::agenda::clock;
-use stellarr_ui::text::LineBox;
+use stellarr_ui::text::{LineBox, bidi};
 
 /// What the pane shows besides the list: a bot being installed or managed,
 /// the channels ticked for it, and what the last change did.
@@ -35,9 +35,15 @@ fn rooms(i: &Installation) -> Vec<(Use, String)> {
         .collect()
 }
 /// Names a manifest's author wrote sit in a run isolated for direction, so
-/// a directional character in them cannot reorder what is around them.
+/// a directional character in them cannot reorder what is around them. Text
+/// without one needs no isolation, and the marks would take its whole line
+/// out of the app's own typeface.
 fn isolate(text: &str) -> String {
-    format!("\u{2068}{text}\u{2069}")
+    if text.lines().any(bidi::directional) {
+        format!("\u{2068}{text}\u{2069}")
+    } else {
+        text.to_owned()
+    }
 }
 fn same(a: &Party, b: &Party) -> bool {
     a.name == b.name && a.url == b.url
