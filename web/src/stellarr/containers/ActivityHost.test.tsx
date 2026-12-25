@@ -280,6 +280,24 @@ it("gives a release that declares it the keyboard in full screen, and tells it w
   });
 });
 
+it("gives the keyboard back when the activity ends while it has the screen", async () => {
+  const browser = withKeyboard();
+  const game = { ...session, permissions: ["input.keyboardLock"] };
+  setStubs({ activities: { voice: game } });
+  const view = render(
+    <ConfirmProvider>
+      <ActivityPanel slot="voice" session={game} target={null} />
+    </ConfirmProvider>,
+  );
+  goFullscreen(screen.getByRole("region", { name: "SyncTube" }));
+  await act(async () => {});
+  expect(browser.lock).toHaveBeenCalledOnce();
+  expect(browser.unlock).not.toHaveBeenCalled();
+
+  view.unmount();
+  expect(browser.unlock).toHaveBeenCalledOnce();
+});
+
 it("asks before the tab closes while the activity holds the keys, and never of the app's own way out", async () => {
   const game = { ...session, permissions: ["input.keyboardLock"] };
   setStubs({ activities: { personal: game } });
