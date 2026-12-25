@@ -1,4 +1,4 @@
-//! What others do to the channels of somebody who only watches,
+//! What others do to the channels and servers of somebody who only watches,
 //! against the real API: each change shows without any action of the
 //! watcher's own, and what happened behind a cut line shows once it is back.
 use super::{
@@ -7,7 +7,7 @@ use super::{
 };
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeMap;
-use stellarr_client::{chat_ops::admin::order::Layout, voice::Controller};
+use stellarr_client::{ServerInfo, chat_ops::admin::order::Layout, voice::Controller};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
 
 /// How long a change may take to show.
@@ -18,6 +18,8 @@ const SOON: Duration = Duration::from_secs(2);
 struct Watcher {
     client: Client,
     wake: Arc<Notify>,
+    server: String,
+    servers: Vec<ServerInfo>,
     layout: Arc<Layout>,
     voice: Option<Controller>,
     members: Vec<String>,
@@ -39,6 +41,8 @@ impl Watcher {
         let mut watcher = Self {
             client: Client::start(credentials, move || signal.notify_one()).unwrap(),
             wake,
+            server: String::new(),
+            servers: vec![],
             layout: Arc::new(Layout {
                 rooms: vec![],
                 sections: vec![],
@@ -58,9 +62,13 @@ impl Watcher {
                 Event::Bootstrap {
                     layout,
                     voice,
+                    server,
+                    servers,
                     members,
                     ..
                 } => {
+                    self.server = server.id;
+                    self.servers = servers;
                     self.layout = layout;
                     self.voice = Some(*voice);
                     self.members = members.into_iter().map(|m| m.display_name).collect();
@@ -88,6 +96,11 @@ impl Watcher {
                 }
                 Event::Withheld(_) => panic!("rooms were withheld with the server there"),
                 Event::Voice(update) => _ = self.voice.as_mut().unwrap().update(update),
+                Event::Servers(servers) => self.servers = servers,
+                Event::ServerUpdated(server) => {
+                    let listed = self.servers.iter_mut().find(|s| s.id == server.id);
+                    *listed.unwrap() = server;
+                }
                 Event::Unread(id, n) => _ = self.counts.insert(id, n),
                 Event::Status("Live") => self.live = true,
                 Event::Status("Reconnecting") => (self.live, self.lost) = (false, true),
@@ -145,6 +158,9 @@ impl Watcher {
     }
     async fn shows(&mut self, rail: &str) {
         self.soon(rail, |w| w.rail() == rail).await
+    }
+    fn names(&self) -> Vec<&str> {
+        self.servers.iter().map(|s| s.name.as_str()).collect()
     }
 }
 
@@ -479,4 +495,81 @@ async fn a_new_channel_counts_what_is_written_in_it() {
     watcher
         .soon("the deleted one", |w| w.counts.get(&news) == Some(&1))
         .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API"]
+async fn the_list_of_servers_follows_what_happens_elsewhere() {
+    let world = world().await;
+    let (host, reader) = (&world.host, &world.reader);
+    let mut watcher = Watcher::start(&world.server.origin, &world.password).await;
+    let home = watcher.servers[0].name.clone();
+    let make = async |name: &str| {
+        let made = host.call("POST", "/api/servers", "", json!({ "name": name }));
+        let server = id(&made.await);
+        let invite = host.call("POST", "/api/admin/invites", &server, json!({}));
+        let invite = invite.await["url"].as_str().unwrap().to_owned();
+        (server, invite.rsplit('/').next().unwrap().to_owned())
+    };
+
+    // Joined in another session of the same account.
+    let (crew, code) = make("Crew").await;
+    let join = format!("/api/invites/{code}/join");
+    reader.call("POST", &join, "", json!(null)).await;
+    watcher
+        .soon("joined", |w| w.names() == [&home, "Crew"])
+        .await;
+
+    // It takes another name and a picture.
+    let name = json!({"name":"Crew of nine"});
+    host.call("PATCH", "/api/admin/server", &crew, name).await;
+    watcher
+        .soon("renamed", |w| w.names() == [&home, "Crew of nine"])
+        .await;
+    let mut icon = std::io::Cursor::new(vec![]);
+    image::DynamicImage::new_rgb8(64, 64)
+        .write_to(&mut icon, image::ImageFormat::Png)
+        .unwrap();
+    let part = reqwest::multipart::Part::bytes(icon.into_inner())
+        .file_name("icon.png")
+        .mime_str("image/png")
+        .unwrap();
+    host.http
+        .post(format!("{}/api/admin/server/icon", host.origin))
+        .header("x-stellarr-server", &crew)
+        .multipart(reqwest::multipart::Form::new().part("file", part))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    watcher
+        .soon("its picture", |w| w.servers[1].icon_url.is_some())
+        .await;
+
+    // Removed from it, by way of another connection's server.
+    let path = format!("/api/admin/members/{}", reader.id);
+    host.call("DELETE", &path, &crew, json!(null)).await;
+    watcher.soon("removed", |w| w.names() == [&home]).await;
+
+    // The one that is open is deleted: the account goes on in its next.
+    let (club, code) = make("Club").await;
+    let join = format!("/api/invites/{code}/join");
+    reader.call("POST", &join, "", json!(null)).await;
+    watcher
+        .soon("joined another", |w| w.names() == [&home, "Club"])
+        .await;
+    assert!(watcher.client.command(Command::Server(club.clone())));
+    let limit = Duration::from_secs(20);
+    watcher
+        .within(limit, "the other server", |w| w.server == club && w.live)
+        .await;
+    host.call("DELETE", "/api/admin/server", &club, json!(null))
+        .await;
+    watcher
+        .soon("home again", |w| {
+            w.server == world.home && w.names() == [&home]
+        })
+        .await;
+    watcher.live().await;
 }

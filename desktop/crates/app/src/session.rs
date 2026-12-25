@@ -149,6 +149,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::ChannelLayout { .. }
         | Update::Withheld(_)
         | Update::ServerUpdated(_)
+        | Update::Servers(_)
         | Update::SwitchFailed
         | Update::Profile(_)
         | Update::CustomStatus(_)
@@ -2375,6 +2376,22 @@ impl Session {
                     chat.server_icon(i, server.icon_url);
                 }
             }
+            Update::Servers(servers) => {
+                if let Some(chat) = &mut self.chat {
+                    let ids = servers.iter().map(|s| s.id.clone()).collect();
+                    let old = std::mem::replace(&mut self.servers, ids);
+                    let servers = servers.into_iter().map(|s| (s.name, s.icon_url));
+                    chat.list_servers(servers.collect(), |i| {
+                        let id = old.get(i)?;
+                        self.servers.iter().position(|s| s == id)
+                    });
+                    // A notice opens its server by the place in the list.
+                    chat.invalidate(stellarr_client::live::Changes {
+                        inbox: true,
+                        ..Default::default()
+                    });
+                }
+            }
             Update::Withheld(layout) => {
                 if let Some(chat) = &mut self.chat {
                     for (count, id) in self.unread.iter_mut().zip(&self.ids) {
@@ -2839,6 +2856,7 @@ fn what_only_the_rooms_show_leaves_the_stage_window_be() {
         Update::Voice(Call::Connected(1)),
         Update::ReducedMotion(true),
         Update::SwitchFailed,
+        Update::Servers(vec![]),
     ] {
         assert_eq!(reach(&update), Some(Cause::Update), "{update:?}");
     }

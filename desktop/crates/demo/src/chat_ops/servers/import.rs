@@ -364,6 +364,12 @@ impl ChatScene {
             w.destination = index
         }
     }
+    /// The list of servers changed: the made one stands elsewhere, or went.
+    pub(super) fn import_moved(&mut self, place: &dyn Fn(usize) -> Option<usize>) {
+        if let Some(w) = &mut self.tools.import {
+            w.destination = w.destination.and_then(place)
+        }
+    }
     pub fn import_deadline(&self) -> Option<u64> {
         self.tools.import.as_ref()?.next
     }

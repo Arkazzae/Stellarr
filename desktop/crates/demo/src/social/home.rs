@@ -219,6 +219,20 @@ impl ChatScene {
         };
         self.profile_width() == 0 && shown && !self.cinema_here()
     }
+    /// The list of servers changed: their tiles beside the conversations
+    /// stand elsewhere, or went.
+    pub(crate) fn social_servers_moved(&mut self, place: &dyn Fn(usize) -> Option<usize>) {
+        let social = &mut self.social;
+        for held in [
+            &mut social.home.focus,
+            &mut social.hover,
+            &mut social.pressed,
+        ] {
+            if let Some(Button::Server(i)) = *held {
+                *held = place(i).map(Button::Server)
+            }
+        }
+    }
     /// What a press at the pointer would land on.
     pub(super) fn under_pointer(&self) -> Option<Button> {
         let (x, y) = self.social.home.mouse?;

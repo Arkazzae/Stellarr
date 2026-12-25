@@ -103,6 +103,17 @@ fn sure(layout: &Layout, name: &str, data: &Value) -> Layout {
     left
 }
 
+impl Bootstrap {
+    /// Has the open server among the others as it says it is itself.
+    pub(super) fn list_open_server(&mut self) {
+        let open = &self.server;
+        match self.servers.iter_mut().find(|s| s.id == open.id) {
+            Some(listed) => listed.clone_from(open),
+            None => self.servers.push(open.clone()),
+        }
+    }
+}
+
 impl crate::ServerInfo {
     pub(super) fn queue_icon(&self, images: &crate::images::Sender) {
         if let Some(path) = &self.icon_url {
@@ -123,8 +134,9 @@ impl Chat<'_> {
         }
         if name == "ServerUpdated" {
             if let Ok(server) = serde_json::from_value::<crate::ServerInfo>(data)
-                && self.servers.contains(&server.id)
+                && let Some(listed) = self.servers.iter_mut().find(|s| s.id == server.id)
             {
+                listed.clone_from(&server);
                 server.queue_icon(&self.images);
                 self.out.emit(Event::ServerUpdated(server)).await;
             }
@@ -145,6 +157,52 @@ impl Chat<'_> {
             return None;
         }
         Some(sure(&self.layout, name, &data))
+    }
+
+    /// Takes the account's list of servers as it is now.
+    pub(super) async fn list_servers(&mut self, servers: Vec<crate::ServerInfo>) {
+        if self.servers == servers {
+            return;
+        }
+        for gone in &self.servers {
+            if !servers.iter().any(|s| s.id == gone.id) {
+                crate::drafts::lose_server(&self.api.origin, &gone.id);
+            }
+        }
+        for server in &servers {
+            if !self.servers.contains(server) {
+                server.queue_icon(&self.images);
+            }
+        }
+        self.servers.clone_from(&servers);
+        self.out.emit(Event::Servers(servers)).await;
+    }
+    /// Takes a server off that list. The open one stays.
+    pub(super) async fn unlist_server(&mut self, id: &str) {
+        let mut servers = self.servers.clone();
+        servers.retain(|s| s.id != id || s.id == self.api.server);
+        self.list_servers(servers).await;
+    }
+    /// Takes one change of that list. False when the open server is gone from
+    /// it.
+    pub(super) async fn server_listed(&mut self, data: &Value) -> bool {
+        let (Some(id), Some(server)) = (data["serverId"].as_str(), data.get("server")) else {
+            return true;
+        };
+        match serde_json::from_value::<Option<crate::ServerInfo>>(server.clone()) {
+            Ok(Some(server)) if server.id == id && crate::http::valid_id(id) => {
+                let mut servers = self.servers.clone();
+                match servers.iter_mut().find(|s| s.id == server.id) {
+                    Some(listed) => *listed = server,
+                    None => servers.push(server),
+                }
+                self.list_servers(servers).await;
+            }
+            Ok(None) if id == self.api.server => return false,
+            Ok(None) => self.unlist_server(id).await,
+            _ => {}
+        }
+        true
     }
 
     /// Takes what is not in `sure` off the screen until the server says what
@@ -221,7 +279,13 @@ impl Chat<'_> {
         }
         self.ids = ids;
         self.layout = order::navigation(data);
+        // How the open server looks goes with its channels, below.
         data.server.queue_icon(&self.images);
+        if let Some(open) = self.servers.iter_mut().find(|s| s.id == data.server.id) {
+            open.clone_from(&data.server);
+        }
+        data.list_open_server();
+        self.list_servers(std::mem::take(&mut data.servers)).await;
         for path in data.members.iter().filter_map(|m| m.avatar_url.as_ref()) {
             if self.faces.insert(path.clone()) {
                 crate::images::queue(&self.images, path, true);

@@ -704,3 +704,39 @@ fn a_window_back_in_front_asks_what_was_never_told() {
     live.answer(seen(&["general", OTHER, "made"]));
     assert_eq!(live.told_rooms(), ["v", "general", OTHER, "made"]);
 }
+
+#[test]
+fn the_list_of_servers_takes_what_each_connection_hears() {
+    let mut live = Live::new();
+    let listed = |live: &Live| loop {
+        match live.next() {
+            Event::Servers(list) => return list.into_iter().map(|s| s.name).collect::<Vec<_>>(),
+            Event::Status(_) | Event::Snapshot { .. } => {}
+            other => panic!("{other:?} instead"),
+        }
+    };
+    let crew =
+        |name: &str| json!({"serverId":"crew","server":{"id":"crew","name":name,"iconUrl":null}});
+    live.say("ServerListChanged", crew("Crew"));
+    assert_eq!(listed(&live), ["Server", "Crew"]);
+    // The same again is no news.
+    live.say("ServerListChanged", crew("Crew"));
+    live.say("ServerListChanged", crew("Crew of nine"));
+    assert_eq!(listed(&live), ["Server", "Crew of nine"]);
+    live.say(
+        "ServerListChanged",
+        json!({"serverId":"crew","server":null}),
+    );
+    assert_eq!(listed(&live), ["Server"]);
+    // Being removed is told by every version of the server.
+    live.say("ServerListChanged", crew("Crew"));
+    assert_eq!(listed(&live), ["Server", "Crew"]);
+    live.say(
+        "ServerAccessRevoked",
+        json!({"serverId":"crew","kind":"kicked"}),
+    );
+    assert_eq!(listed(&live), ["Server"]);
+    // A server that went while it was chosen refuses the switch.
+    assert!(live.client.command(Command::Server("crew".into())));
+    while !matches!(live.next(), Event::SwitchFailed) {}
+}
