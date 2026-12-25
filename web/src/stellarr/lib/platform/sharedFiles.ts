@@ -1,6 +1,10 @@
 import { openDatabase, requestResult, transactionDone } from "@/lib/chatTranslation/idb";
 
+import { isPhoneOrTablet } from "./device";
+
 // Shared with receiveShare() in the root service worker.
+export const SHARES_DATABASE = "stellarr-incoming-shares";
+
 interface Incoming {
   owner: string | null;
   expires: number;
@@ -8,7 +12,7 @@ interface Incoming {
 }
 
 async function transaction<T>(action: (store: IDBObjectStore) => Promise<T>): Promise<T> {
-  const db = await openDatabase("stellarr-incoming-shares", 1, db => db.createObjectStore("shares"));
+  const db = await openDatabase(SHARES_DATABASE, 1, db => db.createObjectStore("shares"));
   try {
     const tx = db.transaction("shares", "readwrite");
     const [result] = await Promise.all([action(tx.objectStore("shares")), transactionDone(tx)]);
@@ -19,8 +23,10 @@ async function transaction<T>(action: (store: IDBObjectStore) => Promise<T>): Pr
 }
 
 /** Preserve a signed-out handoff through login, drop files belonging to an ended session. */
-export function setShareOwner(owner: string | null) {
-  return transaction(async store => {
+export async function setShareOwner(owner: string | null) {
+  // Only a phone or tablet shares files with the page; a computer keeps no database for them.
+  if (!isPhoneOrTablet()) return;
+  await transaction(async store => {
     const ids = await requestResult(store.getAllKeys());
     for (const id of ids) {
       if (id === "owner") continue;

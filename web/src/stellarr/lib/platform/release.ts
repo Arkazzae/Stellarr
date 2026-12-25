@@ -1,6 +1,7 @@
 import type { ConnectionPort, ConnectionStatus } from "@/ports/presence";
 
 import { reloadPage } from "./closing";
+import { isPhoneOrTablet } from "./device";
 import { keepShell } from "./worker";
 
 /**
@@ -53,7 +54,7 @@ export interface ReleaseWatcherDeps {
   /**
    * Has the service worker keep the shell of the release the server serves
    * now (`keepShell` in `./worker`). False means the worker could not, and
-   * the page must not reload. Absent where there is no worker to ask.
+   * the page must not reload. Absent on a computer, which has no worker.
    */
   keepShell?(): Promise<boolean>;
 }
@@ -273,7 +274,7 @@ export function releaseWatcher(): ReleaseWatcher {
     readReloadedFor: () => window.sessionStorage.getItem(RELOADED_FOR_KEY),
     writeReloadedFor: (id) => window.sessionStorage.setItem(RELOADED_FOR_KEY, id),
     reload: reloadPage,
-    keepShell,
+    keepShell: isPhoneOrTablet() ? keepShell : undefined,
   });
   return shared;
 }

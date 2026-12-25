@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectionPort, ConnectionStatus } from "@/ports/presence";
+import { visitFrom } from "@/test/device";
 
 import {
   createReleaseWatcher,
@@ -117,6 +118,33 @@ describe("the one reload per release", () => {
     watcher.subscribe(listener);
     await watcher.check();
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an update on a computer", () => {
+  const reloadPage = vi.fn();
+
+  afterEach(() => {
+    vi.doUnmock("./closing");
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, "serviceWorker");
+    document.head.innerHTML = "";
+  });
+
+  it("reloads without waiting for a worker, though a browser may still have one", async () => {
+    visitFrom("Mac");
+    vi.resetModules();
+    vi.doMock("./closing", () => ({ reloadPage }));
+    document.head.innerHTML = '<meta name="stellarr-release" content="a">';
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "b" })));
+    const ready = vi.fn(() => new Promise(() => undefined));
+    Object.defineProperty(navigator, "serviceWorker", { value: { get ready() { return ready(); } }, configurable: true });
+    const { checkRelease } = await import("./release");
+
+    await checkRelease();
+
+    expect(reloadPage).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
   });
 });
 
