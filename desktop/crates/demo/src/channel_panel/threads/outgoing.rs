@@ -49,6 +49,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            bots: None,
             translations: &self.translations,
         };
         t.rows.push(Row::threaded(wire, &self.shell.me_id, by));

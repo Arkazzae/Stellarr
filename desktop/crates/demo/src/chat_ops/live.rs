@@ -41,7 +41,10 @@ impl ChatScene {
         channels: &[String],
     ) {
         let changes = self.pending_changes;
-        let quiet = !self.scheduled_stale && !self.delivery_wanted() && !self.board_wanted();
+        let quiet = !self.scheduled_stale
+            && !self.delivery_wanted()
+            && !self.board_wanted()
+            && self.wanted_offer().is_none();
         if changes == Changes::default() && quiet {
             return;
         }
@@ -56,6 +59,9 @@ impl ChatScene {
     pub(in crate::chat_ops) fn refresh_sent(&mut self, changes: Changes, busy: bool) {
         self.scheduled_stale = false;
         self.shell.board.asked |= self.board_wanted();
+        if self.wanted_offer().is_some() {
+            self.next_offer();
+        }
         self.delivery_asked();
         if busy {
             self.pending_changes.inbox = self.tools.busy && changes.inbox;
@@ -72,6 +78,17 @@ impl ChatScene {
         busy: bool,
     ) -> Vec<Read> {
         let mut reads = vec![];
+        // Which bots answer here, once per opened channel. Changes are read
+        // under the number of that read.
+        if let Some(token) = self.wanted_offer() {
+            reads.push(Read {
+                target: Target::Suggestions(token),
+                nonce: String::new(),
+                user: user.into(),
+                server: server.into(),
+                channel: channels.get(self.active).cloned().unwrap_or_default(),
+            });
+        }
         let mut add = |target: Target, nonce: &str| {
             if target.affected(self.pending_changes) {
                 reads.push(Read {
@@ -204,8 +221,8 @@ impl ChatScene {
             return;
         }
         match (&read.target, result) {
-            (Target::Suggestions(token), Ok(Page::Admin(Panel::Commands(list)))) => {
-                self.receive_commands(*token, list)
+            (Target::Suggestions(token), Ok(Page::Admin(Panel::Commands(offer)))) => {
+                self.receive_offer(*token, Some(offer))
             }
             (Target::Inbox(None), Ok(Page::Agenda(View::Inbox(page)))) if read.nonce.is_empty() => {
                 self.inbox_behind(page)

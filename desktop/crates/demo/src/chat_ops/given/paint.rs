@@ -1,7 +1,8 @@
 //! The lines of a reader's commands under the last message, laid out and
 //! drawn after `CommandNotice.module.css`. They take their room from the
 //! space the history keeps under its last row, so they scroll with it and
-//! no row knows of them.
+//! no row knows of them. The notices under a message that called a bot have
+//! the same look.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::event::{line_at, moved, px};
@@ -40,12 +41,12 @@ struct Words {
     lines: Vec<String>,
 }
 /// One line, laid out from the corner of the strip under the last message.
-struct Laid {
+pub(super) struct Laid {
     card: Rect,
     words: Vec<Words>,
-    dismiss: Option<Rect>,
+    pub dismiss: Option<Rect>,
     /// Where the next one starts, in hundredths of a pixel.
-    end: u32,
+    pub end: u32,
 }
 /// The lines of a channel, with the day over them when it needs one.
 struct Lines<'a> {
@@ -55,8 +56,75 @@ struct Lines<'a> {
 }
 
 /// The web's page draws a run of spaces and line breaks as one space.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// The bot's own words for a no, said to be its.
+pub(super) fn bots_reason(reason: &str) -> String {
+    let reason = plain(reason);
+    tr_fmt!(
+        "Powód podany przez bota: {reason}",
+        "The bot's reason: {reason}",
+        "Grund des Bots: {reason}"
+    )
+}
+
+impl Laid {
+    /// A box with what became of a command and the bot's reason, and with
+    /// "Zamknij" when it `ends`. It lies `top` hundredths under the corner
+    /// it is laid out from, `side` pixels in from both ends of its `w`.
+    pub fn of(
+        (text, reason): (String, Option<String>),
+        ends: bool,
+        w: u32,
+        side: i32,
+        top: u32,
+    ) -> Self {
+        let wide = w.saturating_sub(2 * side as u32);
+        let dismiss =
+            ends.then(|| WORDS.width(web!("integration.command.dismiss")) + 2 * DISMISS.1 as u32);
+        let taken = 2 * PAD as u32 + ICON + GAP as u32 + dismiss.map_or(0, |w| w + GAP as u32);
+        let body = wide.saturating_sub(taken).max(1);
+        let own = web!("integration.command.private").to_owned();
+        let inside = top + AIR + OVER;
+        let mut at = inside;
+        let mut words = vec![];
+        for (face, tall, ink, said) in [
+            (WORDS, WORDS_LINE, INK, Some(text)),
+            (WORDS, WORDS_LINE, BODY, reason),
+            (PRIVATE, PRIVATE_LINE, DIM, Some(own)),
+        ] {
+            let Some(said) = said else { continue };
+            let lines: Vec<_> = face.wrap(&said, body).map(str::to_owned).collect();
+            let top = at;
+            at += tall * lines.len() as u32;
+            words.push(Words {
+                face,
+                tall,
+                ink,
+                top,
+                lines,
+            });
+        }
+        let button = WORDS_LINE + 2 * DISMISS.0;
+        let least = if dismiss.is_some() { button } else { ICON_BOX };
+        let bottom = at.max(inside + least) + OVER;
+        let y = px(top + AIR);
+        Self {
+            card: Rect::new(side, y, wide, (px(bottom) - y) as u32),
+            words,
+            dismiss: dismiss.map(|w| {
+                let y = px(inside);
+                let x = side + wide as i32 - PAD - w as i32;
+                Rect::new(x, y, w, (px(inside + button) - y) as u32)
+            }),
+            end: bottom + AIR,
+        }
+    }
+    /// Its box, laid out from (`x`, `y`).
+    pub fn card(&self, x: i32, y: i32) -> Rect {
+        moved(self.card, x, y)
+    }
 }
 
 impl Line {
@@ -87,62 +155,10 @@ impl Line {
             ),
         };
         let reason = match &self.phase {
-            Phase::Declined(Some(reason)) => {
-                let reason = plain(reason);
-                Some(tr_fmt!(
-                    "Powód podany przez bota: {reason}",
-                    "The bot's reason: {reason}",
-                    "Grund des Bots: {reason}"
-                ))
-            }
+            Phase::Declined(Some(reason)) => Some(bots_reason(reason)),
             _ => None,
         };
         (text, reason)
-    }
-    /// The line `top` hundredths under the strip's corner, `side` pixels in
-    /// from both ends of its `w`.
-    fn lay(&self, w: u32, side: i32, top: u32) -> Laid {
-        let wide = w.saturating_sub(2 * side as u32);
-        let dismiss = (self.phase != Phase::Pending)
-            .then(|| WORDS.width(web!("integration.command.dismiss")) + 2 * DISMISS.1 as u32);
-        let taken = 2 * PAD as u32 + ICON + GAP as u32 + dismiss.map_or(0, |w| w + GAP as u32);
-        let body = wide.saturating_sub(taken).max(1);
-        let (text, reason) = self.says();
-        let own = web!("integration.command.private").to_owned();
-        let inside = top + AIR + OVER;
-        let mut at = inside;
-        let mut words = vec![];
-        for (face, tall, ink, said) in [
-            (WORDS, WORDS_LINE, INK, Some(text)),
-            (WORDS, WORDS_LINE, BODY, reason),
-            (PRIVATE, PRIVATE_LINE, DIM, Some(own)),
-        ] {
-            let Some(said) = said else { continue };
-            let lines: Vec<_> = face.wrap(&said, body).map(str::to_owned).collect();
-            let top = at;
-            at += tall * lines.len() as u32;
-            words.push(Words {
-                face,
-                tall,
-                ink,
-                top,
-                lines,
-            });
-        }
-        let button = WORDS_LINE + 2 * DISMISS.0;
-        let least = if dismiss.is_some() { button } else { ICON_BOX };
-        let bottom = at.max(inside + least) + OVER;
-        let y = px(top + AIR);
-        Laid {
-            card: Rect::new(side, y, wide, (px(bottom) - y) as u32),
-            words,
-            dismiss: dismiss.map(|w| {
-                let y = px(inside);
-                let x = side + wide as i32 - PAD - w as i32;
-                Rect::new(x, y, w, (px(inside + button) - y) as u32)
-            }),
-            end: bottom + AIR,
-        }
     }
 }
 
@@ -167,7 +183,8 @@ impl ChatScene {
                     end = 100 * DAY_LINE;
                 }
             }
-            let laid = line.lay(w, side, end);
+            let ends = line.phase != Phase::Pending;
+            let laid = Laid::of(line.says(), ends, w, side, end);
             end = laid.end;
             lines.push((line, laid));
         }
@@ -215,26 +232,36 @@ impl ChatScene {
     }
     fn paint_given_lines(&self, s: &mut Surface, given: &Lines<'_>, x: i32, y: i32) {
         for (line, laid) in &given.lines {
-            let card = moved(laid.card, x, y);
-            if line.phase == Phase::Pending {
-                s.border(card, 14, 1, LINE);
-            } else {
-                shell::dashed(s, card, 14, LINE);
+            self.paint_notice_box(s, laid, (x, y), Control::Given(line.seq));
+        }
+    }
+    /// The box of a line, dashed once it has ended, with `c` in it.
+    pub(super) fn paint_notice_box(
+        &self,
+        s: &mut Surface,
+        laid: &Laid,
+        (x, y): (i32, i32),
+        c: Control,
+    ) {
+        let card = laid.card(x, y);
+        if laid.dismiss.is_none() {
+            s.border(card, 14, 1, LINE);
+        } else {
+            shell::dashed(s, card, 14, LINE);
+        }
+        let left = card.x + PAD;
+        icon(s, "bot", left, card.y + 11, ICON, DIM);
+        for words in &laid.words {
+            for (n, text) in words.lines.iter().enumerate() {
+                let top = words.top + words.tall * n as u32;
+                let line = line_at(words.face, y, top, words.tall);
+                words
+                    .face
+                    .draw(s, left + ICON as i32 + GAP, line, text, words.ink);
             }
-            let left = card.x + PAD;
-            icon(s, "bot", left, card.y + 11, ICON, DIM);
-            for words in &laid.words {
-                for (n, text) in words.lines.iter().enumerate() {
-                    let top = words.top + words.tall * n as u32;
-                    let line = line_at(words.face, y, top, words.tall);
-                    words
-                        .face
-                        .draw(s, left + ICON as i32 + GAP, line, text, words.ink);
-                }
-            }
-            if let Some(r) = laid.dismiss {
-                self.paint_dismiss(s, moved(r, x, y), Control::Given(line.seq));
-            }
+        }
+        if let Some(r) = laid.dismiss {
+            self.paint_dismiss(s, moved(r, x, y), c);
         }
     }
     fn paint_dismiss(&self, s: &mut Surface, r: Rect, c: Control) {
@@ -275,7 +302,7 @@ impl ChatScene {
             tree.plain(at("day", access::Line::Day), r, node);
         }
         for (line, laid) in &given.lines {
-            let Some(r) = moved(laid.card, x, y).intersection(area) else {
+            let Some(r) = laid.card(x, y).intersection(area) else {
                 continue;
             };
             let (text, reason) = line.says();

@@ -42,6 +42,65 @@ impl Interaction {
     }
 }
 
+/// Why a bot that was called gave no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// With the bot's own words for it, which nothing translates.
+    Declined(Option<String>),
+    Timeout,
+    /// The message or the reader's right to call went meanwhile.
+    Invalid,
+    /// It is not connected, or was called too often.
+    Unavailable,
+}
+/// A message of the reader's called a bot, by its name or as a reply to it,
+/// and no answer comes. An answer comes as an ordinary message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unanswered {
+    pub id: String,
+    /// The message that called it.
+    pub message: String,
+    /// It answered one of the bot's, else it names the bot.
+    pub reply: bool,
+    /// Which bot it was, where the server says so.
+    pub bot: Option<Called>,
+    pub why: Why,
+}
+/// The bot of a call, as the server names it with the call's end.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Called {
+    pub name: String,
+    /// Whose messages the bot's are.
+    pub author_id: String,
+}
+impl Unanswered {
+    /// What `CommandFinished` says of such a call.
+    pub(crate) fn read(value: &Value) -> Option<Self> {
+        let id = |key: &str| {
+            let id = value[key].as_str().filter(|id| valid_id(id))?;
+            Some(id.to_owned())
+        };
+        let why = if value["outcome"] == "unavailable" {
+            Why::Unavailable
+        } else {
+            match Interaction::read(value, "outcome")?.outcome {
+                Outcome::Declined(reason) => Why::Declined(reason),
+                Outcome::Timeout => Why::Timeout,
+                Outcome::Invalid => Why::Invalid,
+                Outcome::Pending | Outcome::Answered => return None,
+            }
+        };
+        Some(Self {
+            id: id("interactionId")?,
+            message: id("sourceMessageId")?,
+            reply: value["kind"] == "reply",
+            bot: Called::deserialize(&value["bot"]).ok(),
+            why,
+        })
+    }
+}
+
 /// Which limit a command ran into, when the server names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit {
@@ -155,6 +214,42 @@ fn an_answer_says_how_a_command_stands() {
         read("outcome", json!({"interactionId":"","outcome":"answered"})),
         None
     );
+}
+#[test]
+fn a_call_without_an_answer_says_why_and_at_which_message() {
+    let ended = |outcome: &str, more: Value| {
+        let mut data = json!({"interactionId":"i","channelId":"c","messageId":null,"reason":null,
+            "kind":"mention","sourceMessageId":"m","outcome":outcome});
+        let all = data.as_object_mut().unwrap();
+        all.extend(more.as_object().unwrap().clone());
+        Unanswered::read(&data)
+    };
+    let call = |why| {
+        Some(Unanswered {
+            id: "i".into(),
+            message: "m".into(),
+            reply: false,
+            bot: None,
+            why,
+        })
+    };
+    assert_eq!(ended("unavailable", json!({})), call(Why::Unavailable));
+    assert_eq!(ended("timeout", json!({})), call(Why::Timeout));
+    assert_eq!(ended("invalid", json!({})), call(Why::Invalid));
+    assert_eq!(
+        ended("declined", json!({"reason":" Nie teraz "})),
+        call(Why::Declined(Some("Nie teraz".into())))
+    );
+    let bot = json!({"name":"Helium","slug":"helium","authorId":"w"});
+    let named = ended("timeout", json!({"bot":bot,"kind":"reply"})).unwrap();
+    let called = Called {
+        name: "Helium".into(),
+        author_id: "w".into(),
+    };
+    assert_eq!((named.bot, named.reply), (Some(called), true));
+    // The answer is a message, and one without its message has no place.
+    assert_eq!(ended("answered", json!({"messageId":"a"})), None);
+    assert_eq!(ended("timeout", json!({"sourceMessageId":null})), None);
 }
 #[test]
 fn a_refusal_says_which_limit_or_which_option_it_was() {

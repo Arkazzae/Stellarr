@@ -9,6 +9,15 @@ pub(super) fn tag(kind: Integration) -> &'static str {
         Integration::Webhook => "Webhook",
     }
 }
+/// What a bot that may read a channel's messages does there, said where it is
+/// called and on its card.
+pub(crate) fn reads_history() -> &'static str {
+    tr!(
+        "Czyta ostatnie wiadomości, gdy go zawołasz",
+        "Reads recent messages here when called",
+        "Liest hier die letzten Nachrichten, wenn Sie ihn rufen"
+    )
+}
 /// Who wrote a message, as their card is opened from it.
 struct Writer {
     message: String,
@@ -83,14 +92,17 @@ impl ChatScene {
     }
     /// The card of a bot whose command is chosen, beside its name there.
     pub(crate) fn open_command_bot(&mut self, bot: &Bot) {
+        self.open_bot(bot.author_id.clone(), bot.name.clone(), Anchor::Command);
+    }
+    /// The card of the bot that writes as `author`.
+    pub(crate) fn open_bot(&mut self, author: String, name: String, anchor: Anchor) {
         let posted = Posted {
             kind: Integration::Bot,
-            name: bot.name.clone(),
+            name,
             answer: Answer::Waiting,
         };
-        let author = bot.author_id.clone();
         let ask = Op::BotCard(author.clone());
-        self.ask_integration(author, posted, Anchor::Command, ask);
+        self.ask_integration(author, posted, anchor, ask);
     }
     /// Shows what is known of an integration and asks the server for the
     /// rest of its card.

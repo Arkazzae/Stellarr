@@ -541,7 +541,7 @@ impl ChatScene {
         active.seen = Some((active.current, active.words().to_owned()));
         active.dismissed = false;
         p.people = People::default();
-        p.find_people(&self.shell.me_id);
+        self.look_for_people();
     }
     /// The person goes in the argument, and the keys to the next one.
     pub(super) fn pick_person(&mut self, i: usize) {

@@ -740,6 +740,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            bots: None,
             translations: &self.translations,
         };
         let mut row = Row::channel(
@@ -778,6 +779,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            bots: None,
             translations: &self.translations,
         };
         let page = |row: &Row| row.body.trim_start().starts_with("https://");

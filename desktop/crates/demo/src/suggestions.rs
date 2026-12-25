@@ -1,5 +1,5 @@
-//! What stands over a field while something is typed in it: the people a
-//! name after "@" may mean, and the commands after a slash or behind the
+//! What stands over a field while something is typed in it: the people and
+//! the bots a name after "@" may mean, and the commands after a slash or behind the
 //! plus, in the channel's composer and in an open thread's. A private
 //! conversation's has the commands alone, as on the web.
 use super::*;
@@ -12,6 +12,7 @@ use stellarr_client::chat_ops::{MAX_ATTACHMENTS, Op, admin::BotCommand};
 use stellarr_ui::text::{Face, baseline};
 mod arguments;
 mod bot_name;
+mod callable;
 mod commands;
 mod giving;
 mod matching;
@@ -23,6 +24,7 @@ mod sheet;
 mod when;
 use arguments::Active;
 pub(crate) use arguments::{Part, Typed};
+pub(crate) use bot_name::opens_card;
 use commands::Listing;
 use giving::Out;
 use people::People;
@@ -127,8 +129,9 @@ impl Suggestions {
         self.permissions.iter().any(|k| k == key)
     }
     /// Looks for the people again, keeping the place in the list. A command
-    /// takes anyone but oneself.
-    fn find_people(&mut self, me: &str) {
+    /// takes anyone but oneself. The `bots` stand after the people where a
+    /// message calls them: in a channel, not in its threads.
+    fn find_people(&mut self, me: &str, bots: &inline::Bots) {
         let members = self.members.iter();
         let found = if let Some(active) = &self.active {
             let others = members.filter(|m| m.id != me);
@@ -138,10 +141,16 @@ impl Suggestions {
         } else {
             let named = members.filter(|m| !m.reserved);
             let groups = self.allowed("mentionEveryone");
-            self.name
-                .as_ref()
-                .filter(|_| !self.dismissed)
-                .map(|name| people::matching(named, &name.query, groups))
+            let desk = self.desk.as_ref();
+            let calls = matches!(desk, Some(Desk::Room(place)) if place.thread.is_none());
+            let name = self.name.as_ref().filter(|_| !self.dismissed);
+            name.map(|name| {
+                let mut found = people::matching(named, &name.query, groups);
+                if calls {
+                    found.extend(people::bots(bots, &self.members, &name.query));
+                }
+                found
+            })
         };
         let p = &mut self.people;
         let before = std::mem::replace(&mut p.found, found.unwrap_or_default());
@@ -156,9 +165,17 @@ impl Suggestions {
 }
 
 impl ChatScene {
+    /// Looks for the people again. A message for later calls no bot, so it is
+    /// offered none.
+    fn look_for_people(&mut self) {
+        let none = inline::Bots::default();
+        let later = self.channel_later_at().is_some();
+        let bots = if later { &none } else { &self.callable };
+        self.suggestions.find_people(&self.shell.me_id, bots);
+    }
     pub fn composer_permissions(&mut self, permissions: Vec<String>) {
         self.suggestions.permissions = permissions;
-        self.suggestions.find_people(&self.shell.me_id);
+        self.look_for_people();
         self.follow_commands();
         self.recheck_sheet();
     }
@@ -188,7 +205,7 @@ impl ChatScene {
         self.suggestions
             .members
             .sort_unstable_by(|a, b| a.key.cmp(&b.key));
-        self.suggestions.find_people(&self.shell.me_id);
+        self.look_for_people();
     }
     pub(super) fn receive_commands(&mut self, token: u64, bots: Vec<BotCommand>) {
         if self.suggestions.request == Some((self.active, token)) {
@@ -381,7 +398,7 @@ impl ChatScene {
             p.name = name;
             p.dismissed = false;
             p.people = People::default();
-            p.find_people(&self.shell.me_id);
+            self.look_for_people();
         }
         self.follow_commands();
     }

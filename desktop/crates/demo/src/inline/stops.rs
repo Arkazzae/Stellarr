@@ -23,6 +23,8 @@ pub(crate) enum Stop {
     Fold(usize),
     /// The button of the line under the words.
     Translation,
+    /// A bot called on, by the block of its name and where it starts there.
+    Bot(usize, usize),
 }
 /// Where [`Stop::Fold`] starts in its block: no words start there.
 pub(super) const FOLD: usize = usize::MAX;
@@ -89,6 +91,8 @@ impl Rich {
                         add(Stop::Link(links), part);
                     }
                     links += 1;
+                } else if run.bot.is_some() && covered.is_none() {
+                    add(Stop::Bot(part.0, part.1), part);
                 }
             }
             add(Stop::Fold(b), (b, FOLD));
@@ -203,6 +207,10 @@ impl Row {
             Stop::Spoiler(n) if !*rich.revealed.get(n)? => {
                 return Some(web!("message.spoiler").into());
             }
+            Stop::Bot(block, at) => {
+                let (_, run) = rich.run((block, at))?;
+                return Some(crate::suggestions::opens_card(run.shown.as_ref()?));
+            }
             _ => {}
         }
         let mut name = String::new();
@@ -247,7 +255,30 @@ impl Row {
                 let shown = p.text[run.range.clone()].to_owned();
                 run.href.clone().map(|href| Hit::Link(href, shown))
             }
+            Stop::Bot(block, at) => {
+                let (_, run) = rich.run((block, at))?;
+                run.bot.as_ref().map(|_| Hit::Bot(block, at))
+            }
         }
+    }
+}
+
+impl Row {
+    /// The bot called on where the run `part` of the words starts: whose
+    /// messages its are, and its name.
+    fn called_bot(&self, part: Part) -> Option<(&str, &str)> {
+        let (_, run) = self.rich.as_ref()?.run(part)?;
+        run.bot.as_deref().zip(run.shown.as_deref())
+    }
+    /// The names of all the bots its words call on.
+    pub(crate) fn called_bots(&self) -> impl Iterator<Item = &str> {
+        let blocks = self.rich.iter().flat_map(|rich| &rich.blocks);
+        let runs = blocks.flat_map(|block| match block {
+            Block::Text(p) => &p.runs[..],
+            Block::Code { .. } => &[],
+        });
+        runs.filter(|run| run.bot.is_some())
+            .filter_map(|run| run.shown.as_deref())
     }
 }
 
@@ -259,7 +290,7 @@ impl Front<'_> {
         let words = row.body_type(style);
         let least = Fold::least(Set::of(words, self.column), words);
         let line = row.line.tall(self.column, words);
-        let around = row.body_top(style) + style.pad + row.tail() + line;
+        let around = row.body_top(style) + style.pad + row.foot(self.column) + line;
         // The lines over and under the words may be short of whole pixels.
         let tall = self.timeline.tall(i).rounded() + 1;
         let tall = tall.saturating_sub(around);
@@ -295,6 +326,21 @@ impl ChatScene {
     /// The same of a row on screen.
     pub(crate) fn row_words(&self, i: usize) -> Vec<(Stop, Vec<Rect>)> {
         self.words_of(&self.front(), i)
+    }
+    /// Opens the card of the bot that row `i` of the channel calls on,
+    /// beside its name there.
+    pub(super) fn open_called_bot(&mut self, i: usize, block: usize, at: usize) {
+        let front = self.channel_front();
+        let stop = Stop::Bot(block, at);
+        let bot = (front.messages.get(i)).and_then(|row| row.called_bot((block, at)));
+        let Some((author, name)) = bot.map(|(a, n)| (a.to_owned(), n.to_owned())) else {
+            return;
+        };
+        let boxes = front.word_stops(i, Some(stop)).into_iter();
+        let mut boxes = boxes.filter(|(s, _)| *s == stop).flat_map(|(_, r)| r);
+        if let Some(r) = boxes.next() {
+            self.open_bot(author, name, r.into());
+        }
     }
     pub(crate) fn press_words(&mut self, i: usize, stop: Stop) {
         let row = self.front().messages.get(i);

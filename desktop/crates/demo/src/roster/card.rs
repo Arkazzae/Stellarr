@@ -680,7 +680,14 @@ impl ChatScene {
         };
         sheet.say(px(t), Role::Label, tag);
         sheet.paragraph(&mut t, tag, Face::regular(14), 196, BODY, room);
+        let called = details.is_some_and(|d| d.mentions);
+        let by_name;
         let mut notes = vec![match p.kind {
+            Integration::Bot if called => tr!(
+                "Program, który odpowiada, gdy ktoś go zawoła. Nie jest członkiem serwera.",
+                "A program that answers when a member calls it. It is not a member of the server.",
+                "Ein Programm, das antwortet, wenn ein Mitglied es ruft. Kein Mitglied des Servers."
+            ),
             Integration::Bot => web!("integration.card.noteBot"),
             Integration::Webhook => web!("integration.card.noteWebhook"),
         }];
@@ -688,7 +695,19 @@ impl ChatScene {
             Answer::Waiting => notes.push(web!("common.loading")),
             Answer::Refused => notes.push(web!("integration.card.failed")),
             Answer::Here(d) if !d.active => notes.push(web!("integration.card.inactive")),
-            Answer::Here(_) => {}
+            Answer::Here(d) => {
+                if let Some(slug) = d.slug.as_ref().filter(|_| d.mentions) {
+                    by_name = tr_fmt!(
+                        "Napisz @{slug} albo odpowiedz na jego wiadomość, żeby go zawołać.",
+                        "Write @{slug} or reply to its message to call it.",
+                        "Schreiben Sie @{slug} oder antworten Sie auf seine Nachricht, um ihn zu rufen."
+                    );
+                    notes.push(&by_name);
+                }
+                if d.reads_history {
+                    notes.push(crate::chat_ops::reads_history());
+                }
+            }
         }
         let words = Profile::notes(room, &notes);
         let top = px(t);

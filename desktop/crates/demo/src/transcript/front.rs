@@ -226,10 +226,11 @@ impl<'a> Front<'a> {
     fn on_screen(&self, y: i64) -> i32 {
         self.view.y + y as i32 + self.timeline.slack() as i32
     }
-    /// The bottom of row `i`, its own padding included and what ends the
-    /// transcript under it not.
+    /// The bottom of row `i`, its own padding included and what stands under
+    /// it not: a bot's notice, or what ends the transcript.
     pub(crate) fn row_end(&self, i: usize) -> i32 {
-        self.row_top(i) + self.timeline.height(i) as i32 - self.messages[i].tail() as i32
+        let foot = self.messages[i].foot(self.column);
+        self.row_top(i) + self.timeline.height(i) as i32 - foot as i32
     }
     /// The web's `.msg-entry` of row `i`: the message itself, eight pixels
     /// wider than its column on both sides, under the author line.
@@ -251,7 +252,7 @@ impl<'a> Front<'a> {
     /// between two pixels; all that follows them is whole.
     pub(crate) fn material_top(&self, i: usize) -> i32 {
         let (row, style, w) = (&self.messages[i], self.style, self.column);
-        let whole = row.extra_height(w, style) + style.pad + row.tail();
+        let whole = row.extra_height(w, style) + style.pad + row.foot(w);
         let under = 64 * whole as i32 + row.material_rest(w, style);
         self.timeline.tall(i).in_parts() as i32 - under
     }

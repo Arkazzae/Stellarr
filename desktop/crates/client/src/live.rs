@@ -16,6 +16,8 @@ pub struct Changes {
     pub inbox: bool,
     pub account_queue: bool,
     pub events: bool,
+    /// Other bots may answer in the channel. The worker says so a while
+    /// after it heard, see [`bots_changed`].
     pub commands: bool,
     /// The connection is back, so a command that was given may have ended
     /// meanwhile; the hub does not say it again.
@@ -57,7 +59,6 @@ impl Changes {
             }
             "EventChanged" if server() && id("id") => self.events = true,
             "EventSignupChanged" if id("eventId") && id("occurrenceId") => self.events = true,
-            "ChannelCommandsChanged" if server() => self.commands = true,
             "EmojiChanged" if data.is_object() && (data.get("serverId").is_none() || server()) => {
                 self.emoji = true
             }
@@ -65,6 +66,25 @@ impl Changes {
         }
         true
     }
+}
+
+/// Whether an event may change which bots answer the reader in the open
+/// channel: what they do there, or what the reader may.
+pub(crate) fn bots_changed(scope: &Scope, name: &str, data: &Value) -> bool {
+    match name {
+        "ChannelCommandsChanged" | "ChannelAccessChanged" => data["serverId"] == scope.server_id,
+        "PermissionsChanged" => true,
+        _ => false,
+    }
+}
+/// How long the bots are read again after that: up to five seconds, for a
+/// server's members hear of a change at once and are not all to ask at once.
+pub(crate) fn spread() -> std::time::Duration {
+    use ring::rand::SecureRandom;
+    let mut random = [0; 2];
+    // Without a random number it is asked at once.
+    _ = ring::rand::SystemRandom::new().fill(&mut random);
+    std::time::Duration::from_millis(u64::from(u16::from_ne_bytes(random)) % 5000)
 }
 
 /// The names of the hub's events about the author's scheduled messages.
@@ -101,13 +121,14 @@ impl Queued {
 }
 
 /// What the hub says of an event, how it stands for everyone or the reader's
-/// own place in it, and how a command the reader gave ended. The card or the
-/// line on screen takes it as it comes.
+/// own place in it, and how a command the reader gave or a call of a bot
+/// ended. The card or the line on screen takes it as it comes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
     Event(Box<agenda::Meeting>),
     Signup(agenda::Signup),
     Command(admin::commands::Interaction),
+    Unanswered(admin::commands::Unanswered),
 }
 impl Heard {
     /// None for another event, or for one that does not hold together: the
@@ -116,6 +137,11 @@ impl Heard {
         match name {
             "EventChanged" => serde_json::from_value(data.clone()).ok().map(Self::Event),
             "EventSignupChanged" => serde_json::from_value(data.clone()).ok().map(Self::Signup),
+            // A message that calls a bot has no line to end, only a notice
+            // when nothing comes of it.
+            "CommandFinished" if matches!(data["kind"].as_str(), Some("mention" | "reply")) => {
+                admin::commands::Unanswered::read(data).map(Self::Unanswered)
+            }
             "CommandFinished" => admin::commands::Interaction::read(data, "outcome")
                 .filter(|i| i.outcome != admin::commands::Outcome::Pending)
                 .map(Self::Command),
@@ -307,7 +333,6 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
             json!({"serverId":"other","global":false}),
         ),
         ("EventChanged", json!({"serverId":"other","id":"e"})),
-        ("ChannelCommandsChanged", json!({"serverId":"other"})),
         ("EmojiChanged", json!({"serverId":"other"})),
     ] {
         assert!(!c.record(&s, name, &data));
@@ -322,7 +347,6 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
             "EventSignupChanged",
             json!({"eventId":"e","occurrenceId":"o"}),
         ),
-        ("ChannelCommandsChanged", json!({"serverId":"here"})),
         ("EmojiChanged", json!({})),
         ("SoundboardChanged", json!({"serverId":"here"})),
         (
@@ -335,15 +359,25 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
         }
     }
     // Only a reconnect marks the scheduled lists, whose events carry rows,
-    // and the commands given, whose ends come as they are.
+    // and the commands given, whose ends come as they are. The bots of the
+    // channel wait their turn.
     assert_eq!(
         c,
         Changes {
             account_queue: false,
             given: false,
+            commands: false,
             ..Changes::all()
         }
     );
+    let bots = |name: &str, server: &str| bots_changed(&s, name, &json!({"serverId":server}));
+    assert!(bots("ChannelCommandsChanged", "here") && bots("ChannelAccessChanged", "here"));
+    assert!(!bots("ChannelCommandsChanged", "other") && !bots("EmojiChanged", "here"));
+    assert!(bots_changed(
+        &s,
+        "PermissionsChanged",
+        &json!({"permissions":[]})
+    ));
     let mut read = Read {
         user: "me".into(),
         server: "here".into(),
@@ -370,6 +404,26 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
     read.target = Target::AccountQueue;
     read.server = "here".into();
     assert!(!read.matches(&s));
+}
+#[test]
+fn a_finished_call_is_told_apart_from_a_finished_command() {
+    use serde_json::json;
+    let ended = |kind: serde_json::Value, outcome: &str| {
+        let data = json!({"interactionId":"i","channelId":"c","messageId":null,"reason":null,
+            "kind":kind,"sourceMessageId":"m","outcome":outcome});
+        Heard::of("CommandFinished", &data)
+    };
+    for kind in ["mention", "reply"] {
+        assert!(matches!(
+            ended(json!(kind), "timeout"),
+            Some(Heard::Unanswered(_))
+        ));
+        assert_eq!(ended(json!(kind), "answered"), None);
+    }
+    // An older server names no kind.
+    for kind in [json!("command"), json!(null)] {
+        assert!(matches!(ended(kind, "answered"), Some(Heard::Command(_))));
+    }
 }
 #[test]
 fn an_events_change_and_a_place_in_it_reach_the_cards_as_they_are() {

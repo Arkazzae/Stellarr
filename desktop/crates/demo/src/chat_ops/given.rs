@@ -7,6 +7,9 @@ use stellarr_client::chat_ops::admin::{
     commands::{Interaction, Outcome, Refusal},
 };
 mod paint;
+mod unanswered;
+use unanswered::Ended;
+pub(crate) use unanswered::Note;
 
 /// How a line stands. One that is answered leaves: the reply is an ordinary
 /// message in its place.
@@ -75,6 +78,8 @@ pub(crate) struct Given {
     next: usize,
     /// Ends the hub told before the server's answer to the command itself.
     early: Vec<Interaction>,
+    /// The messages that called a bot and got no answer, oldest first.
+    ended: Vec<Ended>,
     /// Lines to ask the server about, and the question on its way.
     doubts: Vec<String>,
     asked: Option<(u64, String)>,
@@ -146,6 +151,7 @@ impl Given {
         }
         self.next = old.next;
         self.early = old.early;
+        self.ended = old.ended;
         self.doubt();
     }
     /// The command waiting to go back into the field of `room`: the newest,

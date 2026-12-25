@@ -201,6 +201,7 @@ impl ChatScene {
                 gifs: &self.gifs,
                 emoji: &self.images.emoji,
                 people: &self.people,
+                bots: Some(&self.callable),
                 translations: &self.translations,
             };
             let mut row = Row::channel(line(wire), by);

@@ -284,7 +284,8 @@ pub enum ResultView {
     Integration(Box<integration::Card>),
     Board(Box<crate::voice::board::View>),
     Waveform(Box<crate::voice::board::Waveform>),
-    Suggested(u64, Vec<admin::BotCommand>),
+    /// What the bots of the open channel offer, or None when it was not read.
+    Suggested(u64, Option<admin::Offer>),
     Theme(Option<appearance::Theme>),
     Security(Box<security::View>),
     Servers(servers::View),
@@ -828,12 +829,12 @@ pub(crate) async fn run(
                 });
         }
         Op::SuggestCommands(token) => {
-            let admin::Panel::Commands(list) =
+            let admin::Panel::Commands(offer) =
                 admin::execute(api, &scope, admin::Request::Commands).await?
             else {
                 return Err(INVALID);
             };
-            return Ok(ResultView::Suggested(token, list));
+            return Ok(ResultView::Suggested(token, Some(offer)));
         }
         Op::Admin(request) => {
             return admin::execute(api, &scope, request)

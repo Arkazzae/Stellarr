@@ -157,9 +157,11 @@ pub(crate) fn entry_of(c: Control) -> Option<usize> {
 /// The same with the phone's dots and what hangs under a message's words.
 pub(crate) fn row_control(c: Control) -> Option<usize> {
     match c {
-        Control::More(i) | Control::Preview(i, _) | Control::Clip(i, ..) | Control::Fetch(i, _) => {
-            Some(i)
-        }
+        Control::More(i)
+        | Control::Preview(i, _)
+        | Control::Clip(i, ..)
+        | Control::Fetch(i, _)
+        | Control::Unanswered(i, _) => Some(i),
         c => entry_of(c),
     }
 }
@@ -188,6 +190,7 @@ pub(crate) fn entry_moved(c: Control, j: usize) -> Control {
         Preview(_, k) => Preview(j, k),
         Clip(_, n, part) => Clip(j, n, part),
         Fetch(_, n) => Fetch(j, n),
+        Unanswered(_, seq) => Unanswered(j, seq),
         other => other,
     }
 }
@@ -614,6 +617,7 @@ impl ChatScene {
                 self.ask_older(true);
             }
             Control::Given(seq) => self.given_activate(seq),
+            Control::Unanswered(_, seq) => self.unanswered_activate(seq),
             _ => return false,
         }
         true
@@ -648,6 +652,12 @@ impl ChatScene {
                 );
             }
         }
+        let front = self.channel_front();
+        let notes = front.timeline.visible();
+        let mut notes = notes.flat_map(|i| self.note_stops(&front, i));
+        if let Some((c, _)) = notes.find(|(_, r)| r.contains(x, y)) {
+            return Some(c);
+        }
         let i = self.entry_at(x, y)?;
         if let Some((c, _)) = self
             .inline_edit_controls(i)
@@ -672,6 +682,11 @@ impl ChatScene {
         let front = self.channel_front();
         for i in front.timeline.visible() {
             self.row_stops(&front, i, list);
+            list.extend(
+                self.note_stops(&front, i)
+                    .into_iter()
+                    .filter(|(_, r)| seen(r)),
+            );
         }
         list.extend(self.given_controls().into_iter().filter(|(_, r)| seen(r)));
     }
@@ -711,7 +726,9 @@ impl ChatScene {
     pub(crate) fn entry_control_name(&self, front: &Front, c: Control) -> Option<String> {
         match c {
             Control::Older => Some(self.older_name().into()),
-            Control::Given(_) => Some(web!("integration.command.dismiss").into()),
+            Control::Given(_) | Control::Unanswered(..) => {
+                Some(web!("integration.command.dismiss").into())
+            }
             Control::ReactionChip(i, n) => chip_name(front.messages.get(i)?, n),
             Control::EditField(_) => Some(web!("message.edit.label").into()),
             Control::EditCancel(_) => Some(web!("common.cancel").into()),

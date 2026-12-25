@@ -87,7 +87,7 @@ pub enum Panel {
     /// The theme is written, and whether its picture could be put in it.
     ThemeFile(bool),
     Roles(Vec<Role>),
-    Commands(Vec<BotCommand>),
+    Commands(Offer),
     /// How a command that was given stands.
     Interaction(commands::Interaction),
     /// The server did not take a command, or knows no such one any more.
@@ -310,6 +310,43 @@ pub struct Bot {
     /// Who its messages are from, whose card its name opens.
     #[serde(default)]
     pub author_id: String,
+}
+/// A bot the reader can call in the channel, by a command or by its name.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Callable {
+    pub installation_id: String,
+    pub name: String,
+    pub slug: String,
+    pub author_id: String,
+    /// It answers `@slug` and a reply to one of its messages.
+    #[serde(default)]
+    pub mentions: bool,
+    /// It reads the channel's recent messages once it is called.
+    #[serde(default)]
+    pub reads_history: bool,
+    #[serde(default)]
+    pub online: bool,
+}
+/// What the bots of a channel offer the reader there.
+#[derive(Debug, Default, Deserialize, Clone)]
+pub struct Offer {
+    pub commands: Vec<BotCommand>,
+    /// A server from before bots could be talked to lists none.
+    #[serde(default)]
+    pub bots: Vec<Callable>,
+}
+impl Offer {
+    /// Without what no client could call.
+    fn usable(mut self) -> Self {
+        let known = |f: &Field| matches!(f.kind.as_str(), "integer" | "string" | "boolean");
+        self.commands
+            .retain(|c| valid_id(&c.installation_id) && c.options.iter().all(known));
+        self.bots.retain(|bot| {
+            valid_id(&bot.installation_id) && valid_id(&bot.author_id) && !bot.slug.is_empty()
+        });
+        self
+    }
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 pub struct Field {
@@ -592,9 +629,8 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
             Panel::UpdatedRole(r)
         }
         Commands=>{
-            #[derive(Deserialize)]struct List{commands:Vec<BotCommand>}
-            let list:List=read(get(&offered()?)).await?;
-            Panel::Commands(list.commands.into_iter().filter(|c|valid_id(&c.installation_id) && c.options.iter().all(|f|matches!(f.kind.as_str(),"integer"|"string"|"boolean"))).collect())
+            let offer:Offer=read(get(&offered()?)).await?;
+            Panel::Commands(offer.usable())
         }
         Invoke{installation,name,args,nonce}=>{
             let body=json!({"installationId":id(&installation)?,"name":name,"args":args,"requestId":id(&nonce)?});

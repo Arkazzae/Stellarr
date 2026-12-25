@@ -9,6 +9,12 @@ pub struct Card {
     pub active: bool,
     pub slug: Option<String>,
     pub operator: Option<Operator>,
+    /// On the reader's server it answers its name and replies to it.
+    #[serde(default)]
+    pub mentions: bool,
+    /// It reads a channel's recent messages there once it is called.
+    #[serde(default, rename = "readsHistory")]
+    pub reads_history: bool,
 }
 #[derive(Debug, Deserialize)]
 pub struct Operator {

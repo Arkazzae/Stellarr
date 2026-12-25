@@ -1574,9 +1574,19 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
     let mut changes = 0;
     let mut heard = vec![];
     let mut ended = vec![];
+    let mut bots = 0;
     loop {
         match channel_event(&client, &rx, deadline) {
             Event::Changed(c) => {
+                // The channel's bots are marked later, some time within the
+                // five seconds in which the apps of all members ask.
+                bots += usize::from(c.commands);
+                if !c.events {
+                    if count == 5 {
+                        assert!(client.command(Command::Typing("general".into(), Instant::now())));
+                    }
+                    continue;
+                }
                 changes += 1;
                 let read = |target| LiveRead {
                     user: "user".into(),
@@ -1608,7 +1618,9 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                 ] {
                     // Scheduled messages came with their rows: the
                     // author's list is not marked, though it can still be read.
-                    assert_eq!(t.affected(c), t != Target::AccountQueue, "{t:?}");
+                    if t != Target::Commands {
+                        assert_eq!(t.affected(c), t != Target::AccountQueue, "{t:?}");
+                    }
                     batch.extend([read(t.clone()), read(t)]);
                 }
                 assert!(client.command(Command::Refresh(batch)));
@@ -1620,11 +1632,17 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                         let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
                         assert_eq!(ids, ["mine", "theirs"]);
                     }
-                    (2, Page::Admin(Panel::Commands(list))) => assert!(list.is_empty()),
+                    (2, Page::Admin(Panel::Commands(offer))) => {
+                        assert!(offer.commands.is_empty() && offer.bots.is_empty())
+                    }
                     (3, Page::Agenda(View::Events(rows))) => assert!(rows.is_empty()),
                     (4, Page::Emoji(names)) => {
                         assert_eq!(names, [":wave:"]);
-                        assert!(client.command(Command::Typing("general".into(), Instant::now())));
+                        if bots == 1 {
+                            assert!(
+                                client.command(Command::Typing("general".into(), Instant::now()))
+                            );
+                        }
                     }
                     _ => panic!("unexpected view"),
                 }
@@ -1638,7 +1656,7 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
         }
     }
     worker.join().unwrap();
-    assert_eq!((changes, count), (1, 5));
+    assert_eq!((changes, count, bots), (1, 5, 1));
     // The end of a command comes as it is, in whichever channel it was given.
     let declined = Heard::Command(Interaction {
         id: "abc".into(),

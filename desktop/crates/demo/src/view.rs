@@ -434,6 +434,7 @@ impl ChatScene {
         if !front.private() {
             self.paint_reaction_chips(s, front, i);
         }
+        self.paint_notes(s, front, i);
         if self.has_dots(msg) {
             s.nudged(nudge, |s| self.paint_dots(s, front, i));
         }

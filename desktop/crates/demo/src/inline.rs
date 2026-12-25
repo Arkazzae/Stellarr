@@ -23,8 +23,8 @@ pub(crate) use grammar::space;
 use layout::Laid;
 use listing::Listing;
 pub(crate) use listing::{Button, Row as CodeRow, bits, draw_inked, inked, px, reach};
+pub(crate) use nodes::{Bots, People, outside_fences, prose};
 use nodes::{Node, Segment, Words};
-pub(crate) use nodes::{People, outside_fences, prose};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -48,8 +48,10 @@ struct Style {
 struct Run {
     /// A server emoji and its name. One character stands for it in the text.
     icon: Option<(Arc<Icon>, Box<str>)>,
-    /// The name of the member called on.
+    /// The name of the member or the bot called on.
     shown: Option<Box<str>>,
+    /// Whose messages the bot's are that is called on: its card opens.
+    bot: Option<Box<str>>,
     range: Range<usize>,
     style: Style,
     href: Option<String>,
@@ -100,6 +102,9 @@ pub(crate) enum Hit {
     Button(usize, Button),
     /// Translates the message, or turns between its two languages.
     Translation,
+    /// Opens the card of the bot called on, by the block of its name and
+    /// where it starts there.
+    Bot(usize, usize),
 }
 
 pub(super) fn erase(words: &mut String) {
@@ -111,6 +116,8 @@ pub(crate) struct Reading<'a> {
     pub gifs: &'a gifs::Browser,
     pub emoji: &'a Catalog,
     pub people: &'a People,
+    /// None where a message calls no bot: in a thread and in private.
+    pub bots: Option<&'a Bots>,
     pub translations: &'a translation::Translations,
 }
 
@@ -124,6 +131,7 @@ impl Prose {
         self.runs.push(Run {
             icon: None,
             shown: None,
+            bot: None,
             range: start..self.text.len(),
             style,
             href,
@@ -144,11 +152,17 @@ impl Prose {
                     None,
                 ),
                 Node::Link { href, text } => self.push(&text, style, safe_link(&href)),
-                Node::Mention { text, me, shown } => {
+                Node::Mention {
+                    text,
+                    me,
+                    shown,
+                    bot,
+                } => {
                     let call = Some(me);
                     self.push(&text, Style { call, ..style }, None);
                     if let Some(run) = self.runs.last_mut() {
                         run.shown = shown.map(Into::into);
+                        run.bot = bot.map(Into::into);
                     }
                 }
                 Node::Emoji(icon, code) => {
@@ -279,6 +293,7 @@ impl Rich {
         let mut words = Words {
             emoji: Some(by.emoji).filter(|icons| !icons.is_empty()),
             people: Some(by.people),
+            bots: by.bots,
             ..Words::default()
         };
         let Some(raw) = raw else {
@@ -585,6 +600,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            bots: Some(&self.callable),
             translations: &self.translations,
         };
         let (column, style) = (self.geometry.column(), self.appearance.style);
@@ -599,6 +615,7 @@ impl ChatScene {
                 }
             }
         }
+        let by = Reading { bots: None, ..by };
         if room.is_none() {
             self.social.read_again(by, which);
         }
@@ -623,14 +640,16 @@ impl ChatScene {
     }
     /// Does what a press on a part of the words of row `i` asks for.
     pub(crate) fn follow_text(&mut self, list: List, i: usize, hit: Hit) {
-        if hit == Hit::Translation {
-            return self.turn_translation(list, i);
+        match hit {
+            Hit::Translation => return self.turn_translation(list, i),
+            Hit::Bot(block, at) => return self.open_called_bot(i, block, at),
+            _ => {}
         }
         let Some(row) = self.listed_row(list, i) else {
             return;
         };
         match hit {
-            Hit::Translation => {}
+            Hit::Translation | Hit::Bot(..) => {}
             Hit::Spoiler(n) => return row.toggle_spoiler(n),
             Hit::Link(url, shown) => return self.follow_link(url, &shown),
             Hit::Fold(n) => row.turn_fold(n),

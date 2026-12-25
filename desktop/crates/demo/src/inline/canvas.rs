@@ -31,6 +31,8 @@ pub(crate) enum Touch {
     /// A run with a note: a name, an emoji or the edited mark, by its block
     /// and its place there.
     Noted(usize, usize),
+    /// The name of a bot, which opens its card, by the same two.
+    Bot(usize, usize),
     /// What unfolds a long block of words.
     Fold(usize),
     /// A button of a block of code.
@@ -360,13 +362,19 @@ impl<'a> Canvas<'a> {
                 if let Some(href) = &run.href {
                     let shown = p.text[run.range.clone()].to_owned();
                     self.hit = Some(Hit::Link(href.clone(), shown));
+                } else if run.bot.is_some() {
+                    self.hit = Some(Hit::Bot(self.block, run.range.start));
                 }
-                if run.noted() {
+                if run.bot.is_some() {
+                    self.touched(Touch::Bot(self.block, piece.run), r);
+                } else if run.noted() {
                     self.touched(Touch::Noted(self.block, piece.run), r);
                 }
             }
             let (set, look) = (self.set, self.look);
-            let underlined = self.underlines && run.href.is_some();
+            let lit = Some(Touch::Bot(self.block, piece.run));
+            let underlined = self.underlines && run.href.is_some()
+                || run.bot.is_some() && look.is_some_and(|look| look.lit == lit);
             let mut ink = if st.strong { INK } else { self.ink };
             let Some(s) = self.surface.as_deref_mut() else {
                 continue;
