@@ -47,13 +47,14 @@ export function subscribeInstallation(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+/** How Stellarr is installed here: on a computer as the desktop app, elsewhere as this page. */
 export function installationMode() {
+  if (!isPhoneOrTablet()) return "computer";
   const device = navigator as Navigator & { standalone?: boolean };
   if (installed || device.standalone || window.matchMedia("(display-mode: standalone)").matches) return "installed";
   if (!window.isSecureContext) return "insecure";
   if (available) return "prompt";
   if (/iPad|iPhone|iPod/.test(device.userAgent) || (device.platform === "MacIntel" && device.maxTouchPoints > 1)) return "ios";
-  if (/Macintosh/.test(device.userAgent) && /Version\/.+Safari\//.test(device.userAgent)) return "mac";
   return "menu";
 }
 
@@ -79,7 +80,11 @@ export function offerInstallAfterInvite() {
   } catch { /* Installation is always reachable from the rail. */ }
 }
 
-/** The first ordinary launch from the icon can point to device enrollment. */
+/**
+ * Whether to offer the app now: once after an invitation, on every device.
+ * The first ordinary launch from a phone's icon can also point to device
+ * enrollment.
+ */
 export function takeInstallOffer() {
   try {
     if (window.location.search) return false;

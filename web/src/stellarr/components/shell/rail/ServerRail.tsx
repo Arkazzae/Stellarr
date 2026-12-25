@@ -93,7 +93,7 @@ export function ServerRail({
   if (onOpenClient) {
     launcherItems.push({
       key: "client",
-      icon: "mobile",
+      icon: install === "computer" ? "monitor" : "mobile",
       label: t(install === "installed" ? "client.title" : "pwa.install"),
       onSelect: onOpenClient,
     });

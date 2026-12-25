@@ -838,7 +838,7 @@
   .client-option{
     display:flex;align-items:center;gap:12px;padding:12px;
     border:1px solid var(--line);border-radius:var(--radius-md);
-    background:var(--surface-raised);
+    background:var(--surface-raised);--ui-button-gap:7px;
   }
   .client-option-ico{
     width:40px;height:40px;border-radius:var(--radius-md);flex:none;
@@ -852,6 +852,14 @@
   /* The label stays whole; only the hash gives way, to its ellipsis. */
   .client-option-checksum{display:flex;min-width:0;gap:4px;white-space:nowrap}
   .client-option-checksum code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit}
+  /* The desktop packages for the other systems, one line of links to each. */
+  .client-packages{flex-direction:column;align-items:stretch;background:none}
+  .client-packages > div{display:grid;grid-template-columns:minmax(72px,auto) 1fr;column-gap:12px;row-gap:2px}
+  .client-packages b{font-size:var(--text-13);font-weight:600;color:var(--text)}
+  .client-packages small{align-self:center;font-size:var(--text-11);color:var(--text-faint)}
+  .client-packages span{grid-column:2;display:flex;flex-wrap:wrap;gap:4px 16px;font-size:var(--text-12)}
+  .client-packages a{color:var(--text-muted);text-decoration:underline;text-underline-offset:3px}
+  .client-packages a:hover{color:var(--text)}
   /* The one already running: present, and plainly not a thing to press. */
   .client-option.current{background:none;border-style:dashed}
   .client-option-tag{

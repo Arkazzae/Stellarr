@@ -1,13 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { visitFrom } from "@/test/device";
 
-import { observeInstallation } from "./install";
+import { installationMode, observeInstallation, offerInstallAfterInvite, takeInstallOffer } from "./install";
 
 const manifest = () => document.head.querySelector('link[rel="manifest"]')?.getAttribute("href") ?? null;
 
+beforeEach(() => localStorage.clear());
+
 afterEach(() => {
   document.head.querySelector('link[rel="manifest"]')?.remove();
+  vi.unstubAllGlobals();
 });
 
 describe("the web app manifest", () => {
@@ -23,6 +26,18 @@ describe("the web app manifest", () => {
       visitFrom(device);
       observeInstallation();
       expect(manifest()).toBeNull();
+      expect(installationMode()).toBe("computer");
     },
   );
+});
+
+describe("the offer after an invitation", () => {
+  it.each(["Mac", "iPhone"] as const)("is made once on the %s", (device) => {
+    visitFrom(device);
+    expect(takeInstallOffer()).toBe(false);
+    offerInstallAfterInvite();
+    expect(takeInstallOffer()).toBe(true);
+    offerInstallAfterInvite();
+    expect(takeInstallOffer()).toBe(false);
+  });
 });
