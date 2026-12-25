@@ -72,6 +72,14 @@ impl ChatScene {
             _ => self.open_event_on(server, event),
         }
     }
+    /// The list of servers changed: the event's stands elsewhere, or went.
+    pub(in crate::chat_ops) fn marked_event_moved(
+        &mut self,
+        place: &dyn Fn(usize) -> Option<usize>,
+    ) {
+        let then = self.marks.then.take();
+        self.marks.then = then.and_then(|(i, event)| Some((place(i)?, event)));
+    }
     /// The next change, once no other request waits.
     pub(crate) fn flush_marks(&mut self) {
         let Some(mark) = self.marks.next.pop_front() else {

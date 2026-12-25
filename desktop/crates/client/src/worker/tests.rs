@@ -135,7 +135,13 @@ fn session_of(api: Arc<Api>, out: &Output) -> Chat<'_> {
         dir: None,
         out,
         ids: vec![ROOM.into()],
-        servers: vec!["here".into(), "other".into()],
+        servers: ["here", "other"]
+            .map(|id| crate::ServerInfo {
+                id: id.into(),
+                name: id.into(),
+                icon_url: None,
+            })
+            .into(),
         faces: HashSet::new(),
         save_at: None,
         authorized: true,

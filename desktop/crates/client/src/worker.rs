@@ -102,12 +102,8 @@ async fn session(
                 )
             })
             .collect();
-        if let Some(active) = data.servers.iter_mut().find(|s| s.id == api.server) {
-            active.clone_from(&data.server);
-        } else {
-            data.servers.push(data.server.clone())
-        }
-        let servers = data.servers.iter().map(|s| s.id.clone()).collect();
+        data.list_open_server();
+        let servers = data.servers.clone();
         let (voice, voice_rx) = crate::voice::controller(
             data.channels
                 .iter()
@@ -314,7 +310,7 @@ struct Chat<'a> {
     dir: Option<PathBuf>,
     out: &'a Output,
     ids: Vec<String>,
-    servers: Vec<String>,
+    servers: Vec<crate::ServerInfo>,
     /// The members' pictures asked for already.
     faces: HashSet<String>,
     save_at: Option<Instant>,
@@ -602,6 +598,16 @@ impl Chat<'_> {
         Ok(Some(data))
     }
 
+    /// Goes on in the account's next server, as the open one was deleted.
+    /// Nothing that was kept of it stays.
+    async fn next_server(&mut self) -> ResultWire<Option<Bootstrap>> {
+        crate::drafts::lose_server(&self.api.origin, &self.api.server);
+        retain(self.dir.as_deref(), self.cache.scope(), &[]).map_err(|_| DISK_ERROR)?;
+        let mut api = (*self.api).clone();
+        api.server.clear();
+        self.go_on_with(api).await
+    }
+
     async fn older(&mut self) -> ResultWire<()> {
         if let Some(cursor) = self.cache.older_cursor().map(str::to_owned) {
             let page = self.api.history(self.channel(), Some(&cursor)).await;
@@ -827,6 +833,7 @@ impl Chat<'_> {
             && let Some(server) = data["serverId"].as_str()
         {
             crate::drafts::lose_server(&self.api.origin, server);
+            self.unlist_server(server).await;
         }
         if data
             .get("serverId")
@@ -1326,6 +1333,16 @@ impl Chat<'_> {
                                 }
                             }
                         }
+                        // Told on every connection of the account, also when
+                        // the server deleted is the open one: the next opens.
+                        Update::Event(name, data) if name == "ServerListChanged" => {
+                            if !self.server_listed(&data).await {
+                                if direct.take().is_some() {
+                                    self.out.emit(Event::Social(View::Error(social::STOPPED))).await;
+                                }
+                                return self.next_server().await;
+                            }
+                        }
                         // Everything is read anew after the next answer. Only
                         // the end of the viewer's access or of this device's
                         // keys does not wait.
@@ -1570,7 +1587,7 @@ impl Chat<'_> {
             };
             match command {
                 None => return Ok(None),
-                Some(Command::Server(id)) if self.servers.contains(&id) => {
+                Some(Command::Server(id)) if self.servers.iter().any(|s| s.id == id) => {
                     // A switch with the session alive is a leave like any
                     // other, so its receipt goes out before the old session.
                     if let Some(pending) = receipt.take() {
@@ -1600,6 +1617,8 @@ impl Chat<'_> {
                         _ => self.out.emit(Event::SwitchFailed).await,
                     }
                 }
+                // It went from the list as it was chosen.
+                Some(Command::Server(_)) => self.out.emit(Event::SwitchFailed).await,
                 // The window is back in front. A server that tells of no new
                 // channel is asked, as one may have been made in a browser.
                 Some(Command::Badge) => {
@@ -1982,9 +2001,17 @@ impl Chat<'_> {
                     };
                     if let ResultView::Servers(response) = &view
                         && let Some(server) = response.joined()
-                        && !self.servers.contains(&server.id)
+                        && !self.servers.iter().any(|s| s.id == server.id)
                     {
-                        self.servers.push(server.id.clone());
+                        self.servers.push(crate::ServerInfo {
+                            id: server.id,
+                            name: server.name,
+                            icon_url: None,
+                        });
+                        // An answer on its way may be older than the joining.
+                        if self.recheck.reading() {
+                            self.recheck.begin(&self.api);
+                        }
                     }
                     // A public server's picture is open to anyone, so the
                     // directory shows it before joining, as the web does.

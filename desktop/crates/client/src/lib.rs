@@ -83,7 +83,7 @@ pub struct NavigationContext {
     pub voice: std::collections::HashMap<String, Vec<voice::Member>>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfo {
     pub id: String,
@@ -338,6 +338,9 @@ pub enum Event {
     /// and the server cannot be asked. The next `ChannelLayout` ends it.
     Withheld(Arc<chat_ops::admin::order::Layout>),
     ServerUpdated(ServerInfo),
+    /// The account's servers in their order, once one was added, went or
+    /// looks different. The open one is always among them.
+    Servers(Vec<ServerInfo>),
     SwitchFailed,
     Presence(String, String),
     /// The account's own status line as the server keeps it now.
