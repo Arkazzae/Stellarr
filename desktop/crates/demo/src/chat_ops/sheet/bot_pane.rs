@@ -74,6 +74,13 @@ fn explanation(state: &str) -> &'static str {
         _ => web!("srv.bots.explain.active"),
     }
 }
+/// What the channels for one thing are listed under.
+fn heading(what: Use) -> &'static str {
+    match what {
+        Use::Answer => web!("srv.bots.channels"),
+        Use::Post => web!("srv.bots.messageChannels"),
+    }
+}
 fn option_kind(kind: &str) -> &'static str {
     match kind {
         "integer" => web!("srv.bots.type.integer"),
@@ -254,17 +261,25 @@ impl ChatScene {
             };
             self.bot_rooms(what, vec![help], channels, b);
         }
-        let none = Use::ALL
-            .into_iter()
-            .all(|what| self.ticked(what).is_empty());
+        let [commands, messages] = Use::ALL.map(|what| self.ticked(what).len());
+        let none = commands + messages == 0;
         let note = if none {
-            web!("srv.bots.review.needsChannel")
+            web!("srv.bots.review.needsChannel").into()
+        } else if Use::ALL.into_iter().all(|what| app.may(what)) {
+            // The first list is out of sight by now.
+            language::filled(
+                web_form!("srv.bots.review.chosen"),
+                &[
+                    ("commands", &commands.to_string()),
+                    ("messages", &messages.to_string()),
+                ],
+            )
         } else {
-            ""
+            String::new()
         };
         let install = button(web!("srv.bots.install"), Act::BotInstall, Tone::Plain);
         b.push(Block::Foot(
-            note.into(),
+            note,
             vec![
                 button(web!("common.cancel"), Act::BotBack, Tone::Plain).off(busy),
                 install.off(busy || none),
@@ -376,11 +391,7 @@ impl ChatScene {
         channels: &[(String, String)],
         b: &mut Vec<Block>,
     ) {
-        let title = match what {
-            Use::Answer => web!("srv.bots.channels"),
-            Use::Post => web!("srv.bots.messageChannels"),
-        };
-        b.push(Block::Section(title.into()));
+        b.push(Block::Section(heading(what).into()));
         let mut notes = Prose::default();
         for text in said {
             notes = notes.note(text);
@@ -686,6 +697,7 @@ impl Drawn for Tick {
     fn said(&self) -> Said {
         Said {
             name: self.name.clone(),
+            detail: heading(self.what).into(),
             ticked: Some(self.on),
             off: self.off,
             ..Said::default()

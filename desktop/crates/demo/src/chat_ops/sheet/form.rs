@@ -102,8 +102,8 @@ pub(super) fn say(f: &mut Frame, (x, top, w): (i32, i32, u32), how: Words, text:
 impl ChatScene {
     /// Lays out `.ss-foot`, a card's last row, as `place_form_row` does its
     /// own: a note with 240 px at least and buttons after it, 16 px between
-    /// them and on as many lines as that takes. A foot without a note keeps
-    /// the room of one.
+    /// them. Buttons that find no room beside the note go under it together,
+    /// on as many lines as they take.
     pub(super) fn place_foot(
         &self,
         f: &mut Frame,
@@ -113,9 +113,17 @@ impl ChatScene {
     ) -> i32 {
         const GAP: u32 = 16;
         let mut lines: Vec<Vec<(Button, u32, u32)>> = vec![vec![]];
+        let sizes: Vec<_> = buttons.iter().map(|b| f.button(b)).collect();
+        // Beside a note either all of them stand or none.
+        let all: u32 = sizes.iter().map(|(wide, _)| GAP + wide).sum();
         let mut used = 240;
-        for b in buttons {
-            let (wide, high) = f.button(&b);
+        if note.is_empty() {
+            used = 0;
+        } else if all > 0 && used + all > w {
+            lines.push(vec![]);
+            used = 0;
+        }
+        for (b, (wide, high)) in buttons.into_iter().zip(sizes) {
             if used + GAP + wide > w {
                 lines.push(vec![]);
                 used = wide;

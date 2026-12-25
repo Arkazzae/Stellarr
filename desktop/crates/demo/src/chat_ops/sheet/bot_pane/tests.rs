@@ -203,6 +203,49 @@ fn only_a_name_that_changes_direction_is_isolated() {
     assert_eq!(isolate("a\u{202e}b"), "\u{2068}a\u{202e}b\u{2069}");
 }
 
+/// With a list for each, the first is out of sight at the button, so what was
+/// ticked in both is said there; a reader hears which list a box is in.
+#[test]
+fn a_bot_that_does_both_says_how_many_channels_it_gets_for_each() {
+    let ResultView::Admin(Panel::Bots(list)) = catalogue(false, true) else {
+        unreachable!()
+    };
+    let mut list = Arc::into_inner(list).unwrap();
+    list.bots[0].app.permissions = vec!["commands.respond".into(), "messages.send".into()];
+    let mut s = opened(420, 720, ADMIN, "owner", Pane::Bots);
+    s.refresh_bots();
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    s.chat_result(0, ResultView::Admin(Panel::Bots(Arc::new(list))));
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    let note = |s: &ChatScene| {
+        let foot = |b| match b {
+            Block::Foot(note, _) => Some(note),
+            _ => None,
+        };
+        s.blocks().into_iter().find_map(foot).unwrap()
+    };
+    assert_eq!(note(&s), web!("srv.bots.review.needsChannel"));
+    press(&mut s, |a| *a == Act::BotRoom(Use::Post, "c1".into()));
+    let said = language::filled(
+        web_form!("srv.bots.review.chosen"),
+        &[("commands", "0"), ("messages", "1")],
+    );
+    assert_eq!(note(&s), said);
+
+    let f = s.sheet_frame();
+    let rect = |act: Act| f.rect(&Hit::Act(act)).unwrap().0;
+    let (back, install) = (rect(Act::BotBack), rect(Act::BotInstall));
+    assert_eq!(back.y, install.y, "both buttons go under the note");
+    let lists: Vec<_> = (f.paint.iter())
+        .filter_map(|p| match p {
+            Paint::Own(_, own) if own.said().ticked.is_some() => Some(own.said().detail),
+            _ => None,
+        })
+        .collect();
+    assert!(lists.contains(&web!("srv.bots.channels").to_owned()));
+    assert!(lists.contains(&web!("srv.bots.messageChannels").to_owned()));
+}
+
 #[test]
 fn a_permission_that_came_or_went_is_worded() {
     let said = |what: &str, permission: Option<&str>| {
