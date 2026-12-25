@@ -2,6 +2,7 @@
 use super::*;
 use crate::appearance::rows::{px, snap};
 use crate::controls::{self, Look};
+use stellarr_client::chat_ops::admin::bots::Use;
 use stellarr_client::voice::board::Request as Board;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,9 +24,9 @@ pub(super) enum Act {
     CloseIssued,
     BotOpen(String),
     BotBack,
-    BotRoom(String),
+    BotRoom(Use, String),
     BotInstall,
-    BotChannels,
+    BotChannels(Use),
     BotAcceptVersion,
     BotAcceptOperator,
     BotUninstall,
@@ -389,9 +390,9 @@ impl ChatScene {
             | Act::CloseIssued => self.hook_acts(act),
             Act::BotOpen(_)
             | Act::BotBack
-            | Act::BotRoom(_)
+            | Act::BotRoom(..)
             | Act::BotInstall
-            | Act::BotChannels
+            | Act::BotChannels(_)
             | Act::BotAcceptVersion
             | Act::BotAcceptOperator
             | Act::Visit(_) => self.bot_acts(act),

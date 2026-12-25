@@ -10,7 +10,7 @@ fn a_bot_view_closes_when_the_bot_or_the_ownership_goes() {
     // Pogoda leaves the catalogue while its review is open: the refusal
     // reads the list again and the review closes.
     press(&mut s, |a| *a == Act::BotOpen("pogoda".into()));
-    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    press(&mut s, |a| *a == Act::BotRoom(Use::Answer, "c1".into()));
     press(&mut s, |a| *a == Act::BotInstall);
     assert!(bot_sent(&mut s).is_some());
     s.chat_result(0, ResultView::Error("Dane bota lub kanałów zmieniły się."));
@@ -63,12 +63,12 @@ fn bots_install_after_review_and_manage_what_waits() {
         s.take_action(),
         Some(Action::OpenWeb("https://ola.test".into()))
     );
-    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    press(&mut s, |a| *a == Act::BotRoom(Use::Answer, "c1".into()));
     press(&mut s, |a| *a == Act::BotInstall);
     assert!(matches!(
         bot_sent(&mut s),
-        Some(bots::Action::Apply { app, change: bots::ChangeSet::Install(rooms), .. })
-            if app == "kostka" && rooms == ["c1"]
+        Some(bots::Action::Apply { app, change: bots::ChangeSet::Install(chosen), .. })
+            if app == "kostka" && chosen == [(Use::Answer, vec!["c1".to_owned()])]
     ));
     s.chat_result(0, catalogue(true, true));
     assert!(s.sheet.bots.open.is_none());
@@ -76,7 +76,8 @@ fn bots_install_after_review_and_manage_what_waits() {
 
     // What waits on an installed bot: the operator and the revision.
     press(&mut s, |a| *a == Act::BotOpen("pogoda".into()));
-    assert_eq!(s.sheet.bots.rooms, ["c1"]);
+    assert_eq!(s.sheet.bots.rooms, [(Use::Answer, "c1".into())]);
+    assert!(!shown(&s).contains(web!("srv.bots.messageChannels")));
     let text = shown(&s);
     assert!(text.contains(web!("srv.bots.operator.title")) && text.contains("/prognoza"));
     press(&mut s, |a| *a == Act::BotAcceptVersion);
@@ -104,12 +105,12 @@ fn bots_install_after_review_and_manage_what_waits() {
     );
 
     // Unticking every channel is allowed and saved as is.
-    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    press(&mut s, |a| *a == Act::BotRoom(Use::Answer, "c1".into()));
     assert!(shown(&s).contains(web!("srv.bots.manage.channelsEmpty")));
-    press(&mut s, |a| *a == Act::BotChannels);
+    press(&mut s, |a| *a == Act::BotChannels(Use::Answer));
     assert!(matches!(
         bot_sent(&mut s),
-        Some(bots::Action::Apply { change: bots::ChangeSet::Channels(rooms), .. }) if rooms.is_empty()
+        Some(bots::Action::Apply { change: bots::ChangeSet::Channels(Use::Answer, rooms), .. }) if rooms.is_empty()
     ));
     s.chat_result(0, catalogue(true, true));
 
@@ -136,12 +137,114 @@ fn bots_install_after_review_and_manage_what_waits() {
     assert!(!s.sheet.open);
 }
 
+/// A bot that only posts has no commands to review, and its channels are
+/// chosen and saved as ones for messages.
+#[test]
+fn a_bot_that_posts_on_its_own_says_so_and_has_channels_for_that() {
+    let listed = |installed: bool| {
+        let ResultView::Admin(Panel::Bots(list)) = catalogue(false, true) else {
+            unreachable!()
+        };
+        let mut list = Arc::into_inner(list).unwrap();
+        let [kostka, pogoda] = &mut list.bots[..] else {
+            unreachable!()
+        };
+        kostka.app.permissions = vec!["messages.send".into()];
+        kostka.app.commands.clear();
+        if installed {
+            let mut held = pogoda.installation.clone().unwrap();
+            held.pending = None;
+            held.operator = kostka.app.operator.clone();
+            held.permissions = kostka.app.permissions.clone();
+            held.message_channel_ids = std::mem::take(&mut held.channel_ids);
+            kostka.installation = Some(held);
+        }
+        ResultView::Admin(Panel::Bots(Arc::new(list)))
+    };
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    click(&mut s, Hit::Nav(Pane::Bots));
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    s.chat_result(0, listed(false));
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    let text = shown(&s);
+    assert!(text.contains(web!("srv.bots.review.posts")));
+    assert!(text.contains(web!("srv.bots.messageChannels")));
+    assert!(!text.contains(web!("srv.bots.channels")));
+    assert!(!text.contains(web!("srv.bots.review.sendsTitle")));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(s.take_action().is_none(), "no channel is chosen yet");
+    press(&mut s, |a| *a == Act::BotRoom(Use::Post, "c1".into()));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply { change: bots::ChangeSet::Install(chosen), .. })
+            if chosen == [(Use::Post, vec!["c1".to_owned()])]
+    ));
+    s.chat_result(0, listed(true));
+
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    assert_eq!(s.sheet.bots.rooms, [(Use::Post, "c1".into())]);
+    press(&mut s, |a| *a == Act::BotRoom(Use::Post, "c1".into()));
+    assert!(shown(&s).contains(web!("srv.bots.manage.messageChannelsEmpty")));
+    press(&mut s, |a| *a == Act::BotChannels(Use::Post));
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply { change: bots::ChangeSet::Channels(Use::Post, rooms), .. })
+            if rooms.is_empty()
+    ));
+}
+
+#[test]
+fn a_permission_that_came_or_went_is_worded() {
+    let said = |what: &str, permission: Option<&str>| {
+        difference(&Difference {
+            what: what.into(),
+            command: None,
+            option: None,
+            permission: permission.map(Into::into),
+        })
+    };
+    let (added, removed) = ("permission.added", "permission.removed");
+    for (what, permission, words) in [
+        (
+            added,
+            Some("commands.respond"),
+            web!("srv.bots.change.mayAnswer"),
+        ),
+        (
+            added,
+            Some("messages.send"),
+            web!("srv.bots.change.mayPost"),
+        ),
+        (
+            removed,
+            Some("commands.respond"),
+            web!("srv.bots.change.mayNotAnswer"),
+        ),
+        (
+            removed,
+            Some("messages.send"),
+            web!("srv.bots.change.mayNotPost"),
+        ),
+        (
+            added,
+            Some("voice.join"),
+            web!("srv.bots.change.permissionAdded"),
+        ),
+        (added, None, web!("srv.bots.change.permissionAdded")),
+        (removed, None, web!("srv.bots.change.permissionRemoved")),
+    ] {
+        assert_eq!(said(what, permission), words);
+    }
+}
+
 #[test]
 fn a_channel_that_waits_greys_its_box_and_not_its_name() {
     let s = opened(1280, 800, ADMIN, "owner", Pane::Bots);
     let [waits, free] = [true, false].map(|off| {
         let mut paper = Surface::new(300, 50);
         let row = Tick {
+            what: Use::Answer,
             id: "c1".into(),
             name: "#general".into(),
             on: true,
@@ -174,11 +277,14 @@ fn a_channel_to_tick_is_a_label_as_in_the_browser() {
     press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
     let tops: Vec<_> = rooms
         .iter()
-        .map(|id| s.sheet_frame().rect(&Hit::Act(Act::BotRoom((*id).into()))))
+        .map(|id| {
+            s.sheet_frame()
+                .rect(&Hit::Act(Act::BotRoom(Use::Answer, (*id).into())))
+        })
         .map(|at| at.unwrap().0.y)
         .collect();
     assert!((256..=257).contains(&(tops[5] - tops[0])), "{tops:?}");
-    press(&mut s, |a| *a == Act::BotRoom("c".into()));
-    assert_eq!(s.sheet.bots.rooms, ["c"]);
+    press(&mut s, |a| *a == Act::BotRoom(Use::Answer, "c".into()));
+    assert_eq!(s.sheet.bots.rooms, [(Use::Answer, "c".into())]);
     assert_eq!(s.server_sheet_cursor(), Cursor::Default);
 }
