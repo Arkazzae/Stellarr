@@ -103,6 +103,9 @@ pub async fn transfer(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The voice rooms a deleted server had and the people who were on it.
+type Left = (Vec<Id>, Vec<Id>);
+
 /// Deletes the server and everything it holds. The instance server cannot be
 /// deleted at all: it carries the instance's settings, and owning it is what
 /// opens the operator's panel. Without it, whoever owned the next server, or
@@ -120,7 +123,7 @@ pub async fn delete(
         .database()
         .write({
             let state = state.clone();
-            move |tx| -> Result<Result<(Vec<Id>, Vec<Id>), ApiError>, DbError> {
+            move |tx| -> Result<Result<Left, ApiError>, DbError> {
                 let owns: bool = tx
                     .query_row(
                         "SELECT r.\"IsOwner\" FROM \"ServerMembers\" m JOIN \"ServerRoles\" r ON r.\"Id\" = m.\"RoleId\"
