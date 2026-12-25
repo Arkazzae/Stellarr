@@ -59,10 +59,16 @@ pub(super) fn sandbox() -> bool {
     false
 }
 
+/// Has the engine composite a page on the processor. It then leaves out the
+/// whole frame of a page that draws with WebGPU, so an activity gets this only
+/// on Linux, where the engine has no WebGPU to offer without a display and
+/// composites so anyway: left to find that out as a page starts, it takes
+/// away the WebGL context of a quick one, whose canvas stays blank.
+const ON_PROCESSOR: &str = "disable-gpu-compositing";
+
 /// The engine switches every helper starts with. The helper paints off
-/// screen and the app copies each picture out of memory, so on Linux it
-/// needs no display (`ozone-platform=headless`), and a page composites on
-/// the processor (`disable-gpu-compositing`). WebGL keeps the software
+/// screen, so on Linux it needs no display (`ozone-platform=headless`) and
+/// composites on the processor ([ON_PROCESSOR]). WebGL keeps the software
 /// renderer for a machine whose GPU does not start
 /// (`enable-unsafe-swiftshader`). A page may play at once: the person asked
 /// for it with a press the engine never hears of, since it was in the app,
@@ -71,7 +77,6 @@ pub(super) fn sandbox() -> bool {
 /// that.
 pub(super) fn engine_switches() -> Vec<String> {
     let switches = [
-        "disable-gpu-compositing",
         "enable-unsafe-swiftshader",
         "autoplay-policy=no-user-gesture-required",
     ];
@@ -80,6 +85,7 @@ pub(super) fn engine_switches() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
         switches.push("ozone-platform=headless".into());
+        switches.push(ON_PROCESSOR.into());
         let (mouse, touch) = stellarr_client::system::pointers();
         switches.push(pointers(mouse, touch));
     }
@@ -290,6 +296,10 @@ impl Setup {
     pub(super) fn switches_for(&self, open: &Open) -> Vec<String> {
         let mut switches = self.switches.clone();
         if open.player {
+            // It draws with no WebGPU.
+            if !cfg!(target_os = "linux") {
+                switches.push(ON_PROCESSOR.into());
+            }
             switches.push(PLAYER_SWITCH.into());
         } else if open.pass.is_none()
             && let Some(key) = (self.pinned)(&open.origin)

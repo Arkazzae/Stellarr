@@ -1360,6 +1360,26 @@ fn an_activity_may_play_before_anybody_pressed_anything_in_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Composited on the processor, the engine leaves out the whole frame of an
+/// activity that draws with WebGPU, and the person saw black. Linux has no
+/// WebGPU here, and there WebGL needs the switch.
+#[test]
+fn the_engine_composites_an_activity_where_it_can_draw_it() {
+    let dir = folder("composited");
+    let setup = Setup::fake(Fake::Normal, &dir, WAIT);
+    let on_processor = |player| {
+        let open = Open {
+            player,
+            ..Default::default()
+        };
+        let switches = setup.switches_for(&open);
+        switches.iter().any(|s| s == "disable-gpu-compositing")
+    };
+    let linux = cfg!(target_os = "linux");
+    assert_eq!([false, true].map(on_processor), [linux, true]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_log_has_what_went_wrong_in_a_page_and_nothing_of_anybodys() {
     let dir = folder("told");
