@@ -55,7 +55,7 @@ impl ChatScene {
         if let Some(i) = self.pointed_entry() {
             return Some(Spot::Entry(i));
         }
-        let (x, y) = self.pointer?;
+        let (x, y) = self.page_pointer()?;
         let Some(Control::RowAt(i)) = self.focus.hovered else {
             return None;
         };

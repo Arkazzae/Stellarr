@@ -299,7 +299,7 @@ impl ChatScene {
             dm: None,
             source,
         });
-        self.focus.hovered = None;
+        self.leave_page();
         true
     }
     /// Opens the menu of message `id` of the open conversation at the
@@ -320,7 +320,7 @@ impl ChatScene {
             dm: Some(target),
             source: Source::Channel,
         });
-        self.focus.hovered = None;
+        self.leave_page();
         true
     }
     fn close_message_menu(&mut self) {
@@ -429,6 +429,7 @@ impl ChatScene {
                 // them.
                 let dm = self.dm_menu_open();
                 self.close_message_menu();
+                self.shell.page_pointed = self.pointer.is_some();
                 if dm {
                     return false;
                 }

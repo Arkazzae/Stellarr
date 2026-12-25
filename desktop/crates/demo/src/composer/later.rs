@@ -194,7 +194,7 @@ impl ChatScene {
         let when = When::new(self.later_at(), self.shell.coarse);
         self.timing.when = Some(Box::new(when));
         self.timing.menu = None;
-        self.focus.hovered = None;
+        self.leave_page();
         self.focus.pressed = None;
     }
     /// Whether the field the popover or the menu opened for is still the
@@ -319,7 +319,7 @@ impl ChatScene {
                 // What lies under it is no longer pointed at.
                 Event::Move(..) => {
                     self.panel.unpoint();
-                    self.refresh()
+                    self.leave_page()
                 }
                 _ => {}
             }
@@ -380,7 +380,7 @@ impl ChatScene {
         let menu = SendMenu::new(send, Timestamp::now(), &clock::zone());
         self.timing.menu = Some(Box::new(menu));
         self.timing.place = self.later_place();
-        self.focus.hovered = None;
+        self.leave_page();
         self.focus.pressed = None;
         true
     }

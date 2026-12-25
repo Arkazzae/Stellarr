@@ -805,6 +805,7 @@ impl ChatScene {
         // does not say, so its moves are all drawn, and the one that leaves it.
         let moves = matches!(event, Event::Move(..));
         let leaves = matches!(event, Event::Leave);
+        let over = self.window_over();
         let paged = self.shell.page_pointed;
         self.shell.page_pointed &= !(moves || leaves);
         let redraw = self.handle_event(event, now_ms)
@@ -813,6 +814,10 @@ impl ChatScene {
             || listed != self.over_people()
             || (moves || leaves) && !paged
             || moves && !self.shell.page_pointed;
+        if over && !self.window_over() {
+            // It closed, and the pointer rests on the page under it.
+            self.point_page()
+        }
         if pressed {
             self.begin_turning(now_ms)
         }
@@ -978,6 +983,10 @@ impl ChatScene {
         if matches!(event, Event::Down) {
             self.close_popovers_outside()
         }
+        if matches!(event, Event::Down | Event::Secondary) {
+            // What lay between is gone, though the pointer has not moved.
+            self.shell.page_pointed = self.pointer.is_some()
+        }
         if self.carry_channel_chip(&event) || self.player_event(&event) {
             return true;
         }
@@ -1082,7 +1091,7 @@ impl ChatScene {
                 }
             }
             Event::Down => {
-                self.focus.hovered = self.hit();
+                self.point_page();
                 self.focus.press();
                 if self.focus.pressed.is_some_and(Control::rests) {
                     (self.focus.focused, self.focus.pressed) = (None, None);
@@ -1104,7 +1113,7 @@ impl ChatScene {
                 }
             }
             Event::Up => {
-                self.focus.hovered = self.hit();
+                self.point_page();
                 if let Some(c) = self.focus.release()
                     && !matches!(c, Input | Query)
                 {

@@ -135,7 +135,7 @@ impl ChatScene {
     /// The pointer is over the open list.
     pub(super) fn over_people(&self) -> bool {
         self.roster_shown()
-            && self.pointer.is_some_and(|(x, y)| {
+            && self.page_pointer().is_some_and(|(x, y)| {
                 let view = self.roster_view();
                 view.width > 60 && view.contains(x, y)
             })

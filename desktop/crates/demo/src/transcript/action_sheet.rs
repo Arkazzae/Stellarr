@@ -143,7 +143,7 @@ impl ChatScene {
     fn raise_action_sheet(&mut self, about: About) {
         self.entries.menu = None;
         self.close_reaction_picker(false);
-        self.focus.hovered = None;
+        self.leave_page();
         self.entries.sheet = Some(ActionSheet {
             about,
             focus: 0,

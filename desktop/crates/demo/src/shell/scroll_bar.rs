@@ -201,6 +201,7 @@ impl ChatScene {
                 Scrolled::Stage => self.stage_pointed(),
                 // The call's own window has nothing else.
                 _ if self.in_popout() => false,
+                _ if self.page_pointer().is_none() => false,
                 Scrolled::Room => self.over_transcript(x, y),
                 Scrolled::Rail => self.rail_shown(),
                 Scrolled::Servers => self.rail_shown() && !self.overlay(),
