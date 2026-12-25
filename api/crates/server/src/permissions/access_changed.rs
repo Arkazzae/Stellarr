@@ -17,6 +17,10 @@
 //!
 //! On a server where nobody is denied view before or after, each reading is
 //! one query and nobody is told anything.
+//!
+//! A channel or section that was made, renamed or removed is announced the
+//! same way ([`announce`]), to everybody who sees it: the event names none of
+//! them, so it gives nothing away, and the channels read again have it all.
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -55,6 +59,20 @@ impl ViewChange {
         let changed = ServerVisibility::changed(db, &self.before, &after)?;
         Ok((after, changed))
     }
+
+    /// Who is told when the change made or removed a channel or section:
+    /// everybody on the server where nobody is denied view, else the people
+    /// who see something else now, a section among it that is listed because
+    /// it became empty.
+    pub fn finish_with_audience(&self, db: &Connection) -> rusqlite::Result<Audience> {
+        let (after, users) = self.finish_with_view(db)?;
+        let server = after.server;
+        Ok(if self.before.is_open() && after.is_open() {
+            Audience::Server(server)
+        } else {
+            Audience::Followers { server, users }
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -66,18 +84,30 @@ struct ChannelAccessChanged {
 /// The event that tells each of `users`, on the connections that follow the
 /// server, that what they see has changed; none when there is nobody to tell.
 pub fn event(server: Id, users: Vec<Id>) -> Option<Event> {
-    (!users.is_empty()).then(|| {
-        Event::new(
-            Audience::Followers { server, users },
-            "ChannelAccessChanged",
-            &ChannelAccessChanged { server_id: server },
-        )
-    })
+    let audience = Audience::Followers { server, users };
+    (!nobody(&audience)).then(|| told(server, audience))
+}
+
+fn nobody(audience: &Audience) -> bool {
+    matches!(audience, Audience::Followers { users, .. } if users.is_empty())
+}
+
+fn told(server: Id, audience: Audience) -> Event {
+    let payload = ChannelAccessChanged { server_id: server };
+    Event::new(audience, "ChannelAccessChanged", &payload)
 }
 
 /// Sends [`event`]. Call it after the commit.
 pub fn publish(events: &dyn EventPublisher, server: Id, users: Vec<Id>) {
     if let Some(event) = event(server, users) {
         events.publish(event);
+    }
+}
+
+/// Tells `audience`, who see the channel or section that was made, changed or
+/// removed, to read their channels again. Call it after the commit.
+pub fn announce(events: &dyn EventPublisher, server: Id, audience: Audience) {
+    if !nobody(&audience) {
+        events.publish(told(server, audience));
     }
 }

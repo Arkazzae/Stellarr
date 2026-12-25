@@ -11,7 +11,9 @@ use super::names::{is_valid_section_name, trim};
 use super::{Answer, say, Refuse, SectionDto, created, path_id};
 use crate::auth::Caller;
 use crate::database::DbError;
+use crate::events::Audience;
 use crate::http::{ApiResult, Json, Path, json_response};
+use crate::permissions::access_changed::{self, ViewChange};
 use crate::permissions::audit::{self, AuditChange, AuditEvent};
 use crate::permissions::authorization::{Scope, allows};
 use crate::permissions::membership::ActiveServer;
@@ -42,7 +44,7 @@ pub async fn create(
     let user = caller.user;
     let outcome = state
         .database()
-        .write(move |tx| -> Result<Answer<SectionDto>, DbError> {
+        .write(move |tx| -> Result<Answer<(SectionDto, Audience)>, DbError> {
             if !allows(tx, user, &Scope::server(server), MANAGE_CHANNELS)? {
                 return Ok(Answer::Refused(Refuse::Forbidden));
             }
@@ -50,6 +52,7 @@ pub async fn create(
             if !is_valid_section_name(name) {
                 return Ok(Answer::Refused(INVALID_NAME));
             }
+            let view = ViewChange::begin(tx, server)?;
             let last: Option<i64> = tx.query_row(
                 "SELECT MAX(\"Position\") FROM \"Sections\" WHERE \"ServerId\" = ?1",
                 [server],
@@ -77,15 +80,19 @@ pub async fn create(
                     changes: Vec::new(),
                 },
             )?;
-            Ok(Answer::Done(section))
+            let told = view.finish_with_audience(tx)?;
+            Ok(Answer::Done((section, told)))
         })
         .await?;
     match outcome {
         Answer::Refused(refusal) => Err(refusal.into_error(&messages)?),
-        Answer::Done(section) => Ok(created(
-            format!("/api/admin/sections/{}", section.id),
-            &section,
-        )),
+        Answer::Done((section, told)) => {
+            access_changed::announce(state.events(), server, told);
+            Ok(created(
+                format!("/api/admin/sections/{}", section.id),
+                &section,
+            ))
+        }
     }
 }
 
@@ -101,7 +108,7 @@ pub async fn rename(
     let user = caller.user;
     let outcome = state
         .database()
-        .write(move |tx| -> Result<Answer<SectionDto>, DbError> {
+        .write(move |tx| -> Result<Answer<(SectionDto, Option<Audience>)>, DbError> {
             // A section that is not listed for the caller does not exist.
             if !visibility::section_listed(tx, user, server, section_id)? {
                 return Ok(Answer::Refused(Refuse::NotFound));
@@ -129,7 +136,9 @@ pub async fn rename(
             if let Some(wanted) = wanted {
                 name = wanted.to_string();
             }
+            let mut told = None;
             if before != name {
+                told = Some(visibility::audience_of_section(tx, server, section_id)?);
                 tx.execute(
                     "UPDATE \"Sections\" SET \"Name\" = ?2 WHERE \"Id\" = ?1",
                     params![section_id, name],
@@ -153,16 +162,22 @@ pub async fn rename(
                     },
                 )?;
             }
-            Ok(Answer::Done(SectionDto {
+            let section = SectionDto {
                 id: section_id,
                 name,
                 position,
-            }))
+            };
+            Ok(Answer::Done((section, told)))
         })
         .await?;
     match outcome {
         Answer::Refused(refusal) => Err(refusal.into_error(&messages)?),
-        Answer::Done(section) => Ok(json_response(StatusCode::OK, &section)),
+        Answer::Done((section, told)) => {
+            if let Some(told) = told {
+                access_changed::announce(state.events(), server, told);
+            }
+            Ok(json_response(StatusCode::OK, &section))
+        }
     }
 }
 
@@ -177,7 +192,7 @@ pub async fn delete(
     let user = caller.user;
     let outcome = state
         .database()
-        .write(move |tx| -> Result<Answer<()>, DbError> {
+        .write(move |tx| -> Result<Answer<Audience>, DbError> {
             if !visibility::section_listed(tx, user, server, section_id)? {
                 return Ok(Answer::Refused(Refuse::NotFound));
             }
@@ -194,6 +209,7 @@ pub async fn delete(
             )? {
                 return Ok(Answer::Refused(Refuse::Forbidden));
             }
+            let view = ViewChange::begin(tx, server)?;
             // Channels are not tied to a section by a foreign key, so that
             // the section is empty and its removal are one statement.
             let deleted = tx.execute(
@@ -217,11 +233,14 @@ pub async fn delete(
                     changes: Vec::new(),
                 },
             )?;
-            Ok(Answer::Done(()))
+            Ok(Answer::Done(view.finish_with_audience(tx)?))
         })
         .await?;
     match outcome {
         Answer::Refused(refusal) => Err(refusal.into_error(&messages)?),
-        Answer::Done(()) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Answer::Done(told) => {
+            access_changed::announce(state.events(), server, told);
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
     }
 }

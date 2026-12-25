@@ -14,7 +14,9 @@ use super::names::{
 use super::{Answer, ChannelDto, Refuse, created, kind_name, path_id, say};
 use crate::auth::Caller;
 use crate::database::DbError;
+use crate::events::Audience;
 use crate::http::{ApiResult, Json, Path, json_response};
+use crate::permissions::access_changed::{self, ViewChange};
 use crate::permissions::audit::{self, AuditChange, AuditEvent};
 use crate::permissions::authorization::{Scope, allows};
 use crate::permissions::membership::ActiveServer;
@@ -117,7 +119,7 @@ pub async fn create(
 
     let outcome = state
         .database()
-        .try_write(move |tx| -> Result<Answer<ChannelDto>, DbError> {
+        .try_write(move |tx| -> Result<Answer<(ChannelDto, Audience)>, DbError> {
             // A section that is not listed for the caller is one that does
             // not exist.
             if let Some(section) = section
@@ -148,6 +150,7 @@ pub async fn create(
                 [server],
                 |row| row.get(0),
             )?;
+            let view = ViewChange::begin(tx, server)?;
             let id = Id::random();
             let position = last.unwrap_or(-1) + 1;
             tx.execute(
@@ -187,17 +190,21 @@ pub async fn create(
                     ]),
                 },
             )?;
-            Ok(Answer::Done(Row::load(tx, id)?.dto()))
+            let told = view.finish_with_audience(tx)?;
+            Ok(Answer::Done((Row::load(tx, id)?.dto(), told)))
         })
         .await?;
     match outcome {
         // A name that another request took first.
         None => Err(Refuse::Conflict.into_error(&messages)?),
         Some(Answer::Refused(refusal)) => Err(refusal.into_error(&messages)?),
-        Some(Answer::Done(channel)) => Ok(created(
-            format!("/api/admin/channels/{}", channel.id),
-            &channel,
-        )),
+        Some(Answer::Done((channel, told))) => {
+            access_changed::announce(state.events(), server, told);
+            Ok(created(
+                format!("/api/admin/channels/{}", channel.id),
+                &channel,
+            ))
+        }
     }
 }
 
@@ -213,7 +220,7 @@ pub async fn update(
     let user = caller.user;
     let outcome = state
         .database()
-        .try_write(move |tx| -> Result<Answer<ChannelDto>, DbError> {
+        .try_write(move |tx| -> Result<Answer<(ChannelDto, Option<Audience>)>, DbError> {
             // Managing a channel starts with seeing it.
             let Some(place) = visibility::find(tx, user, server, channel_id, None)? else {
                 return Ok(Answer::Refused(Refuse::NotFound));
@@ -324,7 +331,9 @@ pub async fn update(
                     Some(&number(channel.user_limit)),
                 ),
             ]);
+            let mut told = None;
             if !changes.is_empty() {
+                told = Some(visibility::audience_of(tx, server, channel.id)?);
                 audit::record(
                     tx,
                     server,
@@ -339,13 +348,18 @@ pub async fn update(
                     },
                 )?;
             }
-            Ok(Answer::Done(channel.dto()))
+            Ok(Answer::Done((channel.dto(), told)))
         })
         .await?;
     match outcome {
         None => Err(Refuse::Conflict.into_error(&messages)?),
         Some(Answer::Refused(refusal)) => Err(refusal.into_error(&messages)?),
-        Some(Answer::Done(channel)) => Ok(json_response(StatusCode::OK, &channel)),
+        Some(Answer::Done((channel, told))) => {
+            if let Some(told) = told {
+                access_changed::announce(state.events(), server, told);
+            }
+            Ok(json_response(StatusCode::OK, &channel))
+        }
     }
 }
 
@@ -360,7 +374,7 @@ pub async fn delete(
     let user = caller.user;
     let outcome = state
         .database()
-        .write(move |tx| -> Result<Answer<()>, DbError> {
+        .write(move |tx| -> Result<Answer<Audience>, DbError> {
             let Some(channel) = visibility::find(tx, user, server, channel_id, None)? else {
                 return Ok(Answer::Refused(Refuse::NotFound));
             };
@@ -372,6 +386,7 @@ pub async fn delete(
             )? {
                 return Ok(Answer::Refused(Refuse::Forbidden));
             }
+            let view = ViewChange::begin(tx, server)?;
             // Counting and deleting are one statement, so that the last
             // channel of a kind is never taken.
             let deleted = tx.execute(
@@ -395,12 +410,13 @@ pub async fn delete(
                     changes: Vec::new(),
                 },
             )?;
-            Ok(Answer::Done(()))
+            Ok(Answer::Done(view.finish_with_audience(tx)?))
         })
         .await?;
     match outcome {
         Answer::Refused(refusal) => Err(refusal.into_error(&messages)?),
-        Answer::Done(()) => {
+        Answer::Done(told) => {
+            access_changed::announce(state.events(), server, told);
             // Whoever sat in the channel is taken out of it, now that it is gone.
             crate::voice::unseat(&state, server, Some(vec![channel_id]))
                 .await

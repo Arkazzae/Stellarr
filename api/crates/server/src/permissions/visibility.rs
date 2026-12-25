@@ -321,6 +321,22 @@ pub fn audience_of(db: &Connection, server: Id, channel: Id) -> rusqlite::Result
     })
 }
 
+/// The same for a section: the whole server when nobody is denied view
+/// anywhere, else the members it is listed for.
+pub fn audience_of_section(db: &Connection, server: Id, section: Id) -> rusqlite::Result<Audience> {
+    let visibility = ServerVisibility::load(db, server)?;
+    if visibility.is_open() {
+        return Ok(Audience::Server(server));
+    }
+    let mut users: Vec<Id> = visibility
+        .members()
+        .filter(|(_, view)| view.sections.contains(&section))
+        .map(|(user, _)| *user)
+        .collect();
+    users.sort();
+    Ok(Audience::Followers { server, users })
+}
+
 /// The channels one member views and the sections listed for them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemberView {
@@ -492,7 +508,8 @@ impl ServerVisibility {
     /// server read on both sides of one change. Two open readings differ for
     /// nobody. An open side shows its members everything there is now, which
     /// for a change of roles, overrides or a channel's section is everything
-    /// there was before too.
+    /// there was before too. A server opens when its only hidden channel is
+    /// removed, and never closes because one is made or removed.
     pub fn changed(
         db: &Connection,
         before: &ServerVisibility,
@@ -501,7 +518,7 @@ impl ServerVisibility {
         if before.is_open() && after.is_open() {
             return Ok(Vec::new());
         }
-        let everything = match before.layout.as_ref().or(after.layout.as_ref()) {
+        let everything = match &after.layout {
             Some(layout) => layout.everything(),
             None => ServerLayout::load(db, before.server)?.everything(),
         };
