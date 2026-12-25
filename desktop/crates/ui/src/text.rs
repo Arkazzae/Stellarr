@@ -117,9 +117,11 @@ impl Face {
         if cfg!(all(feature = "baked-only", not(test))) {
             let own = FACES[font.source as usize] == (self.half, self.weight);
             let drawn = |unit| baked(unit).is_some_and(char::is_alphanumeric);
+            // The text itself is not said: it may be a draft or a name, and
+            // what a panic says is printed.
             assert!(
                 own || !units(value).any(|(_, unit)| drawn(unit)),
-                "{value:?} is set at {} px and {}, which is not baked: see ui/src/text/cuts.rs",
+                "text is set at {} px and {}, which is not baked: see ui/src/text/cuts.rs",
                 f32::from(self.half) / 2.,
                 self.weight
             );

@@ -817,3 +817,12 @@ fn updates_only_the_rooms_show_leave_the_stage_window_as_it_was() {
     c.fixture_pictures(1);
     assert!(stage(&mut c) != window);
 }
+
+#[test]
+fn text_in_a_size_that_is_not_baked_stops_a_test_without_being_quoted() {
+    let draw = || stellarr_ui::text::Face::new(19, 700).width("Sekret Ady");
+    let said = std::panic::catch_unwind(draw).unwrap_err();
+    let said = said.downcast_ref::<String>().unwrap();
+    assert!(said.contains("19 px and 700"), "{said}");
+    assert!(!said.contains("Sekret"), "{said}");
+}
