@@ -10,6 +10,7 @@ mod announce;
 mod directory;
 mod invites;
 mod join;
+pub(crate) mod listing;
 mod profile;
 
 use crate::http::{Endpoints, RateLimitPolicy};

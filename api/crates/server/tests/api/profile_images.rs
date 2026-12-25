@@ -3,7 +3,7 @@
 
 use http::Method;
 use rusqlite::params;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::support::{Request, Server};
 use crate::uploads::{Form, JPEG, PDF, PNG, id_of, image, objects, started, upload};
@@ -257,6 +257,12 @@ async fn the_owner_of_a_server_sets_replaces_and_removes_its_icon() {
     assert_eq!(again.status, 200);
     assert_eq!(audit(&server), ["server.icon", "server.icon", "server.icon.remove"]);
     assert_eq!(named(&server, "ServerUpdated").len(), 4, "a removal that removes nothing is announced too");
+    // The people on the server see it in their list too, whichever one they
+    // have open.
+    let listed = named(&server, "ServerListChanged");
+    let icons: Vec<&Value> = listed.iter().map(|event| &event["payload"]["server"]["iconUrl"]).collect();
+    assert_eq!(icons, [&json!(url), &json!(replaced), &Value::Null]);
+    assert!(listed.iter().all(|event| event["audience"]["users"] == json!([maja.id])));
 }
 
 fn audit(server: &Server) -> Vec<String> {

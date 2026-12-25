@@ -6,7 +6,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use rusqlite::{OptionalExtension, params};
 
-use super::{announce, join};
+use super::{announce, join, listing};
 use super::join::Entry;
 use crate::auth::Caller;
 use crate::database::DbError;
@@ -98,8 +98,10 @@ pub async fn create(
             }
         })
         .await?;
+    let dto = server.dto();
+    listing::shown(state.events(), vec![caller.user], server.id, &dto);
     announce::welcomed(&state, welcome).await;
-    let mut response = json_response(StatusCode::CREATED, &server.dto());
+    let mut response = json_response(StatusCode::CREATED, &dto);
     if let Ok(location) = HeaderValue::from_str(&format!("/api/servers/{}", server.id)) {
         response.headers_mut().insert(header::LOCATION, location);
     }
@@ -139,6 +141,6 @@ pub async fn join_public(
     let Some((server, entry)) = outcome else {
         return Err(ApiError::not_found());
     };
-    join::publish(&state, caller.user, server.id, join::joined(entry, &state)?).await;
+    join::publish(&state, caller.user, &server, join::joined(entry, &state)?).await;
     Ok(Json(server.dto()))
 }

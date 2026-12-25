@@ -17,6 +17,7 @@ use crate::permissions::membership::InstanceOwner;
 use crate::permissions::access_changed::{self, ViewChange};
 use crate::permissions::ownership;
 use crate::permissions::roles::Member;
+use crate::servers::listing;
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 
@@ -265,9 +266,9 @@ pub(super) async fn delete(
     }
     let _turn = state.mutation_gate().enter().await;
     let messages = *state.messages();
-    let rooms = state
+    let (rooms, people) = state
         .database()
-        .write(move |tx| -> Result<Vec<Id>, ApiError> {
+        .write(move |tx| -> Result<(Vec<Id>, Vec<Id>), ApiError> {
             let name: Option<String> = tx
                 .query_row(
                     "SELECT \"Name\" FROM \"Servers\" WHERE \"Id\" = ?1",
@@ -278,8 +279,10 @@ pub(super) async fn delete(
             let Some(name) = name else {
                 return Err(ApiError::not_found());
             };
-            // The voice rooms the server has, read before they go with it.
+            // The voice rooms and the people it has, read before they go with
+            // it.
             let rooms = crate::voice::voice_channels_of(tx, served)?;
+            let people = listing::members(tx, served)?;
             if !ownership::delete_server(tx, served)? {
                 return Err(ApiError::not_found());
             }
@@ -289,9 +292,10 @@ pub(super) async fn delete(
                 caller.user,
                 messages.get(MessageKey::CockpitAuditServerDeleted, &[("name", &name)])?,
             )?;
-            Ok(rooms)
+            Ok((rooms, people))
         })
         .await?;
+    listing::gone(state.events(), people, served);
     // Whoever sat in one of its voice rooms is taken out of it.
     crate::voice::unseat(&state, served, Some(rooms))
         .await

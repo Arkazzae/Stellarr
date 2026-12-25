@@ -331,6 +331,10 @@ async fn a_server_is_handed_over_or_deleted_by_the_operator_and_the_instances_ow
 
     let gone = scene.owner.client.send(Request::new(Method::DELETE, &format!("/api/cockpit/servers/{orbit_id}"))).await;
     assert_eq!(gone.status, 204);
+    let events = scene.server.events();
+    let told = events.iter().rfind(|event| event["name"] == "ServerListChanged").unwrap();
+    assert_eq!(told["payload"], json!({ "serverId": orbit_id, "server": null }));
+    assert_eq!(told["audience"]["users"].as_array().unwrap().len(), 2);
     assert_eq!(scene.owner.client.send(Request::new(Method::DELETE, &format!("/api/cockpit/servers/{orbit_id}"))).await.status, 404);
     assert_eq!(scene.owner.client.get(&format!("/api/cockpit/servers/{orbit_id}/members")).await.status, 404);
 }
