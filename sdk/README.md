@@ -356,7 +356,7 @@ npx stellarr pack --dir dist --out release
 
 ## Bots
 
-The package also has `@stellarr/sdk/bots`, for **bot workers**: programs that run outside Stellarr, connect to an instance, and answer slash commands in the channels where a server owner installed them. It needs Node.js `22+`.
+The package also has `@stellarr/sdk/bots`, for **bot workers**: programs that run outside Stellarr, connect to an instance, and answer slash commands or post messages of their own in the channels a server owner chose. It needs Node.js `22+`.
 
 ```js
 import { connectBot, decline } from "@stellarr/sdk/bots";
@@ -368,7 +368,7 @@ const bot = await connectBot({
 });
 ```
 
-`rollDice` is your own function that returns text, or nothing for an expression it cannot read. Describe the bot in a `stellarr.bot.json` manifest and check it with `npx stellarr bot validate stellarr.bot.json`. The full guide, with a complete Dice worker, is [Writing a bot](../docs/sdk/bots.md); the instance owner's side is [Bots](../docs/admin/bots.md), and the protocol is the [bot contract](BOT-CONTRACT.md).
+`rollDice` is your own function that returns text, or nothing for an expression it cannot read. A bot with the permission `messages.send` posts with `await bot.send({ channelId, text, key })` (from `0.6.4` on). Describe the bot in a `stellarr.bot.json` manifest and check it with `npx stellarr bot validate stellarr.bot.json`. The full guide, with a complete Dice worker, is [Writing a bot](../docs/sdk/bots.md); the instance owner's side is [Bots](../docs/admin/bots.md), and the protocol is the [bot contract](BOT-CONTRACT.md).
 
 ---
 
