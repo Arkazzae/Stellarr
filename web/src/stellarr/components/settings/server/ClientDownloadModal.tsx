@@ -5,6 +5,8 @@ import { Button } from "@stellarr/ui";
 import { Icon, type IconName } from "@stellarr/icons";
 import { Modal } from "@/components/primitives/Modal";
 import { DialogHeader } from "@/components/settings/DialogHeader";
+import type { MessageKey } from "@/i18n";
+import { desktopPackageUrl, ownDesktopPackage, type DesktopPackage } from "@/lib/platform/desktopPackages";
 import type { ClientRelease } from "@/lib/platform/desktopRelease";
 import { installationMode, promptInstallation, subscribeInstallation } from "@/lib/platform/install";
 import { formatBytes } from "@/lib/format/format";
@@ -69,9 +71,86 @@ function ReleaseOption({
   );
 }
 
+/** The desktop app's packages by system, as the project's site offers them. */
+const SYSTEMS: readonly {
+  name: string;
+  needs: MessageKey;
+  packages: readonly { name: DesktopPackage; label: MessageKey }[];
+}[] = [
+  {
+    name: "Windows",
+    needs: "client.windowsNeeds",
+    packages: [
+      { name: "windows", label: "client.installer" },
+      { name: "windows-portable", label: "client.portable" },
+    ],
+  },
+  { name: "macOS", needs: "client.macosNeeds", packages: [{ name: "macos", label: "client.diskImage" }] },
+  {
+    name: "Linux",
+    needs: "client.linuxNeeds",
+    packages: [
+      { name: "deb", label: "client.deb" },
+      { name: "rpm", label: "client.rpm" },
+      { name: "arch", label: "client.arch" },
+      { name: "appimage", label: "client.appimage" },
+    ],
+  },
+];
+
+/** In a tab of its own, so a call on this page goes on whatever the project's site answers. */
+const downloadLink = (name: DesktopPackage) =>
+  ({ href: desktopPackageUrl(name), target: "_blank", rel: "noopener noreferrer" }) as const;
+
+/** The desktop app: this computer's package first, the others in one quiet list below it. */
+function DesktopPackages() {
+  const { t } = useLanguage();
+  const [own] = useState(() => ownDesktopPackage());
+
+  return (
+    <>
+      {SYSTEMS.flatMap(({ name: system, needs, packages }) =>
+        packages.filter(({ name }) => name === own).map(({ name, label }) => (
+          <article key={name} className="client-option">
+            <img src="/pwa/icon-192.png" width="44" height="44" alt="" />
+            <div className="client-option-text">
+              <b>{t("client.desktopFor", { system })}</b>
+              <span>{t(needs)}</span>
+              <small>{t(label)}</small>
+            </div>
+            <Button asChild size="sm">
+              <a {...downloadLink(name)}>
+                <Icon name="download" size={15} />
+                {t("client.download")}
+              </a>
+            </Button>
+          </article>
+        )),
+      )}
+      <article className="client-option client-packages">
+        {SYSTEMS.map(({ name: system, needs, packages }) => {
+          const others = packages.filter(({ name }) => name !== own);
+          return others.length > 0 && (
+            <div key={system}>
+              <b>{system}</b>
+              <small>{t(needs)}</small>
+              <span>
+                {others.map(({ name, label }) => (
+                  <a key={name} {...downloadLink(name)}>{t(label)}</a>
+                ))}
+              </span>
+            </div>
+          );
+        })}
+      </article>
+    </>
+  );
+}
+
 /**
  * Which client to install, raised from the launcher at the foot of the rail
- * beside the other things that are about the app rather than about one server.
+ * beside the other things that are about the app rather than about one server:
+ * the desktop app on a computer, this page as an app on a phone or tablet.
  *
  * Never opened by the desktop client: it is the download.
  */
@@ -125,7 +204,7 @@ export function ClientDownloadModal({ open, onClose, loadReleases, onNotificatio
         />
 
         <div className="dlg-body client-list">
-          <article className="client-option">
+          {mode === "computer" ? <DesktopPackages /> : <article className="client-option">
             <img src="/pwa/icon-192.png" width="44" height="44" alt="" />
             <div className="client-option-text">
               <b>{mode === "installed" ? t("pwa.installed") : "Stellarr"}</b>
@@ -140,8 +219,14 @@ export function ClientDownloadModal({ open, onClose, loadReleases, onNotificatio
             {mode === "installed" && onNotifications && (
               <Button size="sm" onClick={onNotifications}>{t("pwa.notifications")}</Button>
             )}
-          </article>
-          {state.status === "loading" ? (
+          </article>}
+          {/* What the administrator published on this instance. On a computer
+              it only adds to the packages above, so its absence says nothing. */}
+          {releases.length > 0 ? (
+            releases.map((release) => (
+              <ReleaseOption key={release.platform} release={release} published={published} />
+            ))
+          ) : mode === "computer" ? null : state.status === "loading" ? (
             <p className="desktop-release-state" role="status">
               {t("desktopRelease.loading")}
             </p>
@@ -149,12 +234,8 @@ export function ClientDownloadModal({ open, onClose, loadReleases, onNotificatio
             <p className="desktop-release-state bad" role="alert">
               {t("desktopRelease.failed")}
             </p>
-          ) : releases.length === 0 ? (
-            <p className="desktop-release-state">{t("client.empty")}</p>
           ) : (
-            releases.map((release) => (
-              <ReleaseOption key={release.platform} release={release} published={published} />
-            ))
+            <p className="desktop-release-state">{t("client.empty")}</p>
           )}
 
           {/* The browser stays in the same list so the dialog answers both

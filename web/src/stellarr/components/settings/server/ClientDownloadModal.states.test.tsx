@@ -1,7 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ClientRelease } from "@/lib/platform/desktopRelease";
+import { visitFrom } from "@/test/device";
 
 import { ClientDownloadModal } from "./ClientDownloadModal";
 
@@ -16,6 +17,8 @@ const ARCH: ClientRelease = {
   sha256: "b".repeat(64),
   downloadUrl: "/api/desktop/release/arch",
 };
+
+beforeEach(() => visitFrom("Android phone"));
 
 describe("ClientDownloadModal states", () => {
   it("says it is checking while the releases are on their way", () => {
