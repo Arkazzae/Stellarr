@@ -11,6 +11,7 @@ use http::header::{
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use hyper::body::Incoming;
+use hyper_util::rt::TokioIo;
 use tokio::time::Instant;
 
 use crate::address::AddressPolicy;
@@ -244,6 +245,9 @@ impl std::fmt::Debug for Collected {
     }
 }
 
+/// A connection that an answer has handed over, to be read and written.
+pub type Upgraded = TokioIo<hyper::upgrade::Upgraded>;
+
 /// Where the trusted roots come from.
 #[derive(Clone)]
 enum Trust {
@@ -360,6 +364,53 @@ impl Client {
         self.send(request).await?.collect().await
     }
 
+    /// Asks for the connection itself: a request with no body and with
+    /// `Upgrade: protocol`, whose answer is `101 Switching Protocols` when the
+    /// other end hands it over. Any other status is answered as it is, without
+    /// the connection. No redirect is followed. The request's timeouts are for
+    /// the asking, and nothing limits what is read from the connection after.
+    pub async fn upgrade(
+        &self,
+        mut request: Request,
+        protocol: HeaderValue,
+    ) -> Result<(StatusCode, Option<Upgraded>)> {
+        request.check_headers()?;
+        let asking = async {
+            let deadline = Instant::now() + request.timeout;
+            let mut asked = outgoing(
+                &request.method,
+                &request.url,
+                &request.headers,
+                Body::Empty,
+                false,
+            )?;
+            let headers = asked.headers_mut();
+            headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
+            headers.insert(UPGRADE, protocol);
+            let (response, connection) = self
+                .send_request(
+                    &request.url,
+                    request.policy,
+                    request.connect_timeout,
+                    deadline,
+                    MIN_HEAD_BUFFER,
+                    asked,
+                )
+                .await?;
+            let status = response.status();
+            if status != StatusCode::SWITCHING_PROTOCOLS {
+                return Ok((status, None));
+            }
+            let upgraded = hyper::upgrade::on(response).await.map_err(request_error)?;
+            // Only now has the connection been handed over by its driver.
+            drop(connection);
+            Ok((status, Some(TokioIo::new(upgraded))))
+        };
+        tokio::time::timeout(request.timeout, asking)
+            .await
+            .unwrap_or(Err(Error::Timeout))
+    }
+
     /// The redirect loop.
     async fn follow(&self, request: Request, deadline: Instant) -> Result<Response> {
         let Request {
@@ -459,36 +510,7 @@ impl Client {
             .unwrap_or(usize::MAX)
             .clamp(MIN_HEAD_BUFFER, MAX_HEAD_BUFFER);
 
-        // A POST or PUT with nothing in it still says so: some servers
-        // answer 411 to one that does not.
-        let says_zero =
-            body.is_empty() && matches!(*method, Method::POST | Method::PUT | Method::PATCH);
-        let mut request = http::Request::builder()
-            .method(method.clone())
-            .uri(url.path_and_query())
-            .body(Outgoing::new(body))
-            .map_err(|_| Error::InvalidUrl("it cannot be sent"))?;
-        let headers_out = request.headers_mut();
-        for (name, value) in headers {
-            headers_out.append(name.clone(), value.clone());
-        }
-        headers_out.insert(
-            HOST,
-            HeaderValue::from_str(&url.host_header())
-                .map_err(|_| Error::InvalidUrl("the host cannot be a header"))?,
-        );
-        if says_zero {
-            headers_out.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
-        }
-        headers_out.insert(
-            ACCEPT_ENCODING,
-            HeaderValue::from_static(if decompress {
-                encoding::ACCEPT_DECODED
-            } else {
-                encoding::ACCEPT_RAW
-            }),
-        );
-
+        let request = outgoing(method, url, headers, body, decompress)?;
         let upload_complete = request.body().completion();
         let (response, connection) = self
             .send_request(url, policy, connect_timeout, deadline, head_room, request)
@@ -589,6 +611,47 @@ impl Client {
         };
         Ok((response.map_err(request_error)?, connection))
     }
+}
+
+/// The request as it goes on the wire, with the headers that are the
+/// client's to set.
+fn outgoing(
+    method: &Method,
+    url: &Url,
+    headers: &HeaderMap,
+    body: Body,
+    decompress: bool,
+) -> Result<http::Request<Outgoing>> {
+    // A POST or PUT with nothing in it still says so: some servers
+    // answer 411 to one that does not.
+    let says_zero =
+        body.is_empty() && matches!(*method, Method::POST | Method::PUT | Method::PATCH);
+    let mut request = http::Request::builder()
+        .method(method.clone())
+        .uri(url.path_and_query())
+        .body(Outgoing::new(body))
+        .map_err(|_| Error::InvalidUrl("it cannot be sent"))?;
+    let headers_out = request.headers_mut();
+    for (name, value) in headers {
+        headers_out.append(name.clone(), value.clone());
+    }
+    headers_out.insert(
+        HOST,
+        HeaderValue::from_str(&url.host_header())
+            .map_err(|_| Error::InvalidUrl("the host cannot be a header"))?,
+    );
+    if says_zero {
+        headers_out.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
+    }
+    headers_out.insert(
+        ACCEPT_ENCODING,
+        HeaderValue::from_static(if decompress {
+            encoding::ACCEPT_DECODED
+        } else {
+            encoding::ACCEPT_RAW
+        }),
+    );
+    Ok(request)
 }
 
 async fn connect_before<T>(

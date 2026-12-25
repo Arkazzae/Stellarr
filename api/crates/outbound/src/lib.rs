@@ -46,7 +46,7 @@ pub use http::{Method, StatusCode};
 
 pub use address::{AddressPolicy, is_loopback, is_public};
 pub use body::{Body, ResponseBody};
-pub use client::{Client, Collected, Request, Response};
+pub use client::{Client, Collected, Request, Response, Upgraded};
 pub use connect::{Resolve, SystemResolver, TableResolver};
 pub use error::{Error, Result};
 pub use url::{Scheme, Url};
