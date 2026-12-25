@@ -1116,6 +1116,119 @@ async fn a_move_that_shows_or_hides_a_channel_tells_those_it_concerns_to_read_th
     assert_eq!(names[..2], ["ChannelAccessChanged", "ChannelLayoutChanged"]);
 }
 
+/// Whom each `ChannelAccessChanged` since the first `seen` was for. It never
+/// says more than the server.
+fn told(world: &World, seen: &mut usize) -> Vec<Value> {
+    let events = world.events("ChannelAccessChanged").split_off(*seen);
+    *seen += events.len();
+    let server = world.server_id().to_lowercase();
+    for event in &events {
+        assert_eq!(event["payload"], json!({ "serverId": server }));
+    }
+    events.iter().map(audience_of).collect()
+}
+
+fn followers(world: &World, people: &[&Person]) -> Value {
+    let mut users: Vec<&str> = people.iter().map(|person| person.id.as_str()).collect();
+    users.sort_unstable();
+    json!({ "followers": { "server": world.server_id().to_lowercase(), "users": users } })
+}
+
+#[tokio::test]
+async fn a_channel_or_section_made_changed_or_removed_is_told_to_the_whole_server() {
+    let world = World::new().await;
+    let maya = world.member("maya").await;
+    let everybody = json!({ "server": world.server_id().to_lowercase() });
+    let mut seen = 0;
+
+    let text = id_of(&create(&world.owner, json!({ "name": "plans", "kind": "text" })).await);
+    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    let voice = id_of(&create(&world.owner, json!({ "name": "lounge", "kind": "voice" })).await);
+    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    for (channel, change) in [
+        (&text, json!({ "name": "ideas" })),
+        (&text, json!({ "topic": "What is next" })),
+        (&voice, json!({ "userLimit": 4 })),
+    ] {
+        assert_eq!(patch(&world.owner, channel, change).await.status, 200);
+        assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    }
+    assert_eq!(remove(&world.owner, &voice).await.status, 204);
+    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+
+    let alpha = id_of(&section(&world.owner, json!({ "name": "Alpha" })).await);
+    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+    let path = format!("/api/admin/sections/{alpha}");
+    let rename = |name: &str| send(&world.owner, Method::PATCH, &path, Some(json!({ "name": name })));
+    assert_eq!(rename("Beta").await.status, 200);
+    assert_eq!(told(&world, &mut seen), [everybody.clone()]);
+
+    // What changed nothing, or was refused, is no news.
+    assert_eq!(rename("Beta").await.status, 200);
+    assert_eq!(patch(&world.owner, &text, json!({ "name": "ideas" })).await.status, 200);
+    assert_eq!(create(&world.owner, json!({ "name": "ideas", "kind": "text" })).await.status, 409);
+    assert_eq!(create(&maya, json!({ "name": "mine", "kind": "text" })).await.status, 403);
+    assert_eq!(remove(&world.owner, &world.channel("voice")).await.status, 409);
+    assert!(told(&world, &mut seen).is_empty());
+
+    assert_eq!(send(&world.owner, Method::DELETE, &path, None).await.status, 204);
+    assert_eq!(told(&world, &mut seen), [everybody]);
+}
+
+#[tokio::test]
+async fn whoever_cannot_see_a_channel_or_section_hears_nothing_of_it() {
+    let world = World::new().await;
+    let hana = world.manager("hana").await;
+    let maya = world.member("maya").await;
+    let nils = world.member("nils").await;
+    let staff = world.add_section("Staff");
+    world.unlist(&staff, &maya);
+    let insiders = followers(&world, &[&world.owner, &hana, &nils]);
+    let mut seen = 0;
+
+    let secret = id_of(&create(&hana, json!({ "name": "secret", "kind": "text", "sectionId": staff })).await);
+    assert_eq!(told(&world, &mut seen), [insiders.clone()]);
+    assert_eq!(patch(&hana, &secret, json!({ "name": "hidden" })).await.status, 200);
+    assert_eq!(told(&world, &mut seen), [insiders.clone()]);
+    let path = format!("/api/admin/sections/{staff}");
+    let renamed = send(&hana, Method::PATCH, &path, Some(json!({ "name": "Crew" }))).await;
+    assert_eq!(renamed.status, 200, "{}", renamed.text());
+    assert_eq!(told(&world, &mut seen), [insiders.clone()]);
+    assert_eq!(remove(&hana, &secret).await.status, 204);
+    assert_eq!(told(&world, &mut seen), [insiders.clone()]);
+    assert_eq!(send(&hana, Method::DELETE, &path, None).await.status, 204);
+    assert_eq!(told(&world, &mut seen), [insiders]);
+
+    // Nor does any other event about it reach them.
+    for event in world.server.events() {
+        let audience = &event["audience"];
+        let hers = audience["server"].is_string() || audience.to_string().contains(&maya.id);
+        let named = [&secret, &staff].iter().any(|id| event["payload"].to_string().contains(*id));
+        assert!(!(named && hers), "{event}");
+    }
+}
+
+#[tokio::test]
+async fn removing_the_last_hidden_channel_tells_whoever_saw_it_or_sees_its_empty_section() {
+    let world = World::new().await;
+    let maya = world.member("maya").await;
+    let nils = world.member("nils").await;
+    let secret = world.add_channel("secret", 0, None);
+    world.hide(0, &secret, &maya);
+    let mut seen = 0;
+
+    // Nobody is denied anything afterwards, and still she is told nothing.
+    assert_eq!(remove(&world.owner, &secret).await.status, 204);
+    assert_eq!(told(&world, &mut seen), [followers(&world, &[&world.owner, &nils])]);
+
+    let staff = world.add_section("Staff");
+    let hidden = world.add_channel("hidden", 0, Some(&staff));
+    world.hide(0, &hidden, &maya);
+    // Without its channel the section is an empty one, which she sees.
+    assert_eq!(remove(&world.owner, &hidden).await.status, 204);
+    assert_eq!(told(&world, &mut seen), [followers(&world, &[&world.owner, &maya, &nils])]);
+}
+
 #[tokio::test]
 async fn a_new_section_order_is_announced_to_those_it_is_listed_for() {
     let world = World::new().await;

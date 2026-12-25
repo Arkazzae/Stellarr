@@ -6,7 +6,7 @@
 //! failed never announces itself.
 //!
 //! ```ignore
-//! state.events().publish(Event::new(Audience::Server(server_id), "ChannelCreated", &dto));
+//! state.events().publish(Event::new(Audience::Server(server_id), "ServerUpdated", &dto));
 //! ```
 //!
 //! The hub implements [`EventPublisher`]. Until it is plugged in the process

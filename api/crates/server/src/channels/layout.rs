@@ -11,7 +11,8 @@
 //! client cannot make a channel out of an id. So when a change shows somebody
 //! a channel or hides one from them, they are sent `ChannelAccessChanged`
 //! instead, which carries nothing but the server, and their client reads its
-//! own channels again.
+//! own channels again. So are those who see one that was made, renamed or
+//! removed.
 
 use std::collections::BTreeMap;
 
