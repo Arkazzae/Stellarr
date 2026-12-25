@@ -35,7 +35,7 @@ test("the fixture covers the boundaries of section 2", () => {
   const labels = [...cases, ...rawCases].map(item => item.label).join("\n");
   for (const word of ["64 bytes", "65 bytes", "240 bytes", "241 bytes", "32 commands", "33 commands", "8 options", "9 options",
     "control character", "unknown root", "unknown author", "unknown command", "unknown option", "duplicate root", "duplicate name in the author",
-    "duplicate key in a command", "duplicate key in an option", "protocol 2", "unsupported permission", "empty permissions", "duplicate permissions", "messages.send alone", "unsupported option type", "author url over http"])
+    "duplicate key in a command", "duplicate key in an option", "protocol 2", "unsupported permission", "empty permissions", "duplicate permissions", "messages.send alone", "mentions.respond alone", "history.read alone", "unsupported option type", "author url over http"])
     assert.match(labels, new RegExp(word), word);
 });
 
@@ -107,10 +107,12 @@ test("stellarr bot validate confirms a valid manifest and exits 0", async () => 
   assert.equal(result.err, "");
 });
 
-test("stellarr bot validate says when a bot posts messages of its own", async () => {
+test("stellarr bot validate says what a bot does besides its commands", async () => {
   for (const [patch, line] of [
     [{ permissions: ["commands.respond", "messages.send"] }, "dice 1.0.0 · 1 command · posts messages of its own\n"],
     [{ permissions: ["messages.send"], commands: [] }, "dice 1.0.0 · posts messages of its own\n"],
+    [{ permissions: ["mentions.respond"], commands: [] }, "dice 1.0.0 · answers mentions and replies\n"],
+    [{ permissions: ["commands.respond", "history.read"] }, "dice 1.0.0 · 1 command · reads recent messages when it is called\n"],
   ]) {
     const result = await run(["bot", "validate", "stellarr.bot.json"], { "stellarr.bot.json": JSON.stringify({ ...base, ...patch }) });
     assert.equal(result.status, 0, result.err);
@@ -119,10 +121,12 @@ test("stellarr bot validate says when a bot posts messages of its own", async ()
 });
 
 test("a permission and its commands come together, and the fault names which is missing", () => {
-  assert.deepEqual(check({ permissions: [] }), ["permissions: must list at least one of commands.respond, messages.send."]);
+  const known = "commands.respond, messages.send, mentions.respond, history.read";
+  assert.deepEqual(check({ permissions: [] }), [`permissions: must list at least one of ${known}.`]);
   assert.deepEqual(check({ permissions: ["messages.send"] }), ["permissions: must contain commands.respond when there are commands."]);
   assert.deepEqual(check({ permissions: ["messages.send", "commands.respond"], commands: [] }), ["commands: between 1 and 32 commands, found 0."]);
-  assert.deepEqual(check({ permissions: ["messages.read"], commands: [] }), ["permissions[0]: unsupported permission, this version knows commands.respond, messages.send."]);
+  assert.deepEqual(check({ permissions: ["messages.read"], commands: [] }), [`permissions[0]: unsupported permission, this version knows ${known}.`]);
+  assert.deepEqual(check({ permissions: ["messages.send", "history.read"], commands: [] }), ["permissions: must contain commands.respond or mentions.respond beside history.read."]);
 });
 
 test("stellarr bot validate prints every violation and exits 1", async () => {

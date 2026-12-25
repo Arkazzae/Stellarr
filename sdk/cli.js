@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile, realpath } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { checkBotManifest, sendPermission } from "./dev/bot-manifest.js";
+import { checkBotManifest, historyPermission, mentionPermission, sendPermission } from "./dev/bot-manifest.js";
 import { describeFiles, readRelease } from "./dev/files.js";
 import { warnAboutHtmlPaths } from "./dev/html-paths.js";
 import { packageRelease } from "./dev/release.js";
@@ -31,6 +31,8 @@ async function validateBot(file) {
   const { commands, permissions } = manifest;
   const does = [];
   if (commands.length) does.push(commands.length + (commands.length === 1 ? " command" : " commands"));
+  if (permissions.includes(mentionPermission)) does.push("answers mentions and replies");
+  if (permissions.includes(historyPermission)) does.push("reads recent messages when it is called");
   if (permissions.includes(sendPermission)) does.push("posts messages of its own");
   console.log(manifest.id + " " + manifest.version + " · " + does.join(" · "));
 }

@@ -239,6 +239,26 @@ pub fn held_by_id(db: &Connection, app: Id, id: Id) -> rusqlite::Result<Option<H
     .optional()
 }
 
+/// The installation an author row stands for, while it is there.
+pub fn held_by_author(db: &Connection, author: Id) -> rusqlite::Result<Option<Held>> {
+    db.query_row(
+        &format!("SELECT {HELD_COLUMNS} FROM \"BotInstallations\" WHERE \"AuthorId\" = ?1"),
+        [author],
+        held_from,
+    )
+    .optional()
+}
+
+/// The key that derives the ids the installation's bot sees instead of an
+/// account's (`invoke::actor_id`).
+pub fn actor_key(db: &Connection, installation: Id) -> rusqlite::Result<Vec<u8>> {
+    db.query_row(
+        "SELECT \"ActorKey\" FROM \"BotInstallations\" WHERE \"Id\" = ?1",
+        [installation],
+        |row| row.get(0),
+    )
+}
+
 /// Every installation of every server.
 pub fn held_everywhere(db: &Connection) -> rusqlite::Result<Vec<Held>> {
     db.prepare(&format!("SELECT {HELD_COLUMNS} FROM \"BotInstallations\""))?

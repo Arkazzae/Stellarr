@@ -459,6 +459,42 @@ fn a_database_from_before_bots_could_post_keeps_its_installations_and_lets_none_
 }
 
 #[test]
+fn an_interaction_from_before_bots_could_be_mentioned_is_a_command_without_a_message() {
+    /// How many steps there were before the two that add the columns; see
+    /// above.
+    const BEFORE: i64 = 27;
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    db.execute_batch(
+        "DROP INDEX \"IX_BotInteractions_SourceMessageId\";
+         ALTER TABLE \"BotInteractions\" DROP COLUMN \"Kind\";
+         ALTER TABLE \"BotInteractions\" DROP COLUMN \"SourceMessageId\";",
+    )
+    .unwrap();
+    let (server, channel, _, _) = webhook_world(&db);
+    db.execute(
+        "INSERT INTO \"BotInteractions\" (\"Id\", \"ServerId\", \"InstallationId\", \"AppId\", \"ChannelId\", \"InvokerId\",
+             \"RequestId\", \"Command\", \"ArgumentsDigest\", \"State\", \"ExpiresAt\", \"CreatedAt\", \"JournalSeq\")
+         VALUES ('i', ?1, 'n', 'a', ?2, 'u', 'r', 'rzut', '', 0, 'later', 'now', 0)",
+        [&server, &channel],
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", BEFORE).unwrap();
+
+    drop(Database::open(&settings).unwrap());
+    let row: (i64, Option<String>) = db
+        .query_row(
+            "SELECT \"Kind\", \"SourceMessageId\" FROM \"BotInteractions\"",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (0, None));
+}
+
+#[test]
 fn a_database_from_a_newer_server_is_refused_with_its_version_intact() {
     let folder = TempDir::new();
     let settings = database_settings(&folder);
@@ -1025,6 +1061,8 @@ fn the_bot_tables_and_columns_exist_and_the_steps_run_again_harmlessly() {
             ("BotInstallations", "ActorKey"),
             ("BotInteractions", "JournalSeq"),
             ("BotInteractions", "ReplacedPostTime"),
+            ("BotInteractions", "Kind"),
+            ("BotInteractions", "SourceMessageId"),
         ] {
             assert!(
                 table_or_column_exists(db, table, Some(column)),

@@ -541,6 +541,7 @@ fn the_limits_on_bot_invocations_are_the_contracts_outside_the_testing_environme
 
     let production = production(&limits).unwrap().bot_dispatch;
     assert_eq!(production.window, Duration::from_secs(15));
+    assert_eq!(production.call_window, Duration::from_secs(300));
     assert_eq!(
         (production.rate, production.rate_window),
         (5, Duration::from_secs(10))
@@ -554,6 +555,14 @@ fn the_limits_on_bot_invocations_are_the_contracts_outside_the_testing_environme
     assert_eq!(
         (production.message_rate, production.message_window),
         (30, Duration::from_secs(60))
+    );
+    assert_eq!(
+        (
+            production.read_rate,
+            production.read_window,
+            production.read_bytes
+        ),
+        (600, Duration::from_secs(60), 100 * 1024 * 1024)
     );
 
     let mut variables = vec![("STELLARR_ENVIRONMENT", "Testing")];

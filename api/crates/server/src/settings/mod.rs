@@ -312,16 +312,19 @@ impl BotGatewayTiming {
 /// The limits on invoking a bot's commands and on what a bot sends on its own
 /// (`sdk/BOT-CONTRACT.md`, section 5): the contract's numbers, which operators
 /// do not set. The Testing environment alone reads `Testing:BotInvocationRate`,
-/// `Testing:BotPendingPerApplication` and `Testing:BotMessageRate`, so that a
-/// test need not make hundreds of requests inside ten seconds, and
-/// `Testing:BotWindowMs`, `Testing:BotBreakerThreshold`,
-/// `Testing:BotBreakerPauseMs`, `Testing:BotBreakerLongestMs` and
-/// `Testing:BotMessageWindowMs`, so that it need not wait for a window or a
-/// pause either.
+/// `Testing:BotPendingPerApplication`, `Testing:BotMessageRate`,
+/// `Testing:BotReadRate` and `Testing:BotReadBytes`, so that a test need not
+/// make hundreds of requests or send a large file, and `Testing:BotWindowMs`, `Testing:BotCallWindowMs`,
+/// `Testing:BotBreakerThreshold`, `Testing:BotBreakerPauseMs`,
+/// `Testing:BotBreakerLongestMs` and `Testing:BotMessageWindowMs`, so that it
+/// need not wait for a window or a pause either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BotDispatchLimits {
     /// How long an accepted invocation has to be answered.
     pub window: Duration,
+    /// How long a mention or a reply has, and a command of a bot that may read
+    /// the channel's recent messages: such an answer is read for first.
+    pub call_window: Duration,
     /// Invocations one member may make in `rate_window`.
     pub rate: u32,
     pub rate_window: Duration,
@@ -341,12 +344,19 @@ pub struct BotDispatchLimits {
     /// Messages one installation may send on its own in `message_window`.
     pub message_rate: u32,
     pub message_window: Duration,
+    /// Requests one application may make in `read_window` to read while it
+    /// answers.
+    pub read_rate: u32,
+    pub read_window: Duration,
+    /// The bytes of files one interaction may be sent.
+    pub read_bytes: u64,
 }
 
 impl BotDispatchLimits {
     fn load(config: &Config, environment: &Environment) -> Result<BotDispatchLimits, SettingError> {
         let mut limits = BotDispatchLimits {
             window: Duration::from_secs(15),
+            call_window: Duration::from_secs(5 * 60),
             rate: 5,
             rate_window: Duration::from_secs(10),
             pending_per_installation: 64,
@@ -357,6 +367,9 @@ impl BotDispatchLimits {
             breaker_longest: Duration::from_secs(10 * 60),
             message_rate: 30,
             message_window: Duration::from_secs(60),
+            read_rate: 600,
+            read_window: Duration::from_secs(60),
+            read_bytes: 100 * 1024 * 1024,
         };
         if environment.is_testing() {
             if let Some(value) = config.number("Testing:BotInvocationRate")? {
@@ -373,6 +386,9 @@ impl BotDispatchLimits {
             if let Some(value) = milliseconds("Testing:BotWindowMs")? {
                 limits.window = value;
             }
+            if let Some(value) = milliseconds("Testing:BotCallWindowMs")? {
+                limits.call_window = value;
+            }
             if let Some(value) = config.number("Testing:BotBreakerThreshold")? {
                 limits.breaker_threshold = u32::try_from(value.max(1)).unwrap_or(u32::MAX);
             }
@@ -387,6 +403,12 @@ impl BotDispatchLimits {
             }
             if let Some(value) = milliseconds("Testing:BotMessageWindowMs")? {
                 limits.message_window = value;
+            }
+            if let Some(value) = config.number("Testing:BotReadRate")? {
+                limits.read_rate = u32::try_from(value.max(1)).unwrap_or(u32::MAX);
+            }
+            if let Some(value) = config.number("Testing:BotReadBytes")? {
+                limits.read_bytes = u64::try_from(value.max(1)).unwrap_or(1);
             }
         }
         Ok(limits)

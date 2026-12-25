@@ -3,6 +3,8 @@
 //! connection closes, that a worker is told, that pending interactions end, or
 //! that an invocation is let in.
 
+use std::time::Duration;
+
 use rusqlite::Connection;
 use tokio::time::Instant;
 
@@ -20,6 +22,8 @@ pub enum Scope {
     Installation(Id),
     /// The pending interactions of one installation in one channel.
     Channel { installation: Id, channel: Id },
+    /// The pending interactions that one message called for.
+    Message(Id),
 }
 
 /// What the application's worker is told of its installations changed: the
@@ -48,9 +52,9 @@ pub fn close_connection(state: &AppState, app: Id, code: u16) {
 
 /// Marks the pending interactions of `scope` invalid, in the transaction of the
 /// change that makes them so (a disable, a change of operator, a rotation, a
-/// removal, an uninstall, a deselected channel), so that a reply cannot commit
-/// after it. Each one gives the invoker's slow-mode time back
-/// (`endings::end`).
+/// removal, an uninstall, a deselected channel, the deletion of the message that
+/// called a bot), so that a reply cannot commit after it. Each one gives the
+/// invoker's slow-mode time back (`endings::end`).
 ///
 /// It answers the rows it ended, which the caller hands to [`tell_invokers`]
 /// after its transaction has committed: nothing is told from inside it.
@@ -59,6 +63,7 @@ pub fn invalidate_pending(tx: &Connection, scope: Scope) -> rusqlite::Result<Vec
         Scope::Application(app) => interactions::pending_of_application(tx, app)?,
         Scope::Installation(installation) => interactions::pending_of_installation(tx, installation)?,
         Scope::Channel { installation, channel } => interactions::pending_in_channel(tx, installation, channel)?,
+        Scope::Message(message) => interactions::pending_of_message(tx, message)?,
     };
     let now = Timestamp::now();
     let mut ended = Vec::new();
@@ -99,11 +104,9 @@ pub fn may_dispatch(state: &AppState, app: Id) -> bool {
     state.bot_gateway().breaker().may_dispatch(app, Instant::now())
 }
 
-/// The invocation `interaction` was accepted: when the breaker is open it is
-/// the trial. Called in the transaction that accepted it.
-pub fn claim_trial(state: &AppState, app: Id, interaction: Id) {
-    state
-        .bot_gateway()
-        .breaker()
-        .claim(app, interaction, &state.settings().bot_dispatch, Instant::now());
+/// The invocation `interaction` was accepted with `window` to be answered in:
+/// when the breaker is open it is the trial. Called in the transaction that
+/// accepted it.
+pub fn claim_trial(state: &AppState, app: Id, interaction: Id, window: Duration) {
+    state.bot_gateway().breaker().claim(app, interaction, window, Instant::now());
 }

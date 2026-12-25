@@ -8,7 +8,6 @@ use serde::Serialize;
 
 use super::Kind;
 use crate::auth::Caller;
-use crate::database::DbError;
 use crate::http::{ApiError, ApiResult, Json, Path};
 use crate::permissions::membership::is_member;
 use crate::state::AppState;
@@ -34,6 +33,12 @@ pub struct IntegrationDto {
     /// Whether the webhook or the installation still exists. A card of one
     /// that has gone is still shown, for the messages it left.
     active: bool,
+    /// Whether a mention of the bot, or a reply to it, calls it on the server,
+    /// in the channels chosen for that.
+    mentions: bool,
+    /// Whether it may read the recent messages of a channel in which it was
+    /// called.
+    reads_history: bool,
 }
 
 /// The card of an author row, for a member of the server it belongs to. Anybody
@@ -47,9 +52,7 @@ pub async fn read(
     let user = caller.user;
     let found = state
         .database()
-        .read(move |db| -> Result<Option<IntegrationDto>, DbError> {
-            Ok(card(db, author, user)?)
-        })
+        .read(move |db| -> Result<Option<IntegrationDto>, ApiError> { card(db, author, user) })
         .await?;
     found.map(Json).ok_or_else(ApiError::not_found)
 }
@@ -64,7 +67,7 @@ struct Stored {
     operator_url: Option<String>,
 }
 
-pub(super) fn card(db: &Connection, author: Id, viewer: Id) -> rusqlite::Result<Option<IntegrationDto>> {
+pub(super) fn card(db: &Connection, author: Id, viewer: Id) -> Result<Option<IntegrationDto>, ApiError> {
     let row: Option<Stored> = db
         .query_row(
             "SELECT a.\"Kind\", a.\"ServerId\", u.\"DisplayName\", a.\"Slug\", a.\"OperatorName\", a.\"OperatorUrl\"
@@ -100,6 +103,10 @@ pub(super) fn card(db: &Connection, author: Id, viewer: Id) -> rusqlite::Result<
     if !is_member(db, server, viewer)? {
         return Ok(None);
     }
+    let (mentions, reads_history) = match kind {
+        Kind::Webhook => (false, false),
+        Kind::Bot => crate::bots::conversation_rights(db, author)?,
+    };
     let (slug, operator) = match kind {
         Kind::Webhook => (None, None),
         Kind::Bot => (
@@ -116,6 +123,8 @@ pub(super) fn card(db: &Connection, author: Id, viewer: Id) -> rusqlite::Result<
         slug,
         operator,
         active: active(db, author, kind)?,
+        mentions,
+        reads_history,
     }))
 }
 

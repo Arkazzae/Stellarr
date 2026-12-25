@@ -107,16 +107,17 @@ impl Breaker {
         }
     }
 
-    /// An invocation was accepted: when the breaker is open (and the pause is
-    /// over, as [`Breaker::may_dispatch`] said), it is the trial.
-    pub fn claim(&self, app: Id, interaction: Id, limits: &BotDispatchLimits, now: Instant) {
+    /// An invocation was accepted, with `window` to be answered in: when the
+    /// breaker is open (and the pause is over, as [`Breaker::may_dispatch`]
+    /// said), it is the trial.
+    pub fn claim(&self, app: Id, interaction: Id, window: Duration, now: Instant) {
         let mut inner = self.lock();
         if let Some(watch) = inner.apps.get_mut(&app)
             && watch.phase != Phase::Closed
         {
             watch.phase = Phase::Trial {
                 interaction,
-                lapses: now + limits.window + TRIAL_SLACK,
+                lapses: now + window + TRIAL_SLACK,
             };
         }
     }
@@ -190,6 +191,7 @@ mod tests {
     fn limits() -> BotDispatchLimits {
         BotDispatchLimits {
             window: Duration::from_secs(15),
+            call_window: Duration::from_secs(300),
             rate: 5,
             rate_window: Duration::from_secs(10),
             pending_per_installation: 64,
@@ -200,6 +202,9 @@ mod tests {
             breaker_longest: Duration::from_secs(600),
             message_rate: 30,
             message_window: Duration::from_secs(60),
+            read_rate: 600,
+            read_window: Duration::from_secs(60),
+            read_bytes: 100 * 1024 * 1024,
         }
     }
 
@@ -248,7 +253,7 @@ mod tests {
         assert!(s.breaker.may_dispatch(s.app, s.at(75)));
         assert!(!s.breaker.answering(s.app), "Cockpit still says it answers nothing");
         let trial = Id::random();
-        s.breaker.claim(s.app, trial, &s.limits, s.at(76));
+        s.breaker.claim(s.app, trial, s.limits.window, s.at(76));
         assert!(!s.breaker.may_dispatch(s.app, s.at(77)));
         s.breaker.sent(s.app, trial, 1);
         s.breaker.ended(s.app, trial, State::Answered, Some(1), &s.limits, s.at(78));
@@ -263,7 +268,7 @@ mod tests {
         for pause in [120, 240, 480, 600, 600] {
             assert!(s.breaker.may_dispatch(s.app, s.at(now)));
             let trial = Id::random();
-            s.breaker.claim(s.app, trial, &s.limits, s.at(now));
+            s.breaker.claim(s.app, trial, s.limits.window, s.at(now));
             s.breaker.sent(s.app, trial, 1);
             now += 15;
             s.breaker.ended(s.app, trial, State::Timeout, Some(1), &s.limits, s.at(now));
@@ -310,13 +315,13 @@ mod tests {
         assert!(!s.breaker.answering(s.app), "the invalid one did not reset the count");
 
         let trial = Id::random();
-        s.breaker.claim(s.app, trial, &s.limits, s.at(75));
+        s.breaker.claim(s.app, trial, s.limits.window, s.at(75));
         s.breaker.sent(s.app, trial, 1);
         s.breaker.ended(s.app, trial, State::Invalid, Some(1), &s.limits, s.at(76));
         assert!(s.breaker.may_dispatch(s.app, s.at(76)), "another trial, at once");
         // The same for a trial the connection was lost under.
         let again = Id::random();
-        s.breaker.claim(s.app, again, &s.limits, s.at(77));
+        s.breaker.claim(s.app, again, s.limits.window, s.at(77));
         s.breaker.sent(s.app, again, 1);
         s.breaker.ended(s.app, again, State::Timeout, None, &s.limits, s.at(92));
         assert!(s.breaker.may_dispatch(s.app, s.at(92)));
@@ -327,7 +332,7 @@ mod tests {
     fn a_trial_nobody_hears_of_again_lapses_and_an_old_timeout_during_the_pause_changes_nothing() {
         let s = Scene::new();
         s.time_out(5, 15);
-        s.breaker.claim(s.app, Id::random(), &s.limits, s.at(75));
+        s.breaker.claim(s.app, Id::random(), s.limits.window, s.at(75));
         assert!(!s.breaker.may_dispatch(s.app, s.at(90)));
         assert!(s.breaker.may_dispatch(s.app, s.at(75 + 16)));
 

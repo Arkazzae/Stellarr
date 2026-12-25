@@ -11,7 +11,8 @@
 //! A reply
 //!
 //! - is a frame of `type`, `interactionId` and `text` and nothing else, the
-//!   text of 1 to 2,000 UTF-16 units and not blank after trimming
+//!   text not blank after trimming and of at most 2,000 UTF-16 units for a
+//!   command, or as many as an ordinary message has for a mention or a reply
 //!   (`invalid_reply`), measured after trimming Unicode white space, and stored
 //!   and digested trimmed; the destination and the author are the instance's,
 //!   so a frame that names either is such a frame;
@@ -21,7 +22,9 @@
 //!   invoker and reads the journal (`journal`). If anything fails the row ends
 //!   `invalid` and the answer is `access_revoked`; otherwise the message is
 //!   stored as the installation's author row, marked with the invoker and the
-//!   command, and the row ends `answered`, in that transaction;
+//!   command, and the row ends `answered`, in that transaction. The answer to a
+//!   mention or a reply names no command: it replies to the message that called
+//!   the bot, and leaves its author a notice in their inbox;
 //! - on a pending row at or past its expiry settles the row first, as the timer
 //!   would (`invalid` when the journal says so, else `timeout`), and answers
 //!   `expired` (`access_revoked` if it was invalid);
@@ -48,18 +51,18 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::commands;
+use super::commands::{self, Exposed};
 use super::digest;
 use super::endings::{self, End, Ended};
-use super::interactions::{self, Interaction, State as Phase};
+use super::interactions::{self, Interaction, State as Phase, Trigger};
 use super::journal;
 use crate::http::ApiError;
 use crate::messages::post::{self, Marker, Stored};
-use crate::messages::{Reason, Stop, trimmed, units};
+use crate::messages::{Reason, Stop, content_limit, mentions, trimmed, units};
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 
-/// The most UTF-16 units of a reply's text.
+/// The most UTF-16 units of the reply to a command.
 const MAX_REPLY_UNITS: usize = 2_000;
 /// The most UTF-16 units of a decline's reason.
 const MAX_REASON_UNITS: usize = 200;
@@ -239,17 +242,23 @@ async fn conclude(state: &AppState, settled: Result<Settled, ApiError>, shown: S
 
 /// The text of a reply frame, when the frame is one: `type`, `interactionId`
 /// and `text` only. The text is measured as an ordinary message's and a
-/// webhook's is: trimmed of Unicode white space, it is 1 to 2,000 UTF-16 units
-/// (so it is not blank). What is stored, and what the digest is of, is the
-/// trimmed text, so a retry that differs only in the white space around it is
-/// the same reply.
+/// webhook's is: trimmed of Unicode white space, it is not empty and no longer
+/// than a message may be. [`fits`] holds the reply to a command to less. What is
+/// stored, and what the digest is of, is the trimmed text, so a retry that
+/// differs only in the white space around it is the same reply.
 fn reply_text(frame: &Frame) -> Option<String> {
     let only = frame.fields.keys().all(|key| matches!(key.as_str(), "type" | "interactionId" | "text"));
     let Some(Value::String(text)) = frame.fields.get("text") else {
         return None;
     };
     let text = trimmed(text);
-    (only && (1..=MAX_REPLY_UNITS).contains(&units(text))).then(|| text.to_string())
+    let length = units(text);
+    (only && (1..=content_limit(text, length)).contains(&length)).then(|| text.to_string())
+}
+
+/// Whether a reply that [`reply_text`] read is short enough for what it answers.
+fn fits(trigger: Trigger, text: &str) -> bool {
+    trigger.is_message() || units(text) <= MAX_REPLY_UNITS
 }
 
 /// The reason of a decline frame: `Some(None)` for none, `None` when the frame
@@ -271,24 +280,29 @@ fn unknown(shown: &str) -> Settled {
     Settled::answer(Answer::error(Some(shown.to_string()), "unknown_interaction"))
 }
 
-/// The installation's author row, when the invoker may still invoke the
-/// command the interaction is for: the checks of point 2, as the invocation
-/// ran them. `None` when anything fails.
-fn standing(tx: &rusqlite::Connection, row: &Interaction, now: Timestamp) -> Result<Option<Id>, ApiError> {
+/// The installation as it stands, when the invoker may still do there what the
+/// interaction is for, invoke the command or call the bot by a message: the
+/// checks of point 2, as the acceptance ran them. `None` when anything fails.
+/// A read while answering (`reading`) asks the same.
+pub(super) fn standing(
+    tx: &rusqlite::Connection,
+    row: &Interaction,
+    now: Timestamp,
+) -> Result<Option<Exposed>, ApiError> {
     let Some(ground) = commands::ground(tx, row.invoker, row.server, row.channel)? else {
         return Ok(None);
     };
     if !ground.may_invoke {
         return Ok(None);
     }
-    Ok(commands::exposed(tx, &ground, now)?
-        .into_iter()
-        .find(|bot| {
-            bot.installation.id == row.installation
-                && bot.app.id == row.app
-                && bot.commands.iter().any(|command| command.name == row.command)
-        })
-        .map(|bot| bot.installation.author))
+    Ok(commands::exposed(tx, &ground, now)?.into_iter().find(|bot| {
+        bot.installation.id == row.installation
+            && bot.app.id == row.app
+            && match row.trigger {
+                Trigger::Command => bot.commands.iter().any(|command| command.name == row.command),
+                Trigger::Mention | Trigger::Reply => bot.mentions,
+            }
+    }))
 }
 
 /// The answer to a frame for a row that is not pending, or that this frame
@@ -346,6 +360,9 @@ fn reply(
     let Some(row) = interactions::find(tx, id)?.filter(|row| row.app == app) else {
         return Ok(unknown(shown));
     };
+    if !fits(row.trigger, text) {
+        return Ok(Settled::answer(Answer::error(Some(shown.to_string()), "invalid_reply")));
+    }
     let digest = digest::reply(state.sealer(), text);
     let frame = || Asked {
         shown: shown.to_string(),
@@ -372,20 +389,30 @@ fn reply(
     }
 
     // Inside the window: the checks of point 2 again, and the journal.
-    let author = if journal::invalidates(tx, &row)? { None } else { standing(tx, &row, now)? };
-    let stored = match author {
+    let bot = if journal::invalidates(tx, &row)? { None } else { standing(tx, &row, now)? };
+    let stored = match bot {
         None => None,
-        Some(author) => {
-            match post::post_integration(
-                tx,
-                state.messages(),
-                row.server,
-                author,
-                row.channel,
-                text,
-                &Marker::bot(row.invoker, &row.command),
-            ) {
-                Ok(stored) => Some((stored, author)),
+        Some(bot) => {
+            let author = bot.installation.author;
+            let marker = match row.source_message {
+                Some(message) => Marker::answer(row.invoker, message),
+                None => Marker::bot(row.invoker, &row.command),
+            };
+            match post::post_integration(tx, state.messages(), row.server, author, row.channel, text, &marker) {
+                Ok(mut stored) => {
+                    if row.trigger.is_message() {
+                        let entry = mentions::answered(
+                            tx,
+                            state.messages(),
+                            row.server,
+                            row.invoker,
+                            &bot.pinned.name,
+                            &stored.message,
+                        )?;
+                        stored.mentions.push(entry);
+                    }
+                    Some((stored, author))
+                }
                 // The channel went in a way no trigger has reached yet.
                 Err(Stop::Refused(Reason::Gone, _)) => None,
                 Err(other) => return Err(ApiError::internal(format!("a bot's reply was refused: {other:?}"))),
@@ -489,22 +516,35 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_is_at_most_2000_utf16_units() {
-        let reply = |text: &str| reply_text(&frame(json!({ "type": "t", "interactionId": "q", "text": text })));
-        assert!(reply(&"a".repeat(2000)).is_some());
-        assert!(reply(&"a".repeat(2001)).is_none());
+    fn a_reply_to_a_command_is_at_most_2000_utf16_units() {
+        let fits = |text: &str| fits(Trigger::Command, text);
+        assert!(fits(&"a".repeat(2000)));
+        assert!(!fits(&"a".repeat(2001)));
         // A character outside the BMP is two units: 1,999 and one of them is 2,001.
-        assert!(reply(&format!("{}{}", "a".repeat(1998), "😀")).is_some());
-        assert!(reply(&format!("{}{}", "a".repeat(1999), "😀")).is_none());
+        assert!(fits(&format!("{}{}", "a".repeat(1998), "😀")));
+        assert!(!fits(&format!("{}{}", "a".repeat(1999), "😀")));
+    }
+
+    #[test]
+    fn the_answer_to_a_message_is_as_long_as_a_message_may_be() {
+        let reply = |text: &str| {
+            reply_text(&frame(json!({ "type": "t", "interactionId": "q", "text": text })))
+                .filter(|text| fits(Trigger::Mention, text) && fits(Trigger::Reply, text))
+        };
+        assert!(reply(&"a".repeat(20_000)).is_some());
+        assert!(reply(&"a".repeat(20_001)).is_none());
+        let fenced = |units: usize| format!("```\n{}\n```", "a".repeat(units - 8));
+        assert!(reply(&fenced(100_000)).is_some());
+        assert!(reply(&fenced(100_001)).is_none());
     }
 
     #[test]
     fn the_length_is_measured_after_trimming_and_the_trimmed_text_is_what_is_kept() {
         let reply = |text: &str| reply_text(&frame(json!({ "type": "t", "interactionId": "q", "text": text })));
         assert_eq!(reply("  2d6 → 8 \n\u{a0}").as_deref(), Some("2d6 → 8"));
-        assert_eq!(reply(&format!(" {} ", "a".repeat(2000))), Some("a".repeat(2000)));
-        assert!(reply(&format!(" {} ", "a".repeat(2001))).is_none());
-        assert!(reply(&format!("\n{}\u{2003}", "a".repeat(2000))).is_some(), "white space is not counted");
+        assert_eq!(reply(&format!(" {} ", "a".repeat(20_000))), Some("a".repeat(20_000)));
+        assert!(reply(&format!(" {} ", "a".repeat(20_001))).is_none());
+        assert!(reply(&format!("\n{}\u{2003}", "a".repeat(20_000))).is_some(), "white space is not counted");
         assert_eq!(reply("\t8"), reply("8 "), "a retry that differs in the white space is the same reply");
     }
 

@@ -26,7 +26,7 @@ use stellarr_messages::{MessageKey, Messages};
 use super::catalog::{Party, conflict};
 use super::difference::{self, Difference};
 use super::interactions::Interaction;
-use super::manifest::{BotCommand, BotManifest, RESPOND};
+use super::manifest::{BotCommand, BotManifest, MENTIONS, RESPOND};
 use super::sends;
 use super::store::{self, App, Held, Purpose};
 use super::{events, hooks};
@@ -150,8 +150,8 @@ pub(super) fn standing(
 /// permission it does not have count for nothing.
 fn usable(permissions: &[String], commands: usize, messages: usize) -> usize {
     let has = |name: &str| permissions.iter().any(|held| held == name);
-    let of = |name: &str, channels: usize| if has(name) { channels } else { 0 };
-    of(RESPOND, commands) + of(sends::PERMISSION, messages)
+    let of = |held: bool, channels: usize| if held { channels } else { 0 };
+    of(has(RESPOND) || has(MENTIONS), commands) + of(has(sends::PERMISSION), messages)
 }
 
 /// The entry of one application on one server.
@@ -250,11 +250,13 @@ fn field(purpose: Purpose) -> &'static str {
     }
 }
 
-/// The permission the channels for `purpose` are of use to.
-fn permission(purpose: Purpose) -> &'static str {
+/// Whether the manifest asks for a permission the channels for `purpose` are of
+/// use to. Those chosen for commands are where members can call the bot, so a
+/// mention counts as much as a command.
+fn has_use(manifest: &BotManifest, purpose: Purpose) -> bool {
     match purpose {
-        Purpose::Commands => RESPOND,
-        Purpose::Messages => sends::PERMISSION,
+        Purpose::Commands => manifest.callable(),
+        Purpose::Messages => manifest.may(sends::PERMISSION),
     }
 }
 
@@ -289,7 +291,7 @@ fn selected(
             places.push(place);
         }
     }
-    if !places.is_empty() && !manifest.may(permission(purpose)) {
+    if !places.is_empty() && !has_use(manifest, purpose) {
         return Err(invalid(MessageKey::BotChannelsUnused));
     }
     if purpose == Purpose::Messages && places.len() > sends::MAX_CHANNELS {
@@ -447,7 +449,7 @@ async fn install(
                 (Purpose::Messages, posts.unwrap_or_default()),
             ];
             if wanted.iter().all(|(_, places)| places.is_empty()) {
-                let purpose = if manifest.may(RESPOND) { Purpose::Commands } else { Purpose::Messages };
+                let purpose = if manifest.callable() { Purpose::Commands } else { Purpose::Messages };
                 return Err(field_problem(field(purpose), &messages, MessageKey::BotChannelsRequired, &[]));
             }
             if let Some(held) = store::held(tx, server, app_id)? {
@@ -751,7 +753,7 @@ async fn accept(
                     Some(&app.current_version),
                 )]);
                 for purpose in [Purpose::Commands, Purpose::Messages] {
-                    if !manifest.may(permission(purpose)) {
+                    if !has_use(&manifest, purpose) {
                         changes.extend(replace(tx, &held, purpose, Some(Vec::new()), &mut ended)?);
                     }
                 }

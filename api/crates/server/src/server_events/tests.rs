@@ -714,16 +714,10 @@ fn the_migration_stores_the_event_permissions_on_owner_and_administrator_roles()
     // As they were stored before events.
     world.set_permissions(world.owner_role, 0x7fff);
     world.set_permissions(admin, crate::permissions::privileges::ADMINISTRATOR);
-    // Back to before the events step; the steps after it (group mentions,
-    // then the activity dates and update checks, the marker and settings
-    // columns, the webhook tables, the bot column and tables, the shared
-    // storage of activities, its files and their uploads, an account's own
-    // scope of it, the GIF provider's table, the switch for the files
-    // players' devices keep, and the tables of the messages bots post of
-    // their own accord) run again too, and change nothing they have not
-    // changed already. Add the entries a migration appends.
-    let version: i64 = world.db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-    world.db.pragma_update(None, "user_version", version - 20).unwrap();
+    // Back to before the events step; the steps after it run again too, and
+    // change nothing they have not changed already.
+    const BEFORE: i64 = 7;
+    world.db.pragma_update(None, "user_version", BEFORE).unwrap();
     drop(
         Database::open(&DatabaseSettings {
             path: world.database.path().to_path_buf(),

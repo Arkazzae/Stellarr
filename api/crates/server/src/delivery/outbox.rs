@@ -25,6 +25,8 @@ use crate::values::{Id, Timestamp};
 pub enum Kind {
     Mention,
     DirectMessage,
+    /// A bot answered the message that called it.
+    BotAnswer,
     /// A server event someone holds a seat at starts soon.
     EventReminder,
     /// Someone on an event's waitlist was given a seat.
@@ -41,6 +43,7 @@ impl Kind {
         match self {
             Kind::Mention => "mention",
             Kind::DirectMessage => "direct-message",
+            Kind::BotAnswer => "bot-answer",
             Kind::EventReminder => "event-reminder",
             Kind::EventSeat => "event-seat",
             Kind::EventCancelled => "event-cancelled",
@@ -60,6 +63,7 @@ impl Kind {
         match text {
             "mention" => Some(Kind::Mention),
             "direct-message" => Some(Kind::DirectMessage),
+            "bot-answer" => Some(Kind::BotAnswer),
             "event-reminder" => Some(Kind::EventReminder),
             "event-seat" => Some(Kind::EventSeat),
             "event-cancelled" => Some(Kind::EventCancelled),
@@ -107,6 +111,18 @@ pub fn enqueue_group_mentions(
         enqueue(db, Kind::Mention, message, recipient, created_at, false)?;
     }
     Ok(())
+}
+
+/// Queues what a bot's answer, `message`, asked for from `recipient`, who
+/// called the bot. It goes by push alone: they asked a moment ago, and a letter
+/// is of no use to them.
+pub fn enqueue_bot_answer(
+    db: &Connection,
+    message: Id,
+    recipient: Id,
+    created_at: Timestamp,
+) -> rusqlite::Result<()> {
+    enqueue(db, Kind::BotAnswer, message, recipient, created_at, false)
 }
 
 /// Queues what a direct message asked for from `recipient`, the other person

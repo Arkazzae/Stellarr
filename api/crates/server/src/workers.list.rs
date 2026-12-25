@@ -4,6 +4,7 @@ workers! {
     backups::schedule,
     bots::revisions,
     bots::timeouts,
+    bots::typing,
     housekeeping,
     cockpit::runtime,
     link_previews,
