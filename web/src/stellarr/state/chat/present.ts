@@ -1,5 +1,5 @@
 import type { PinnedMessageVM } from "@/components/room/panels/channelPanelModel";
-import { toParts, type MentionTarget } from "@/lib/messages/parts";
+import { toParts, type BotMentionTarget, type MentionTarget } from "@/lib/messages/parts";
 import type { TranscriptSectionVM } from "@/components/room/transcript/Transcript";
 import type { InterfaceLocale } from "@/i18n";
 import { messageReference, type TranscriptSection } from "@/lib/format/format";
@@ -17,6 +17,8 @@ export interface PresentationContext {
   faces: ReadonlyMap<string, string>;
   customEmoji: ReadonlyMap<string, string>;
   mentions: ReadonlyMap<string, MentionTarget>;
+  /** Lower-cased id to the bot it calls here. A private conversation has none. */
+  bots?: ReadonlyMap<string, BotMentionTarget>;
   pinnedIds: ReadonlySet<string>;
   reactionsOf: (messageId: string) => Reaction[];
   /** The badge of a file with no extension, in the reader's language. */
@@ -56,8 +58,8 @@ export type TranscriptPresenter = (
  * Creates a presenter that keeps the previous view model between calls.
  *
  * Parts are parsed again only when the `Message` object is replaced or one of
- * the parsing inputs (custom emoji, mentions, the file fallback, the custom
- * GIF provider's page template) changes. The
+ * the parsing inputs (custom emoji, mentions, bots, the file fallback, the
+ * custom GIF provider's page template) changes. The
  * fields that can change without a new message — reactions, pins, names,
  * pictures and server identity — are derived on every call, and a body, block
  * or day is reused only when all of its fields still match.
@@ -87,6 +89,7 @@ interface CachedBody {
   /** The parsing inputs these parts were made from. */
   emoji: ReadonlyMap<string, string>;
   mentions: ReadonlyMap<string, MentionTarget>;
+  bots: ReadonlyMap<string, BotMentionTarget> | undefined;
   extFallback: string;
   customGifLink: string | undefined;
   parts: PartsVM;
@@ -155,12 +158,13 @@ function presentBody(
   context: PresentationContext,
   cache: TranscriptCache | undefined,
 ): BodyVM {
-  const { customEmoji, mentions, extFallback, customGifLink, pinnedIds, reactionsOf, selfId } = context;
+  const { customEmoji, mentions, bots, extFallback, customGifLink, pinnedIds, reactionsOf, selfId } = context;
   const previous = cache?.bodies.get(message);
   const sameParsing =
     previous !== undefined &&
     previous.emoji === customEmoji &&
     previous.mentions === mentions &&
+    previous.bots === bots &&
     previous.extFallback === extFallback &&
     previous.customGifLink === customGifLink;
   const parts = previous !== undefined && sameParsing
@@ -168,6 +172,7 @@ function presentBody(
     : toParts(message, {
         emoji: customEmoji,
         mentions,
+        bots,
         extFallback,
         customGifLink,
       });
@@ -207,6 +212,7 @@ function presentBody(
     selfId,
     emoji: customEmoji,
     mentions,
+    bots,
     extFallback,
     customGifLink,
     parts,

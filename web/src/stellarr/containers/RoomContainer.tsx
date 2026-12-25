@@ -13,6 +13,8 @@ import { CommandNotice } from "@/components/room/transcript/CommandNotice";
 import type { TranscriptNotice } from "@/components/room/transcript/MessageGroup";
 import { Typing } from "@/components/room/transcript/Typing";
 import { RoomHeader } from "@/components/room/RoomHeader";
+import type { AttachmentCallbacks } from "@/lib/messages/parts";
+import { withCallNotices, type UnansweredCall } from "@/state/botCommands/botCalls";
 import { withCommandLines } from "@/state/botCommands/commandLines";
 import type { Invocation } from "@/state/botCommands/invocations";
 import {
@@ -60,7 +62,7 @@ function RoomTyping({ channelId }: { channelId: string | null }) {
  * room around them.
  */
 function ChannelTranscript(
-  { noticeMessage, onNoticeConsumed, commandLines, ...props }: Omit<
+  { noticeMessage, onNoticeConsumed, commandLines, calls, ...props }: Omit<
     TranscriptProps,
     "sections" | "loading" | "firstUnreadGroupId" | "onLoadOlder" | "hasOlder" | "loadingOlder"
   > & {
@@ -68,14 +70,23 @@ function ChannelTranscript(
     onNoticeConsumed?: (value: null) => void;
     /** The commands this reader gave, which are drawn under the messages for as long as they last. */
     commandLines: readonly Invocation[];
+    /** This reader's messages that called a bot and got no answer: each says so under itself. */
+    calls: readonly UnansweredCall[];
   },
 ) {
   const chat = useChatTranscript();
   const { revealMessage, channelId } = useChatRoom();
   const { locale } = useLanguage();
   const sections = useMemo(
-    () => withCommandLines(chat.sections, commandLines, channelId, new Date(), locale),
-    [chat.sections, commandLines, channelId, locale],
+    () =>
+      withCommandLines(
+        withCallNotices(chat.sections, calls, channelId),
+        commandLines,
+        channelId,
+        new Date(),
+        locale,
+      ),
+    [chat.sections, calls, commandLines, channelId, locale],
   );
   const jump = useRef<((id: string) => void) | null>(null);
   const { onJumpReady } = props;
@@ -148,13 +159,22 @@ export function RoomContainer({ noticeMessage = null, onNoticeConsumed }: {
   const threadLayout = useThreadLayout(chat.thread);
   const commands = useRoomCommands(chat.channelId);
   const { dismiss: dismissCommand } = commands;
-  // The notices of the commands this reader gave; a notice of any other kind is not this transcript's.
+  // The notices of this reader's commands and calls; a notice of any other kind is not this transcript's.
   const renderNotice = useCallback(
     (notice: TranscriptNotice) =>
       notice.kind === "command" ? (
         <CommandNotice notice={notice} onDismiss={() => dismissCommand(notice.id)} t={t} />
       ) : null,
     [dismissCommand, t],
+  );
+  // A bot's name in a message opens the card its author's name opens.
+  const { toggle: openProfile } = profile;
+  const attachments = useMemo<AttachmentCallbacks>(
+    () => ({
+      ...viewer.attachments,
+      onOpenBot: (bot, anchor) => openProfile(bot.authorId, anchor, { kind: "bot", name: bot.name }),
+    }),
+    [viewer.attachments, openProfile],
   );
   useJoinFromPopoutLink(ui.joinVoiceChannel, server.id, channels);
 
@@ -207,7 +227,7 @@ export function RoomContainer({ noticeMessage = null, onNoticeConsumed }: {
   const messageProps = {
     followOwnSend: chat.ownSendToken,
     translation,
-    attachments: viewer.attachments,
+    attachments,
     customEmoji,
     // Moderation is separate from channel administration; the server enforces
     // the same effective permission on deletion.
@@ -270,6 +290,7 @@ export function RoomContainer({ noticeMessage = null, onNoticeConsumed }: {
             followOwnSend={chat.ownSendToken + commands.accepted}
             renderNotice={renderNotice}
             commandLines={commands.invocations}
+            calls={commands.calls}
             key={chat.channelId ?? "no-channel"}
             label={t("room.messagesOn", { channel: textName })}
             noticeMessage={noticeMessage?.channelId === chat.channelId ? noticeMessage : null}
@@ -297,7 +318,7 @@ export function RoomContainer({ noticeMessage = null, onNoticeConsumed }: {
 
       <ChannelPanelContainer
         open={channelPanelOpen}
-        callbacks={viewer.attachments}
+        callbacks={attachments}
         onJump={jumpToMessage}
       />
 

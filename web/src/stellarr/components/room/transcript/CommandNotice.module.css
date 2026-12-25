@@ -69,3 +69,9 @@
     margin-inline: 16px;
   }
 }
+
+/* Under the message that called the bot, in the column its text is in. */
+.notice.atMessage {
+  max-width: var(--measure);
+  margin-inline: 0;
+}

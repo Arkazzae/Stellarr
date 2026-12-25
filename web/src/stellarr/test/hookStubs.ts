@@ -2,7 +2,7 @@ import { vi } from "vitest";
 
 import { IDLE_SOUNDBOARD } from "@/components/voice/soundboardLive";
 import { DEFAULT_KEYBINDINGS } from "@/lib/keybinds/keybinds";
-import type { Ports } from "@/ports";
+import type { ChannelCommands, Ports } from "@/ports";
 import type {
   AccountValue,
   ActivitiesValue,
@@ -33,6 +33,7 @@ import { useLanguage } from "@/state/LanguageProvider";
 export interface HookStubs {
   account: AccountValue;
   activities: ActivitiesValue;
+  channelCommands: ChannelCommands;
   chat: ChatValue;
   directory: DirectoryValue;
   emoji: EmojiValue;
@@ -95,6 +96,7 @@ function defaults(): HookStubs {
       windowBar: null,
       publishWindowBar: vi.fn(),
     }),
+    channelCommands: { commands: [], bots: [] },
     chat: stub<ChatValue>({
       thread: null,
       activeThreadId: null,
@@ -218,7 +220,7 @@ function defaults(): HookStubs {
         card: vi.fn(),
       },
       botCommands: {
-        list: vi.fn(async () => []),
+        list: vi.fn(async () => ({ commands: [], bots: [] })),
         invoke: vi.fn(),
         interaction: vi.fn(),
         onCommandsChanged: () => () => {},
@@ -348,6 +350,7 @@ export const hooksModule = {
   useActivities: () => stubs.activities,
   useActivitySlot: (slot: "voice" | "personal") => stubs.activities.publishSlot[slot],
   useActivityBar: () => stubs.activities.publishBar,
+  useChannelCommands: () => stubs.channelCommands,
   useChat: () => stubs.chat,
   // Each slice of the chat is a part of its whole value.
   useChatRail: () => stubs.chat,

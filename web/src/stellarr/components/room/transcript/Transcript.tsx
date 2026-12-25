@@ -90,8 +90,8 @@ export interface TranscriptProps {
    */
   firstUnreadGroupId?: string | null;
   /**
-   * Draws a block that is a notice rather than messages. Without it such a
-   * block renders as an ordinary one.
+   * Draws a block that is a notice rather than messages, and a private notice
+   * under a message. Without it such a block renders as an ordinary one.
    */
   renderNotice?(notice: TranscriptNotice, group: MessageGroupVM): ReactNode;
   /** Loads the next backwards page when the reader reaches the oldest row. */
@@ -138,6 +138,7 @@ interface MessageRowProps {
   customEmoji?: readonly CustomEmoji[];
   polls?: PollCallbacks;
   renderEvent?: (event: ServerEvent) => ReactNode;
+  renderNotice?: TranscriptProps["renderNotice"];
   canModerate?: boolean;
   canAddReactions?: boolean;
   developerMode?: boolean;
@@ -161,6 +162,7 @@ const MessageRow = memo(function MessageRow({
   customEmoji,
   polls,
   renderEvent,
+  renderNotice,
   canModerate,
   canAddReactions,
   developerMode,
@@ -193,6 +195,7 @@ const MessageRow = memo(function MessageRow({
       customEmoji={customEmoji}
       polls={polls}
       renderEvent={renderEvent}
+      renderNotice={renderNotice === undefined ? undefined : (notice) => renderNotice(notice, group)}
       canModerate={canModerate}
       canAddReactions={canAddReactions}
       developerMode={developerMode}
@@ -389,6 +392,7 @@ function ReadyTranscript({
                   customEmoji={customEmoji}
                   polls={polls}
                   renderEvent={renderEvent}
+                  renderNotice={renderNotice}
                   canModerate={canModerate}
                   canAddReactions={canAddReactions}
                   developerMode={developerMode}

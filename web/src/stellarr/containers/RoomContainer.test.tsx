@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,7 @@ import type {
   UiValue,
   VoiceValue,
 } from "@/state/hooks";
+import { message } from "@/test/messages";
 import {
   fakeChat,
   fakeDirectory,
@@ -24,7 +25,9 @@ import {
 
 import { ConfirmProvider } from "@/components/primitives/ConfirmDialog";
 import type { CommandInput } from "@/components/room/composer/commandRegistry";
-import { ACCEPTED, botCommand, fakeBotCommands, finished } from "@/test/botCommands";
+import { toParts } from "@/lib/messages/parts";
+import type { ChannelCommands } from "@/ports";
+import { ACCEPTED, botCommand, callableBot, fakeBotCommands, finished } from "@/test/botCommands";
 
 import { RoomContainer } from "./RoomContainer";
 
@@ -47,6 +50,8 @@ const mocks = vi.hoisted(() => {
     voice: null as unknown as VoiceValue,
     preferences: { developerMode: false },
     profile: { toggle: vi.fn() },
+    // No bot can be called here.
+    bots: { commands: [], bots: [] } as ChannelCommands,
     ports: {
       // The composer's commands ask whether moderation has an endpoint.
       admin: { supported: { moderation: false } },
@@ -55,11 +60,8 @@ const mocks = vi.hoisted(() => {
       voiceSettings: { subscribe: () => () => {}, getSnapshot: () => deviceSettings },
       chat: { listIndexed: async () => ({ messages: [], nextCursor: null }) },
       typing: { onTypingChanged: () => () => {}, typingIn: () => nobody },
-      // No bot offers a command here, and the connection stays up.
+      // Nothing is called here, and the connection stays up.
       botCommands: {
-        list: async () => [],
-        invoke: async () => ({ interactionId: "q", state: "pending", expiresAt: "", messageId: null }),
-        interaction: async () => ({ interactionId: "q", channelId: "c", outcome: "pending", messageId: null, reason: null }),
         onCommandsChanged: () => () => {},
         onCommandFinished: () => () => {},
       },
@@ -79,6 +81,7 @@ vi.mock("@/state/hooks", () => ({
   useDirectory: () => mocks.directory,
   useSession: () => ({ user: { id: "u-maja" } }),
   useUi: () => mocks.ui,
+  useChannelCommands: () => mocks.bots,
   useChatRoom: () => mocks.chat,
   useChatTranscript: () => mocks.chat,
   useVoice: () => mocks.voice,
@@ -155,6 +158,7 @@ beforeEach(() => {
   mocks.voice = fakeVoice();
   mocks.preferences = { developerMode: false };
   mocks.profile = { toggle: vi.fn() };
+  mocks.bots = { commands: [], bots: [] };
   mocks.seen.transcript = null;
   mocks.seen.thread = null;
   mocks.seen.composers = [];
@@ -212,6 +216,7 @@ describe("RoomContainer text room", () => {
       id: "m-1",
       authorName: "Ada",
       preview: "Lunch?",
+      callsBot: false,
     });
     await user.click(screen.getByRole("button", { name: "reply to Ada" }));
 
@@ -434,32 +439,15 @@ describe("RoomContainer bot commands", () => {
   };
 
   function arrange() {
-    const hub = fakeBotCommands([DICE]);
+    const hub = fakeBotCommands();
     (mocks.ports as { botCommands: unknown }).botCommands = hub.port;
+    mocks.bots = { commands: [DICE], bots: [] };
     render(<RoomContainer />, { wrapper: ConfirmProvider });
     return hub;
   }
 
-  it("reads the open channel's commands and gives them to the composer", async () => {
-    const hub = arrange();
-
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
-    expect(hub.port.list.mock.calls[0]?.[0]).toBe("ch-general");
-    expect(hub.port.onCommandsChanged).toHaveBeenCalledWith("84ef8596-b119-42a4-94ee-a34c8be86ae3", expect.any(Function));
-  });
-
-  it("reads nothing while no text channel is open", () => {
-    mocks.ui = fakeUi({ activeTextChannelId: null });
-    mocks.chat = fakeChat({ channelId: null });
-    const hub = arrange();
-
-    expect(hub.port.list).not.toHaveBeenCalled();
-    expect(lastHost().bots).toEqual([]);
-  });
-
   it("puts a pending line under the messages from the 202, with the command as typed and the bot's name", async () => {
     arrange();
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
 
     await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
 
@@ -473,7 +461,6 @@ describe("RoomContainer bot commands", () => {
 
   it("takes the line away when the bot answered: the reply is an ordinary message", async () => {
     const hub = arrange();
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
     await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
 
     act(() => hub.end(finished({ channelId: "ch-general", outcome: "answered" })));
@@ -483,7 +470,6 @@ describe("RoomContainer bot commands", () => {
 
   it("turns the line into a private notice with the bot's reason when it declined, and the reader can dismiss it", async () => {
     const hub = arrange();
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
     await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
 
     act(() => hub.end(finished({ outcome: "declined", messageId: null, reason: "Not that one" })));
@@ -499,7 +485,6 @@ describe("RoomContainer bot commands", () => {
 
   it.each(["timeout", "invalid"] as const)("turns the line into a notice and puts the command back in the composer on %s", async (outcome) => {
     const hub = arrange();
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
     await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
 
     act(() => hub.end(finished({ outcome, messageId: null })));
@@ -514,7 +499,6 @@ describe("RoomContainer bot commands", () => {
 
   it("shows the invalid notice in neutral words that do not say the reader lost access", async () => {
     const hub = arrange();
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
     await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
     act(() => hub.end(finished({ outcome: "invalid", messageId: null })));
 
@@ -532,7 +516,6 @@ describe("RoomContainer bot commands", () => {
 
   it("makes the transcript follow the reader's own command, as it follows their own message", async () => {
     arrange();
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
     const before = seenTranscript().followOwnSend;
 
     await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
@@ -542,7 +525,6 @@ describe("RoomContainer bot commands", () => {
 
   it("starts no line when the instance refuses, and says why to the composer", async () => {
     const hub = arrange();
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
     hub.port.invoke.mockRejectedValueOnce(new Error("503"));
 
     await act(async () => {
@@ -555,11 +537,99 @@ describe("RoomContainer bot commands", () => {
   it("keeps no line for a command of another channel in this channel's transcript", async () => {
     const hub = arrange();
     hub.port.invoke.mockResolvedValueOnce({ ...ACCEPTED, interactionId: "q-elsewhere" });
-    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
     await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
     expect(lastNotice()).not.toBeNull();
 
     mocks.chat = fakeChat({ channelId: "ch-other" });
     mocks.ui = fakeUi({ activeTextChannelId: "ch-other" });
+  });
+});
+
+describe("RoomContainer and messages that call a bot", () => {
+  const HELIUM = callableBot();
+  const body = (id: string, content: string) => ({ id, parts: toParts(message(id, 0, { content })) });
+  /** Maja's own block: `m-1` asked Helium something, `m-2` came after it. */
+  const asked = () =>
+    fakeChat({
+      sections: [
+        {
+          day: "Today",
+          groups: [
+            {
+              id: "m-1",
+              authorId: "u-maja",
+              authorName: "Maja",
+              own: true,
+              timestamp: "2026-12-03T12:00:00Z",
+              bodies: [body("m-1", "@helium what did we agree on?"), body("m-2", "And when?")],
+            },
+          ],
+        },
+      ],
+    });
+  const noticesOf = (messageId: string) =>
+    seenTranscript()
+      .sections.flatMap((section) => section.groups)
+      .flatMap((group) => group.bodies.filter((body) => body.id === messageId).map((body) => ({ group, notices: body.notices ?? [] })))[0]!;
+
+  function arrange() {
+    const hub = fakeBotCommands();
+    (mocks.ports as { botCommands: unknown }).botCommands = hub.port;
+    mocks.bots = { commands: [], bots: [HELIUM] };
+    mocks.chat = asked();
+    render(<RoomContainer />, { wrapper: ConfirmProvider });
+    return hub;
+  }
+
+  it.each([
+    ["unavailable", null, "Helium jest teraz niedostępny."],
+    ["timeout", null, "Helium nie odpowiedział na czas."],
+    ["invalid", null, "Helium nie odpowiedział, bo ustawienia serwera zmieniły się w międzyczasie."],
+    ["declined", "I am asleep", "Powód podany przez bota: I am asleep"],
+  ] as const)("say under themselves, to the reader alone, that the call ended as %s", (outcome, reason, words) => {
+    const hub = arrange();
+
+    act(() =>
+      hub.end(finished({ channelId: "ch-general", outcome, reason, messageId: null, kind: "mention", sourceMessageId: "m-1", bot: HELIUM })),
+    );
+
+    const { group, notices } = noticesOf("m-1");
+    expect(noticesOf("m-2").notices).toEqual([]);
+    render(<>{notices.map((notice) => seenTranscript().renderNotice!({ kind: "command", ...notice }, group))}</>);
+    expect(screen.getByRole("note")).toHaveTextContent(words);
+    fireEvent.click(screen.getByRole("button", { name: "Zamknij" }));
+    expect(noticesOf("m-1").notices).toEqual([]);
+  });
+
+  it("say so for each of the bots they called", () => {
+    const hub = arrange();
+    const end = (interactionId: string, name: string) =>
+      hub.end(
+        finished({
+          interactionId,
+          channelId: "ch-general",
+          outcome: "unavailable",
+          messageId: null,
+          kind: "mention",
+          sourceMessageId: "m-1",
+          bot: { ...HELIUM, name },
+        }),
+      );
+
+    act(() => {
+      end("q1", "Helium");
+      end("q2", "Dice");
+    });
+
+    expect(noticesOf("m-1").notices.map(({ bot }) => bot)).toEqual(["Helium", "Dice"]);
+  });
+
+  it("open the card of the bot whose name in them is pressed", () => {
+    arrange();
+    const anchor = document.createElement("span");
+
+    seenTranscript().attachments?.onOpenBot?.({ slug: "helium", authorId: "a-helium", name: "Helium" }, anchor);
+
+    expect(mocks.profile.toggle).toHaveBeenCalledExactlyOnceWith("a-helium", anchor, { kind: "bot", name: "Helium" });
   });
 });

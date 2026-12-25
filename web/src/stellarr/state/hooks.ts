@@ -25,6 +25,7 @@ export {
   type ActivitySession,
   type PickerRequest,
 } from "./ActivitiesProvider";
+export { useChannelCommandsContext as useChannelCommands } from "./ChannelCommandsProvider";
 export {
   useChatContext as useChat,
   useChatRailContext as useChatRail,

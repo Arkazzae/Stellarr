@@ -37,6 +37,9 @@ vi.mock("@/state/UiProvider", () => ({ UiProvider: providerNamed("Ui") }));
 vi.mock("@/state/KeybindProvider", () => ({ KeybindProvider: providerNamed("Keybind") }));
 vi.mock("@/state/EncryptionProvider", () => ({ EncryptionProvider: providerNamed("Encryption") }));
 vi.mock("@/state/FriendsProvider", () => ({ FriendsProvider: providerNamed("Friends") }));
+vi.mock("@/state/ChannelCommandsProvider", () => ({
+  ChannelCommandsProvider: providerNamed("ChannelCommands"),
+}));
 vi.mock("@/state/ChatProvider", () => ({ ChatProvider: providerNamed("Chat") }));
 vi.mock("@/state/ProfileProvider", () => ({ ProfileProvider: providerNamed("Profile") }));
 vi.mock("@/state/ActivitiesProvider", () => ({ ActivitiesProvider: providerNamed("Activities") }));
@@ -90,6 +93,7 @@ describe("AppContainer", () => {
       "Keybind",
       "Encryption",
       "Friends",
+      "ChannelCommands",
       "Chat",
       "Profile",
       "Activities",

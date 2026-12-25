@@ -2,21 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { BotCommandApiClient } from "@/lib/api/calls/botCommands";
 import { HUB_DECODERS } from "@/lib/realtime/hubPayloads";
+import { finished } from "@/test/botCommands";
 import { FakeRealtimeClient } from "@/test/fakes";
 
 import { createBotCommandsAdapter } from "./botCommands";
 
 function setup() {
   const api: BotCommandApiClient = {
-    listBotCommands: vi.fn(async () => []),
+    listBotCommands: vi.fn(async () => ({ commands: [], bots: [] })),
     invokeBotCommand: vi.fn(async () => ({ interactionId: "q9", state: "pending" as const, expiresAt: "x", messageId: null })),
-    readInteraction: vi.fn(async () => ({
-      interactionId: "q9",
-      channelId: "c8",
-      outcome: "pending" as const,
-      messageId: null,
-      reason: null,
-    })),
+    readInteraction: vi.fn(async () => finished({ channelId: "c8", outcome: "pending", messageId: null })),
   };
   const realtime = new FakeRealtimeClient();
   return { api, realtime, port: createBotCommandsAdapter(api, realtime) };
@@ -80,7 +75,7 @@ describe("the bot commands port", () => {
     const { realtime, port } = setup();
     const finished = vi.fn();
     port.onCommandFinished(finished);
-    const result = { interactionId: "q9", channelId: "c8", outcome: "declined" as const, messageId: null, reason: "No" };
+    const result = finished({ outcome: "declined", messageId: null, reason: "No" });
 
     realtime.push("CommandFinished", result);
 

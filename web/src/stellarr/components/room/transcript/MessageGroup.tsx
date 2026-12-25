@@ -1,5 +1,5 @@
 import { documentLocale, translateForDocument } from "@/i18n/defaultLocale";
-import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 
 import { Icon } from "@stellarr/icons";
 import { messageSubject } from "@/components/confirmations";
@@ -49,8 +49,10 @@ export interface MessageBodyVM {
    * rules for acting on it are the message's own, and `own` is the block's.
    */
   integration?: MessageIntegration;
-  /** You gave the command this bot reply answers, which makes the reply yours to delete. */
+  /** You called the bot this reply is from, which makes the reply yours to delete. */
   invokedByYou?: true;
+  /** Bots this message of yours called that did not answer: private notices under it. */
+  notices?: CommandNoticeData[];
 }
 
 /**
@@ -64,18 +66,19 @@ export type TranscriptNotice =
 
 /**
  * A command the reader gave in a channel and has not seen the end of, or the
- * private notice it became. It is local to the reader's browser: never stored,
- * never somebody else's to see. Every text in it is the bot's or the reader's
- * own, and is drawn as literal text.
+ * private notice it became; or the notice of a message that called a bot. It is
+ * local to the reader's browser: never stored, never somebody else's to see.
+ * Every text in it is the bot's or the reader's own, and is drawn as literal
+ * text.
  */
 export interface CommandNoticeData {
   /** The interaction. */
   id: string;
-  /** The command as typed, with what it was given. */
-  command: string;
-  /** The bot's name. */
-  bot: string;
-  phase: "pending" | "declined" | "timeout" | "invalid";
+  /** The command as typed, with what it was given; null when a message called the bot. */
+  command: string | null;
+  /** The bot's name; null for one that was called by a message and has left the server. */
+  bot: string | null;
+  phase: "pending" | "declined" | "timeout" | "invalid" | "unavailable";
   /** The bot's reason for a decline, when it gave one. */
   reason: string | null;
 }
@@ -149,6 +152,8 @@ export interface MessageGroupProps extends MessageGroupVM {
   polls?: PollCallbacks;
   /** Draws an announced event's card, kept current by whoever knows the events. */
   renderEvent?: (event: ServerEvent) => ReactNode;
+  /** Draws a private notice under the message it belongs to. */
+  renderNotice?: (notice: TranscriptNotice) => ReactNode;
   /** You may moderate here: the bin appears on other people's messages too. */
   canModerate?: boolean;
   /** You may add reactions here, which puts the quick ones in the toolbar. */
@@ -272,6 +277,7 @@ export function MessageGroup({
   customEmoji,
   polls,
   renderEvent,
+  renderNotice,
   canModerate = false,
   canAddReactions = true,
   onOpenAuthor,
@@ -402,78 +408,84 @@ export function MessageGroup({
           // deserves. A notice is never one, whatever it contains.
           const bodyClass = !system && isJumbo(body.parts) ? "msg-body jumbo" : "msg-body";
           return (
-            <MessageEntry
-              key={body.id}
-              onContextMenu={
-                system
-                  ? undefined
-                  : (event) => {
-                      setMenuTarget({ bodyId: body.id, pointed: pointedAt(event) });
-                      menu.onContextMenu(event);
-                    }
-              }
-              actions={{
-                onReact: toggleOn(body),
-                onAction: onAction && ((action) => onAction(body.id, action)),
-                describe: describe(body.parts, body.poll),
-                customEmoji,
-                reactions: body.reactions,
-                // A server notice is offered no quick reactions.
-                canAddReactions: canAddReactions && !system,
-                // A server notice belongs to nobody and is edited by nobody;
-                // moderating one would delete the record of what the server did.
-                own: own && !system,
-                fixed: body.poll !== undefined,
-                marked: body.integration !== undefined,
-                invokedByYou: body.invokedByYou === true,
-                canModerate: canModerate && !system,
-                pinned: body.pinned,
-                t,
-              }}
-            >
-              {body.pinned === true ? (
-                <span className="msg-pinned">
-                  <Icon name="pin" size={12} />
-                  {t("message.pinned")}
-                </span>
-              ) : null}
-              {editing?.id === body.id ? (
-                <MessageEditor
-                  original={editing.original}
-                  onSave={(text) => onEditSave?.(body.id, text)}
-                  onCancel={() => onEditCancel?.()}
-                  t={t}
-                />
-              ) : (
-                body.parts.map((part, index) => (
-                  <div className={bodyClass} data-message-part-index={index} key={index}>
-                    <Attachment
-                      part={part}
-                      callbacks={attachments}
-                      priority={fresh}
-                      translation={body.encrypted === true ? privateTranslation : translation}
-                    />
-                  </div>
-                ))
-              )}
-              {body.poll === undefined ? null : (
-                <PollCard
-                  messageId={body.id}
-                  poll={body.poll}
-                  canEnd={own || canModerate}
-                  {...(polls === undefined ? {} : { actions: polls })}
-                  customEmoji={customEmoji}
-                />
-              )}
-              {body.event === undefined || renderEvent === undefined ? null : renderEvent(body.event)}
-              {body.reactions === undefined || body.reactions.length === 0 ? null : (
-                <Reactions
-                  reactions={body.reactions}
-                  onToggle={toggleOn(body)}
-                  customEmoji={customEmoji}
-                />
-              )}
-            </MessageEntry>
+            <Fragment key={body.id}>
+              <MessageEntry
+                onContextMenu={
+                  system
+                    ? undefined
+                    : (event) => {
+                        setMenuTarget({ bodyId: body.id, pointed: pointedAt(event) });
+                        menu.onContextMenu(event);
+                      }
+                }
+                actions={{
+                  onReact: toggleOn(body),
+                  onAction: onAction && ((action) => onAction(body.id, action)),
+                  describe: describe(body.parts, body.poll),
+                  customEmoji,
+                  reactions: body.reactions,
+                  // A server notice is offered no quick reactions.
+                  canAddReactions: canAddReactions && !system,
+                  // A server notice belongs to nobody and is edited by nobody;
+                  // moderating one would delete the record of what the server did.
+                  own: own && !system,
+                  fixed: body.poll !== undefined,
+                  marked: body.integration !== undefined,
+                  invokedByYou: body.invokedByYou === true,
+                  canModerate: canModerate && !system,
+                  pinned: body.pinned,
+                  t,
+                }}
+              >
+                {body.pinned === true ? (
+                  <span className="msg-pinned">
+                    <Icon name="pin" size={12} />
+                    {t("message.pinned")}
+                  </span>
+                ) : null}
+                {editing?.id === body.id ? (
+                  <MessageEditor
+                    original={editing.original}
+                    onSave={(text) => onEditSave?.(body.id, text)}
+                    onCancel={() => onEditCancel?.()}
+                    t={t}
+                  />
+                ) : (
+                  body.parts.map((part, index) => (
+                    <div className={bodyClass} data-message-part-index={index} key={index}>
+                      <Attachment
+                        part={part}
+                        callbacks={attachments}
+                        priority={fresh}
+                        translation={body.encrypted === true ? privateTranslation : translation}
+                      />
+                    </div>
+                  ))
+                )}
+                {body.poll === undefined ? null : (
+                  <PollCard
+                    messageId={body.id}
+                    poll={body.poll}
+                    canEnd={own || canModerate}
+                    {...(polls === undefined ? {} : { actions: polls })}
+                    customEmoji={customEmoji}
+                  />
+                )}
+                {body.event === undefined || renderEvent === undefined ? null : renderEvent(body.event)}
+                {body.reactions === undefined || body.reactions.length === 0 ? null : (
+                  <Reactions
+                    reactions={body.reactions}
+                    onToggle={toggleOn(body)}
+                    customEmoji={customEmoji}
+                  />
+                )}
+              </MessageEntry>
+              {renderNotice === undefined
+                ? null
+                : body.notices?.map((notice) => (
+                    <Fragment key={notice.id}>{renderNotice({ kind: "command", ...notice })}</Fragment>
+                  ))}
+            </Fragment>
           );
         })}
       </div>

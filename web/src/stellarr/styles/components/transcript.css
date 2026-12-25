@@ -207,6 +207,9 @@
     box-decoration-break:clone;-webkit-box-decoration-break:clone;
   }
   .msg-mention.self{background:var(--accent);color:var(--on-accent)}
+  /* A bot's name leads to its card. */
+  .msg-mention.opens{cursor:pointer}
+  .msg-mention.opens:hover{text-decoration:underline}
   /* Hidden text keeps its shape so the reader can see how much is hidden. */
   .msg-spoiler{
     border-radius:4px;padding:0 2px;background:var(--text-faint);cursor:pointer;

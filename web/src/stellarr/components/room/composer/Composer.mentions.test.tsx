@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { Composer, type MentionCandidate } from "./Composer";
+import { Composer, type ComposerProps, type MentionCandidate } from "./Composer";
 
 const people: MentionCandidate[] = [
   { id: "u-zed", username: "zed", displayName: "Aaron Zed" },
@@ -16,7 +16,24 @@ const groups: MentionCandidate[] = [
   { id: "group:here", username: "obecni", displayName: "Powiadom osoby online na kanale", group: "here" },
 ];
 
-function setup(onSubmit = vi.fn(), groupMentions?: readonly MentionCandidate[]) {
+const HELIUM: MentionCandidate = {
+  id: "bot:n7",
+  username: "helium",
+  displayName: "Helium",
+  bot: { readsHistory: true, online: true },
+};
+const NEON: MentionCandidate = {
+  id: "bot:n8",
+  username: "neon",
+  displayName: "Neon",
+  bot: { readsHistory: false, online: false },
+};
+
+function setup(
+  onSubmit = vi.fn(),
+  groupMentions?: readonly MentionCandidate[],
+  extra: Partial<ComposerProps> = {},
+) {
   const user = userEvent.setup();
   render(
     <Composer
@@ -28,6 +45,7 @@ function setup(onSubmit = vi.fn(), groupMentions?: readonly MentionCandidate[]) 
       onReorderChips={vi.fn()}
       mentionCandidates={people}
       {...(groupMentions === undefined ? {} : { groupMentions })}
+      {...extra}
     />,
   );
   return { user, onSubmit, field: screen.getByRole("combobox") as HTMLTextAreaElement };
@@ -81,6 +99,21 @@ describe("Composer mentions", () => {
     expect(options().some((option) => option?.includes("wszyscy"))).toBe(false);
     await user.type(field, "wsz");
     expect(suggestions()).toBeNull();
+  });
+
+  it("offers the bots that can be called after the people, with what the reader should know of them", async () => {
+    const { user, field, onSubmit } = setup(vi.fn(), undefined, { botMentions: [NEON, HELIUM] });
+
+    await user.type(field, "@");
+
+    const [helium, neon] = screen.getAllByRole("option").slice(-2);
+    expect(helium).toHaveTextContent("HeliumBot@heliumCzyta ostatnie wiadomości, gdy go zawołasz");
+    expect(neon).toHaveTextContent("NeonBotNiedostępny@neon");
+
+    await user.type(field, "hel");
+    await user.keyboard("{Enter}");
+    expect(field).toHaveValue("@helium ");
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it.each(["{Tab}", "{Enter}"])("inserts the selected person on %s without sending", async (key) => {

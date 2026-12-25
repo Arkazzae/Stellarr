@@ -192,9 +192,10 @@ export interface ComposerProps {
   chips: ComposerChip[];
   /**
    * Whose message this one answers, if any. The bar above the field names
-   * them; sending is what consumes it, and the host clears it.
+   * them; sending is what consumes it, and the host clears it. `callsBot` says
+   * that the author is a bot which the answer calls.
    */
-  replyingTo?: { id: string; authorName: string; preview: string } | null;
+  replyingTo?: { id: string; authorName: string; preview: string; callsBot?: boolean } | null;
   onCancelReply?(): void;
   /** Text is already trimmed. Chips are the caller's to consume and clear. */
   onSubmit(text: string): Promise<void> | void;
@@ -215,6 +216,8 @@ export interface ComposerProps {
    * call on the channel, so without them none is offered.
    */
   groupMentions?: readonly MentionCandidate[];
+  /** The bots a message can call here, offered after the members; without them none is offered. */
+  botMentions?: readonly MentionCandidate[];
   openVoiceMessageMicrophone?: OpenVoiceMessageCapture;
   onSendVoice?(file: File, durationSeconds: number): Promise<void>;
   /** The commands that lead out of the composer. */
@@ -249,6 +252,7 @@ export function Composer({
   customEmoji = [],
   mentionCandidates = [],
   groupMentions,
+  botMentions,
   openVoiceMessageMicrophone,
   onSendVoice,
   commandHost,
@@ -522,10 +526,13 @@ export function Composer({
     argumentsComplete(active.command, activeInput) &&
     Object.keys(activeProblems).length === 0;
 
+  // A message sent later calls no bot, so it says nothing of one.
+  const callsBots = sendAt === null;
   const mentions = useMentionSuggestions({
     text,
     candidates: mentionCandidates,
     ...(groupMentions === undefined ? {} : { groups: groupMentions }),
+    ...(botMentions === undefined || !callsBots ? {} : { bots: botMentions }),
     locale,
     enabled: !codeMode && active === null,
   });
@@ -1073,6 +1080,7 @@ export function Composer({
         <ComposerReplyBar
           authorName={replyingTo.authorName}
           preview={replyingTo.preview}
+          callsBot={callsBots && replyingTo.callsBot === true}
           onCancel={onCancelReply}
           t={t}
         />
@@ -1161,6 +1169,7 @@ export function Composer({
               candidates={mentions.matches}
               selectedIndex={mentions.selectedIndex}
               onChoose={chooseMention}
+              t={t}
             />
           ) : null}
           {codeMode ? (

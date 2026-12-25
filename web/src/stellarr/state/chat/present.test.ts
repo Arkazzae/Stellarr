@@ -90,6 +90,19 @@ describe("presentTranscript", () => {
     expect(JSON.stringify(withoutBob[0]?.bodies[0]?.parts)).not.toContain("u-bob");
   });
 
+  it("resolves an @id against the bots that can be called, in a member's message alone", () => {
+    const bots = new Map([["helium", { slug: "helium", authorId: "a-helium", name: "Helium" }]]);
+    const content = "@helium hello";
+    const asked = message("a", 1, { content });
+    const quoted = message("b", 2, { content, integration: { kind: "bot", invoker: null, command: null } });
+
+    const [first, second] = groups([asked, quoted], { bots });
+    expect(JSON.stringify(first?.bodies[0]?.parts)).toContain("a-helium");
+    expect(JSON.stringify(second?.bodies[0]?.parts)).not.toContain("a-helium");
+    // The list comes after the messages, which are read again for it.
+    expect(JSON.stringify(groups([asked])[0]?.bodies[0]?.parts)).not.toContain("a-helium");
+  });
+
   it("keeps the day headings", () => {
     expect(present([message("a", 1)]).map((section) => section.day)).toHaveLength(1);
   });

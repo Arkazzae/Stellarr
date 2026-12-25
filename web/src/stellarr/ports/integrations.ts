@@ -17,6 +17,10 @@ export interface IntegrationCard {
   operator: { name: string; url: string } | null;
   /** Whether the webhook or the installation still exists. */
   active: boolean;
+  /** A bot that answers to its name in a message and to an answer to one of its own. */
+  mentions: boolean;
+  /** A bot that is given a channel's recent messages when it is called there. */
+  readsHistory: boolean;
 }
 
 export interface IntegrationsPort {

@@ -8,7 +8,7 @@ import type { PollSheetProps } from "@/components/room/poll/PollSheet";
 import type * as ConfigModule from "@/lib/gifs/config";
 import { eventWindow } from "@/lib/events/eventSheetRequest";
 import { giphyChoice } from "@/lib/gifs/giphy/giphyChoice";
-import { botCommand } from "@/test/botCommands";
+import { botCommand, callableBot } from "@/test/botCommands";
 import { GIPHY_CONFIG, setGifConfig } from "@/test/gifConfig";
 
 import { RoomComposer } from "./RoomComposer";
@@ -57,6 +57,8 @@ const room = vi.hoisted(() => ({
   scheduled: { subscribe: () => () => {}, getSnapshot: () => NO_SCHEDULED },
 }));
 const NO_SCHEDULED: never[] = [];
+/** Whom the reader is answering; nobody unless a test says so. */
+const reply = vi.hoisted(() => ({ to: null as { id: string; authorId: string; authorName: string; preview: string } | null }));
 const ADA = { id: "u-ada", username: "ada", displayName: "Ada Lovelace" };
 
 vi.mock("@/state/hooks", () => ({
@@ -64,7 +66,7 @@ vi.mock("@/state/hooks", () => ({
   useChatRoom: () => ({
     channelId: "c1",
     chips: [],
-    replyingTo: null,
+    replyingTo: reply.to,
     send: vi.fn(),
     sendVoice: vi.fn(),
     sendGif,
@@ -107,6 +109,7 @@ async function renderComposer(threadRootId: string | null = null, commands?: Roo
 beforeEach(() => {
   seen.props = null;
   seen.sheet = null;
+  reply.to = null;
   room.ui.channelPanel = null;
   room.directory = { canModerateMembers: false, canManageBans: false, canCreateEvents: false };
   room.admin.supported.moderation = true;
@@ -297,9 +300,11 @@ describe("RoomComposer's bot commands", () => {
   const DICE = botCommand();
   const commands = (overrides: Partial<RoomCommands> = {}): RoomCommands => ({
     bots: [DICE],
+    callable: [],
     invoke: vi.fn(async () => {}),
     invocations: [],
     accepted: 0,
+    calls: [],
     dismiss: vi.fn(),
     putBack: vi.fn(),
     ...overrides,
@@ -327,9 +332,37 @@ describe("RoomComposer's bot commands", () => {
     expect(commandHost?.invokeBot).toBe(room.invoke);
   });
 
-  it("offers none in a thread's composer: a reply always lands in the channel", async () => {
-    const { commandHost } = await renderComposer("root-1", commands());
+  it("offers the bots that answer to their name after @, and never one under a member's name", async () => {
+    const callable = [
+      callableBot(),
+      callableBot({ installationId: "n8", slug: "ada", name: "Ada's helper" }),
+      callableBot({ installationId: "n9", slug: "dice", mentions: false }),
+    ];
 
+    const { botMentions } = await renderComposer(null, commands({ callable }));
+
+    expect(botMentions).toEqual([
+      { id: "bot:n7", username: "helium", displayName: "Helium", bot: { readsHistory: true, online: true } },
+    ]);
+  });
+
+  it.each([
+    ["a bot that listens for it", callableBot(), true],
+    ["a bot that is away", callableBot({ online: false }), false],
+    ["a bot that only takes commands", callableBot({ mentions: false }), false],
+    ["somebody else", callableBot({ authorId: "a-other" }), false],
+  ])("says that a reply calls the bot only when it does: to %s", async (_whom, bot, callsBot) => {
+    reply.to = { id: "m1", authorId: "a-helium", authorName: "Helium", preview: "Rolled 7" };
+
+    const { replyingTo } = await renderComposer(null, commands({ callable: [bot] }));
+
+    expect(replyingTo).toMatchObject({ authorName: "Helium", callsBot });
+  });
+
+  it("offers none in a thread's composer: a reply always lands in the channel", async () => {
+    const { commandHost, botMentions } = await renderComposer("root-1", commands({ callable: [callableBot()] }));
+
+    expect(botMentions).toBeUndefined();
     expect(commandHost?.bots).toBeUndefined();
     expect(commandHost?.invokeBot).toBeUndefined();
     expect(commandHost?.putBack).toBeUndefined();

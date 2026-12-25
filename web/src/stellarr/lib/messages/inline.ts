@@ -31,6 +31,8 @@ export type InlineNode =
    * the same word in a message without the stamp stays text.
    */
   | { kind: "group-mention"; text: string; group: GroupMention }
+  /** `@id` of a bot that can be called in the channel. It is nobody's profile: it leads to the bot's card. */
+  | { kind: "bot-mention"; text: string; slug: string; authorId: string; name: string }
   /**
    * One of the server's own emoji, written `:code:` in the body.
    *
@@ -55,6 +57,14 @@ export interface MentionTarget {
   self?: boolean;
 }
 
+/** A bot as a message names it. */
+export interface BotMentionTarget {
+  slug: string;
+  /** The author row of the bot's messages, whose card its name opens. */
+  authorId: string;
+  name: string;
+}
+
 export interface ParseInlineOptions {
   /**
    * The server's custom emoji, shortcode to image URL. The map is the
@@ -63,6 +73,8 @@ export interface ParseInlineOptions {
   emoji?: ReadonlyMap<string, string>;
   /** Lower-cased username to the member a mention resolves to. */
   mentions?: ReadonlyMap<string, MentionTarget>;
+  /** Lower-cased id to the bot it calls. A member of the same name is the one named. */
+  bots?: ReadonlyMap<string, BotMentionTarget>;
   /**
    * The groups the server stamped the message as calling on. A group's word
    * becomes a pill only for these; it never resolves to a member.
@@ -186,19 +198,21 @@ function linkify(nodes: readonly InlineNode[]): InlineNode[] {
   });
 }
 
+/** Whether there is anything to look a name up in. */
+function some(known: { readonly size: number } | undefined): boolean {
+  return known !== undefined && known.size > 0;
+}
+
 /**
- * Resolves real members, and the groups the message was stamped with; any
- * other `@word` remains ordinary text. A group's word is nobody's name, even an
- * account's that took it before it was reserved.
+ * Resolves real members, the bots that can be called, and the groups the
+ * message was stamped with; any other `@word` remains ordinary text. A group's
+ * word is nobody's name, even an account's that took it before it was reserved.
  */
 function mentionify(
   nodes: InlineNode[],
-  mentions: ReadonlyMap<string, MentionTarget> | undefined,
-  groups: ReadonlySet<GroupMention> | undefined,
+  { mentions, bots, groups }: Pick<ParseInlineOptions, "mentions" | "bots" | "groups">,
 ): InlineNode[] {
-  if ((mentions === undefined || mentions.size === 0) && (groups === undefined || groups.size === 0)) {
-    return nodes;
-  }
+  if (!some(mentions) && !some(bots) && !some(groups)) return nodes;
 
   return replaceInText(nodes, MENTION_RUN, (match, text) => {
     // "mail@example.com" and "@ada.x" are not a mention of "ada".
@@ -228,15 +242,20 @@ function mentionify(
         length: match[0].length,
       };
     }
-    // A sentence often ends on a group's word, and a full stop is a character
-    // of names: as the server reads it, `@wszyscy.` calls the group and its
-    // dots stay text, while `@wszyscy.x` calls nobody. Only groups are read
-    // this way, after members: a username may end with a dot, and a member
-    // called `wszyscy.` keeps their pill.
+    // A sentence often ends on a group's word or a bot's id, and a full stop is
+    // a character of names: as the server reads it, `@wszyscy.` calls the group
+    // and its dots stay text, while `@wszyscy.x` calls nobody. Only groups and
+    // bots, whose ids have no dots, are read this way, after members: a
+    // username may end with a dot, and a member called `wszyscy.` keeps their
+    // pill.
     const bare = word.replace(/\.+$/, "");
+    const typed = match[0].slice(0, bare.length + 1);
+    const bot = bots?.get(bare.toLowerCase());
+    if (bot !== undefined) {
+      return { node: { kind: "bot-mention", text: typed, ...bot }, length: typed.length };
+    }
     const ending = bare === word ? undefined : groupOfWord(bare);
     if (ending === undefined || groups?.has(ending) !== true) return undefined;
-    const typed = match[0].slice(0, bare.length + 1);
     return { node: { kind: "group-mention", text: typed, group: ending }, length: typed.length };
   });
 }
@@ -291,8 +310,8 @@ function nodesOf(spans: readonly Span[], options: ParseInlineOptions): InlineNod
   const flush = () => {
     if (plain.length === 0) return;
     const linked = linkify([{ kind: "text", text: plain }]);
-    // Nobody is called on by a message nobody wrote: no member and no group.
-    const called = options.marked === true ? linked : mentionify(linked, options.mentions, options.groups);
+    // Nobody is called on by a message nobody wrote: no member, no group and no bot.
+    const called = options.marked === true ? linked : mentionify(linked, options);
     emojify(called, options.emoji).forEach(append);
     plain = "";
   };
@@ -441,6 +460,7 @@ export function inlineSource(nodes: readonly InlineNode[]): string {
         break;
       case "mention":
       case "group-mention":
+      case "bot-mention":
         source.push(node.text);
         break;
       case "emoji":

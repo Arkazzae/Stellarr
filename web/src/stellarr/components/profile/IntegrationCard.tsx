@@ -25,8 +25,9 @@ export interface IntegrationCardProps {
  *
  * It is not a profile: an integration is nobody's account, so it has no
  * picture to upload, no roster entry and nobody to message or befriend. It
- * says what the message labelled it as, and for a bot which catalog entry it
- * is and who runs it, since the arguments of a command go to the operator.
+ * says what the message labelled it as, and for a bot how it is called, whether
+ * it reads what was said before, which catalog entry it is and who runs it,
+ * since what it is given goes to the operator.
  */
 export function IntegrationCard({
   anchor,
@@ -60,7 +61,9 @@ export function IntegrationCard({
       </div>
 
       <p className="mp-status">
-        {kind === "bot" ? t("integration.card.noteBot") : t("integration.card.noteWebhook")}
+        {kind === "webhook"
+          ? t("integration.card.noteWebhook")
+          : t(card?.mentions === true ? "integration.card.noteCalledBot" : "integration.card.noteBot")}
       </p>
 
       {state === "loading" ? <p className="mp-status">{t("common.loading")}</p> : null}
@@ -70,6 +73,13 @@ export function IntegrationCard({
         </p>
       ) : null}
       {card !== null && !card.active ? <p className="mp-status">{t("integration.card.inactive")}</p> : null}
+
+      {card !== null && card.active && card.mentions && card.slug !== null ? (
+        <p className="mp-status">{t("integration.card.mentions", { id: card.slug })}</p>
+      ) : null}
+      {card !== null && card.active && card.readsHistory ? (
+        <p className="mp-status">{t("integration.readsHistory")}</p>
+      ) : null}
 
       {kind === "bot" && card !== null && (card.slug !== null || card.operator !== null) ? (
         <div className="mp-facts">

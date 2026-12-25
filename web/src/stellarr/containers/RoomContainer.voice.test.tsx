@@ -33,17 +33,15 @@ const mocks = vi.hoisted(() => ({
   language: null as unknown,
   joinFromPopoutLink: vi.fn(),
   profile: { toggle: vi.fn() },
+  bots: { commands: [], bots: [] },
   ports: {
     // The composer's commands ask whether moderation has an endpoint.
     admin: { supported: { moderation: false } },
     // The composer's bar counts what waits here: nothing.
     scheduled: { subscribe: () => () => {}, getSnapshot: () => NOBODY },
     typing: { onTypingChanged: () => () => {}, typingIn: () => NOBODY },
-      // No bot offers a command here, and the connection stays up.
+      // Nothing is called here, and the connection stays up.
       botCommands: {
-        list: async () => [],
-        invoke: async () => ({ interactionId: "q", state: "pending", expiresAt: "", messageId: null }),
-        interaction: async () => ({ interactionId: "q", channelId: "c", outcome: "pending", messageId: null, reason: null }),
         onCommandsChanged: () => () => {},
         onCommandFinished: () => () => {},
       },
@@ -64,6 +62,7 @@ vi.mock("@/state/hooks", () => ({
   useDirectory: () => mocks.directory,
   useSession: () => ({ user: { id: "u-maja" } }),
   useUi: () => mocks.ui,
+  useChannelCommands: () => mocks.bots,
   useChatRoom: () => mocks.chat,
   useChatTranscript: () => mocks.chat,
   useVoice: () => mocks.voice,
