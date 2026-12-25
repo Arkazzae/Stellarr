@@ -44,6 +44,9 @@ struct ServerDto {
     is_public: bool,
 }
 
+/// The server as it is now and the people whose list it stands in.
+type Listed = (ServerDto, Vec<Id>);
+
 fn server_dto(db: &rusqlite::Connection, server: Id) -> rusqlite::Result<ServerDto> {
     db.query_row(
         "SELECT \"Name\", \"Description\", \"IconUrl\", \"CreatedAt\", \"IsPublic\" FROM \"Servers\" WHERE \"Id\" = ?1",
@@ -101,7 +104,7 @@ pub async fn upload(
     let sentence = state.messages().get(MessageKey::AuditServerIconChanged, &[])?;
     let written = state
         .database()
-        .write(move |tx| -> Result<(Option<String>, (ServerDto, Vec<Id>)), DbError> {
+        .write(move |tx| -> Result<(Option<String>, Listed), DbError> {
             attachment.insert(tx)?;
             let (previous, name): (Option<String>, String) = tx.query_row(
                 "SELECT \"IconUrl\", \"Name\" FROM \"Servers\" WHERE \"Id\" = ?1",
