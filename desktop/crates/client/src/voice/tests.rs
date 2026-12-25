@@ -915,6 +915,26 @@ fn a_media_server_lost_for_good_keeps_the_seat_until_you_reconnect() {
 }
 
 #[test]
+fn the_servers_lists_leave_the_people_of_a_private_call() {
+    let (mut ui, _rx) = controls();
+    let seat = |id: &str| Member {
+        user_id: id.into(),
+        ..Default::default()
+    };
+    ui.call("dm", "Mira", "peer", false);
+    ui.members.insert("dm".into(), vec![seat("peer")]);
+    ui.members.insert("room".into(), vec![seat("gone")]);
+    ui.seat_lists(HashMap::from([("other".into(), vec![seat("ala")])]));
+    assert_eq!(ui.participants()[0].user_id, "peer");
+    assert_eq!(ui.members["other"][0].user_id, "ala");
+    assert!(!ui.members.contains_key("room"));
+    // Of a room of the server's, only what the server lists stays.
+    ui.select(Some(1));
+    ui.seat_lists(HashMap::new());
+    assert!(ui.members.is_empty());
+}
+
+#[test]
 fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
     let (mut ui, rx) = controls();
     ui.call("dm", "Mira", "b", false);
