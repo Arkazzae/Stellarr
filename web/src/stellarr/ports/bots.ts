@@ -62,6 +62,10 @@ export interface BotDifference {
 /** The permission to answer commands, and the one to post messages nobody asked for. */
 export const ANSWERS = "commands.respond";
 export const POSTS = "messages.send";
+/** The permission to answer a message that names the bot or replies to it. */
+export const MENTIONS = "mentions.respond";
+/** The permission to read a channel's recent messages while it answers a call there. */
+export const READS = "history.read";
 
 /** An admitted bot as its current revision describes it. */
 export interface BotApp {
@@ -80,7 +84,7 @@ export interface BotApp {
    * is enabled again.
    */
   enabled: boolean;
-  /** What the bot asks for: `ANSWERS`, `POSTS`, or both. */
+  /** What the bot asks for: of `ANSWERS`, `MENTIONS`, `READS` and `POSTS`, at least one that lets it do something. */
   permissions: string[];
   commands: ManifestCommand[];
 }
@@ -103,7 +107,7 @@ export interface BotInstallation {
   id: string;
   /** What the bot may do here now, of what its owner accepted. */
   permissions: string[];
-  /** Where its commands work. */
+  /** Where members can call it: by a command, by its name or by a reply to it. */
   channelIds: string[];
   /** Where it may post messages of its own. */
   messageChannelIds: string[];

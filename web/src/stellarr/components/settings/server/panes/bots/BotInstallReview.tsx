@@ -2,11 +2,19 @@ import { useState, type ReactNode } from "react";
 
 import { Button } from "@stellarr/ui";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { ANSWERS, POSTS, type BotApp, type BotChannels } from "@/ports";
+import { ANSWERS, MENTIONS, POSTS, READS, type BotApp, type BotChannels } from "@/ports";
 import { useLanguage } from "@/state/hooks";
 
 import { ChannelPicker } from "./ChannelPicker";
-import { CommandList, PartyLine, isolate, sameParty } from "./botText";
+import {
+  CallPermissions,
+  CommandList,
+  PartyLine,
+  canBeCalled,
+  hasCallPermissions,
+  isolate,
+  sameParty,
+} from "./botText";
 
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -31,15 +39,19 @@ export interface BotInstallReviewProps {
 
 /**
  * What the owner reads before anything is sent: who wrote the bot and who runs
- * it, what a member's command sends to whoever runs it, who sees the reply,
- * what it means that the bot may post of its own accord, and which channels
- * it may do each in. The channels start unchosen and at least one is needed.
+ * it, what a member's command or message to it sends to whoever runs it, who
+ * sees the reply, what it means that the bot may post of its own accord, and
+ * which channels it may do each in. The channels start unchosen and at least
+ * one is needed.
  */
 export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: BotInstallReviewProps) {
   const { t } = useLanguage();
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
   const [posting, setPosting] = useState<ReadonlySet<string>>(new Set());
   const answers = app.permissions.includes(ANSWERS);
+  const mentions = app.permissions.includes(MENTIONS);
+  const reads = app.permissions.includes(READS);
+  const called = canBeCalled(app.permissions);
   const posts = app.permissions.includes(POSTS);
   const none = answering.size + posting.size === 0;
   const chosen = (selected: ReadonlySet<string>) =>
@@ -52,7 +64,7 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
       <span className="ss-foot-note">
         {none
           ? t("srv.bots.review.needsChannel")
-          : answers && posts
+          : called && posts
             ? t("srv.bots.review.chosen", { commands: chosen(answering).length, messages: chosen(posting).length })
             : null}
       </span>
@@ -67,7 +79,7 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
           disabled={busy || none}
           onClick={() =>
             onInstall({
-              ...(answers ? { channelIds: chosen(answering) } : {}),
+              ...(called ? { channelIds: chosen(answering) } : {}),
               ...(posts ? { messageChannelIds: chosen(posting) } : {}),
             })
           }
@@ -112,10 +124,31 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
 
           <SettingsSection title={t("srv.bots.review.sendsTitle")}>
             <p className="set-note">{t("srv.bots.review.sends", { operator: isolate(app.operator.name) })}</p>
-            <p className="set-note">{t("srv.bots.review.sendsNot")}</p>
+            {/* A bot that reads the channel learns names and other messages, so it is not said that it does not. */}
+            <p className="set-note">{t(reads ? "srv.bots.review.sendsNotReads" : "srv.bots.review.sendsNot")}</p>
             <p className="set-note">{t("srv.bots.review.reply")}</p>
           </SettingsSection>
         </>
+      ) : null}
+
+      {hasCallPermissions(app.permissions) ? (
+        <SettingsSection title={t("srv.bots.review.callsTitle")}>
+          <CallPermissions
+            permissions={app.permissions}
+            slug={app.slug}
+            label={t("srv.bots.review.callsAsks")}
+            t={t}
+          />
+          {mentions ? (
+            <p className="set-note">{t("srv.bots.review.callsSends", { operator: isolate(app.operator.name) })}</p>
+          ) : null}
+          <p className="set-note">
+            {reads
+              ? t("srv.bots.review.callsHistory", { operator: isolate(app.operator.name) })
+              : t("srv.bots.review.callsOnly")}
+          </p>
+          {mentions ? <p className="set-note">{t("srv.bots.review.callsReply")}</p> : null}
+        </SettingsSection>
       ) : null}
 
       {posts ? (
@@ -126,7 +159,7 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
         </SettingsSection>
       ) : null}
 
-      {answers ? (
+      {called ? (
         <SettingsSection title={t("srv.bots.channels")}>
           <p className="set-note">{t("srv.bots.review.channelsHelp")}</p>
           <ChannelPicker
