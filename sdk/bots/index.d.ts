@@ -9,7 +9,8 @@ export interface BotManifest {
   /**
    * At least one of: `commands.respond` to answer commands, `mentions.respond` to answer members who write `@<id>` or
    * reply to the bot, `messages.send` to post messages of its own. `history.read`, beside one of the first two, lets
-   * it read the channel's recent messages while it answers.
+   * it read the channel's recent messages while it answers, and `voice.play` lets it play in the voice channel of
+   * whoever calls it.
    */
   permissions: string[];
   commands: {
@@ -115,8 +116,103 @@ export class ReadError extends Error {
   readonly retryAfterMs?: number;
 }
 
+/**
+ * What a bot plays: an Ogg Opus file or stream in pieces of any size (a Node `Readable`, a web `ReadableStream`, an
+ * async iterable), a whole file as a `Uint8Array`, or Opus packets one by one. The sound is Opus at 48 kHz, mono or
+ * stereo, in packets of one frame of 20 ms, with at most 256 kbit/s.
+ */
+export type Sound = AsyncIterable<Uint8Array> | Iterable<Uint8Array> | ReadableStream<Uint8Array> | Uint8Array;
+
+export interface PlayOptions {
+  /** What the channel is shown while this plays: one line, cut to 128 UTF-16 units. */
+  nowPlaying?: string | null;
+  /** Aborting stops this source and nothing that is played after it. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Why a session ended: the bot left, a moderator removed it (`kicked`), nobody listened for two minutes (`empty`),
+ * the bot may not play there any more or the channel is gone (`revoked`), or a part of the instance failed (`error`).
+ */
+export type LeftReason = "left" | "kicked" | "empty" | "revoked" | "error" | (string & {});
+
+/** The bot in a voice channel. It plays there and hears nothing. */
+export interface VoiceSession {
+  readonly installationId: string;
+  /** Where the bot is: another channel once a moderator has moved it. */
+  readonly channelId: string;
+  /** Whether the bot is still there. When it is not, `play` resolves with false at once and the rest does nothing. */
+  readonly active: boolean;
+  /** How many people are in the channel. */
+  readonly listeners: number;
+  /** Whether a moderator has muted the bot for everybody. What it plays goes on in silence. */
+  readonly muted: boolean;
+  readonly paused: boolean;
+  /** How much of the source has been played, in milliseconds. 0 when nothing is. */
+  readonly position: number;
+  /**
+   * Plays a source, in place of the one that is played now. Resolves with true when all of it has been played, and
+   * with false when it was cut short: by `stop`, the signal, another `play` or the end of the session. Rejects when
+   * the source fails, with its error, or with a `VoiceError` of code `invalid_sound` when it is not such sound; what
+   * came before that is still played. A rejection is logged too, so a bot need not wait for it.
+   * The source is read a few seconds ahead of what is heard, and no further.
+   */
+  play(source: Sound, options?: PlayOptions): Promise<boolean>;
+  pause(): void;
+  resume(): void;
+  /** Stops what is played, at once. The bot stays in the channel. */
+  stop(): void;
+  /** Shows the channel what is played, one line cut to 128 UTF-16 units, or nothing for null. */
+  setNowPlaying(text: string | null): void;
+  /** Leaves the channel. */
+  leave(): Promise<void>;
+  /** The session has ended. Returns a function that takes the listener away. */
+  on(event: "left", listener: (reason: LeftReason) => void | Promise<void>): () => void;
+  /** Somebody joined the channel or left it. */
+  on(event: "listeners", listener: (listeners: number) => void | Promise<void>): () => void;
+  /** Everything of a source has been played, and nothing follows it yet. */
+  on(event: "drained", listener: () => void | Promise<void>): () => void;
+}
+
+/**
+ * - `not_in_voice`: whoever called the bot sits in no voice channel of the server now.
+ * - `not_permitted`: the server did not accept `voice.play`, or whoever called could not join that channel themselves.
+ * - `busy`: another bot plays in the channel, or this one plays in another channel of the server.
+ * - `unknown_interaction`: the interaction was answered more than a minute ago, or it ended without an answer.
+ * - `rate_limited`: more than 10 attempts in a minute; see `retryAfterMs`.
+ * - `unavailable`: the instance has no voice right now.
+ * - `unsupported`: the instance is older than bots that play.
+ * - `timeout`: no answer came within 10 seconds.
+ * - `closed`: the bot was closed.
+ * - `invalid_sound`: what `play` was given cannot be played; the message says why.
+ */
+export type VoiceErrorCode =
+  | "not_in_voice" | "not_permitted" | "busy" | "unknown_interaction" | "rate_limited" | "unavailable" | "unsupported"
+  | "timeout" | "closed" | "invalid_sound"
+  /** A code from a later instance. */
+  | (string & {});
+
+/** What `joinVoice` rejects with, always, and `play` for a source that cannot be played. */
+export class VoiceError extends Error {
+  constructor(code: VoiceErrorCode, details?: { detail?: string; retryAfterMs?: number; cause?: unknown });
+  readonly name: "VoiceError";
+  readonly code: VoiceErrorCode;
+  readonly retryAfterMs?: number;
+}
+
+/** What a handler can do about the voice channel of whoever called the bot. Needs the permission `voice.play`. */
+export interface Joining {
+  /** The voice channel of this server they sat in when they called, or null. Absent when the bot may not play there. */
+  readonly voice?: { readonly channelId: string } | null;
+  /**
+   * Joins the voice channel they sit in now, until a minute after the interaction was answered. Where the bot already
+   * plays in that channel this is the same session. Rejects with a `VoiceError`.
+   */
+  joinVoice(): Promise<VoiceSession>;
+}
+
 /** The fields of the `command.invoke` frame, and what the handler can read. */
-export interface CommandContext extends Reading {
+export interface CommandContext extends Reading, Joining {
   interactionId: string;
   installationId: string;
   serverId: string;
@@ -151,7 +247,7 @@ export function decline(reason?: string): Decline;
 export type CommandHandler = (context: CommandContext) => string | Decline | Promise<string | Decline>;
 
 /** A message that called the bot: the fields of the `message.invoke` frame, and what the handler can read. */
-export interface Call extends Reading {
+export interface Call extends Reading, Joining {
   interactionId: string;
   installationId: string;
   serverId: string;
@@ -327,7 +423,7 @@ export interface Bot {
   readonly state: BotState;
   /**
    * What the instance of the last connection takes beyond the first version of the protocol. `messages.send` is
-   * among them when `send` works there, and `conversations` when people can call the bot there and it can read. Empty before the first connection is ready.
+   * among them when `send` works there, `conversations` when people can call the bot there and it can read, and `voice.play` when it can play in voice channels. Empty before the first connection is ready.
    */
   readonly features: readonly string[];
   /** Where the bot may post now: a new list each time it changes. Empty on an instance that is older than this. */

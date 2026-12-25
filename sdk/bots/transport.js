@@ -35,8 +35,8 @@ function authorities(ca) {
 }
 
 /**
- * Returns `{ open(url, headers), request, close() }`. `open` makes a WebSocket carrying `headers` and the
- * bot subprotocol; `request` is `fetch` over the same TLS settings. With `ca`, every socket of this dialer verifies the instance against that authority
+ * Returns `{ open(url, headers, offered), request, close() }`. `open` makes a WebSocket carrying `headers` and the
+ * bot subprotocol, or those that are `offered`; `request` is `fetch` over the same TLS settings. With `ca`, every socket of this dialer verifies the instance against that authority
  * alone (as Node's `ca` option does, it replaces the public ones). Call `close` when the bot stops for good.
  */
 export function createDialer({ protocols, ca }) {
@@ -47,9 +47,9 @@ export function createDialer({ protocols, ca }) {
     agent = new Agent({ connect: { ca: [...authorities(ca)] } });
   }
   return {
-    open(url, headers) {
+    open(url, headers, offered = protocols) {
       if (closed) throw new Error("connectBot: the bot is closed.");
-      const options = { protocols, headers };
+      const options = { protocols: offered, headers };
       if (agent) options.dispatcher = agent;
       return new WebSocket(url, options);
     },
