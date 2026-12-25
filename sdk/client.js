@@ -176,13 +176,14 @@ const typesText = target => target?.isContentEditable === true || /^(?:input|sel
  * edits or types: AltGr is Ctrl+Alt on Windows, and Option writes letters on a Mac.
  * Ctrl and Cmd alone do nothing in a browser; Alt alone opens Firefox's menu.
  */
-function browserShortcut({ key = "", ctrlKey, altKey, metaKey, target }) {
+function browserShortcut({ key = "", ctrlKey, altKey, metaKey }, target) {
   if (key === "Control" || key === "Meta") return false;
   if (/^F\d{1,2}$/.test(key)) return key !== "F11" && key !== "F12";
   if (!typesText(target)) return ctrlKey || altKey || metaKey;
   return (ctrlKey || metaKey) && !altKey && !editingKeys.has(key.toLowerCase());
 }
-function keepShortcut(event) { if (browserShortcut(event)) event.preventDefault(); }
+/** The path starts in the field itself, where `target` names only the component whose shadow tree holds it. */
+function keepShortcut(event) { if (browserShortcut(event, event.composedPath()[0])) event.preventDefault(); }
 // An object, as removeEventListener in Node 22 and 24 reads no boolean, and would keep the listener.
 const whileCapturing = { capture: true };
 

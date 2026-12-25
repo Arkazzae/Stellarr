@@ -105,9 +105,11 @@ async function open(t, shell) {
     if (previous) globalThis.window = previous;
     else delete globalThis.window;
   });
-  const press = (key, held = {}, target = {}) => {
+  // `component` is the element whose shadow tree holds the target, where there is one.
+  const press = (key, held = {}, target = {}, component = target) => {
     const event = new Event("keydown", { cancelable: true });
-    for (const [name, value] of Object.entries({ key, ctrlKey: false, altKey: false, metaKey: false, ...held, target }))
+    for (const [name, value] of Object.entries({ key, ctrlKey: false, altKey: false, metaKey: false, ...held,
+      target: component, composedPath: () => [target, component] }))
       Object.defineProperty(event, name, { value });
     page.dispatchEvent(event);
     return event.defaultPrevented ? "kept" : "browser";
@@ -139,6 +141,7 @@ test("while an activity holds the keys the browser's shortcuts stay with it, and
   assert.equal(press("v", { ctrlKey: true }, field), "browser", "paste works");
   assert.equal(press("ą", { ctrlKey: true, altKey: true }, field), "browser", "AltGr writes letters");
   assert.equal(press("Backspace", { altKey: true }, { isContentEditable: true }), "browser");
+  assert.equal(press("ą", { ctrlKey: true, altKey: true }, field, { tagName: "GAME-CHAT" }), "browser", "in a component's field too");
   assert.equal(press("w", { ctrlKey: true }, field), "kept");
 
   round.release();
