@@ -287,7 +287,7 @@ When your contact's account key changes after you confirmed the code, the client
 
 ## Voice and video
 
-Select a channel marked with a speaker, or the call in a conversation's header. Every call begins with your microphone open: in voice activity mode the others hear you as soon as you speak, and in push-to-talk mode while you hold the talk key. To join without being heard, press the microphone in the dock while the call connects. A call needs a microphone: without one, or when the system keeps it from the app, you do not join, and the notice offers to try again or opens the microphone's settings. Try yours under **Głos i wideo** first. Use headphones to limit echo.
+Select a channel marked with a speaker, or the call in a conversation's header. Every call begins with your microphone open: in voice activity mode the others hear you as soon as you speak, and in push-to-talk mode while you hold the talk key. To join without being heard, press the microphone in the dock while the call connects. A call needs no microphone: without one, or when the system keeps it from the app, you join all the same, hear the others and are shown to them as muted. Try yours under **Głos i wideo** first. Use headphones to limit echo.
 
 An incoming call rings and shows a banner at the top of the window with the caller, **Dzwoni do Ciebie** and round answer and decline buttons. It stays over any open conversation until the call is answered, declined or over; only a card of the encryption covers it. Answering connects at once. If the conversation is still locked, or its safety code changed or was reported as different, the conversation opens instead so you can unlock or compare first.
 
@@ -308,7 +308,7 @@ The words mean:
 
 While the room shows something else, the dock also carries the notice of a private call that failed, of a seat the server ended, of somebody's sound that does not arrive and of a microphone, camera or screen that failed in a call that goes on. What lasts stays there until it is over. What has already happened, such as a camera that did not open, goes after 12 seconds, or once the pointer and the keyboard have left it; the call's room still says it.
 
-While no microphone opens, nobody hears you, and the notice says so until one does. In a narrow window the channel on screen says it once. Allow the microphone in the system's settings or plug one in: the app tries again every few seconds.
+While no microphone opens, nobody hears you, and the notice says so until one does or you press **Ukryj**. In a narrow window the channel on screen says it once. Allow the microphone in the system's settings, plug one in or choose another: the app tries again every few seconds, and at once with **Spróbuj ponownie** or the struck-through microphone button. As soon as one opens you are heard, with the unmuting sound, unless you muted yourself in the meantime. A call without a speaker goes on and says so too.
 
 When a moderator moves you to another channel, the call goes with you. Your mute, camera, shared screen and volumes stay, and the call's time starts again. If the other channel does not take you, the call ends and says so.
 

@@ -45,8 +45,7 @@ impl ChatScene {
         let words = match t {
             Bar::Sound if s.muted => web!("activities.gameUnmute"),
             Bar::Sound => web!("activities.gameMute"),
-            Bar::Mic if call.is_some_and(|v| v.muted) => web!("voiceBar.unmute"),
-            Bar::Mic => web!("voiceBar.mute"),
+            Bar::Mic => call.map_or(web!("voiceBar.mute"), crate::shell::mic_action),
             Bar::Headphones if call.is_some_and(|v| v.deaf) => web!("shell.unmuteSound"),
             Bar::Headphones => web!("shell.muteSound"),
             Bar::Close => web!("activities.close"),

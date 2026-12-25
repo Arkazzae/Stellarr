@@ -1805,8 +1805,8 @@ pub(crate) use account::Part as AccountPart;
 pub(crate) use media::fixture_picture;
 pub(crate) use media::{
     ActivityBar, Call, Hung, Menu as CallMenu, POP_RISE, SlotInput, SlotKey, StageActivity, VEIL,
-    VEIL_HOT, ellipsize, ellipsize_face, link_words, noise_hint, noise_label, opus_ceiling,
-    opus_hint, opus_label, video,
+    VEIL_HOT, ellipsize, ellipsize_face, link_words, mic_action, noise_hint, noise_label,
+    opus_ceiling, opus_hint, opus_label, video,
 };
 pub use media::{Edge, PIP_LEAST, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};

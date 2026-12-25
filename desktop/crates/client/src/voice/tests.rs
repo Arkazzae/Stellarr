@@ -275,7 +275,8 @@ fn a_device_the_call_gave_up_is_forgotten_and_the_microphones_told() {
         DeviceKind::Microphone,
         Fallback::Unavailable,
     ));
-    assert_eq!(ui.problem.as_ref().map(|p| p.message), Some(DEVICE));
+    let told = |ui: &Controller| ui.problem.as_ref().map(|p| p.message);
+    assert_eq!(told(&ui), Some(problem::NO_MICROPHONE));
     ui.update(Update::Device(1, DeviceKind::Speaker, Fallback::Back));
     assert!(ui.problem.is_some());
     ui.update(Update::Device(1, DeviceKind::Microphone, Fallback::Back));
@@ -368,9 +369,90 @@ fn nobody_hearing_you_is_told_until_a_microphone_opens() {
     assert!(ui.problem.is_none());
     // The next call begins with a microphone of its own.
     ui.update(mic(Fallback::Unavailable));
-    assert_eq!(told(&ui), Some(DEVICE));
+    assert_eq!(told(&ui), Some(problem::NO_MICROPHONE));
     ui.select(Some(1));
-    assert!(ui.problem.is_none());
+    assert!(ui.problem.is_none() && ui.without_mic().is_none());
+}
+
+/// Put away, the notice stays away while the call tries by itself, and the
+/// microphone's button goes on saying it.
+#[test]
+fn a_missing_devices_notice_stays_put_away_until_there_is_news() {
+    let (mut ui, rx) = controls();
+    let hear = |ui: &mut Controller, kind, change| _ = ui.update(Update::Device(1, kind, change));
+    let (mic, speaker) = (DeviceKind::Microphone, DeviceKind::Speaker);
+    let told = |ui: &Controller| ui.problem.as_ref().map(|p| p.message);
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    // With neither, the microphone goes first and the speaker after it.
+    hear(&mut ui, speaker, Fallback::Unavailable);
+    assert_eq!(told(&ui), Some(problem::NO_SPEAKER));
+    hear(&mut ui, mic, Fallback::Late);
+    assert_eq!(told(&ui), Some(problem::LATE));
+    ui.put_away();
+    assert_eq!(told(&ui), Some(problem::NO_SPEAKER));
+    ui.put_away();
+    assert!(told(&ui).is_none() && ui.silent());
+    // Neither another trouble's end nor what the dock is done with brings
+    // them back.
+    ui.update(Update::MediaLost(1));
+    ui.update(Update::Connected(1));
+    ui.passed();
+    assert!(told(&ui).is_none());
+    // Pressing the button tries again and mutes nothing. What comes of that
+    // is told.
+    let epoch = |rx: &Receiver| rx.borrow().as_ref().unwrap().routes.input_epoch;
+    let before = epoch(&rx);
+    ui.press_microphone();
+    assert!(!ui.muted && epoch(&rx) != before && ui.fx.is_empty());
+    hear(&mut ui, mic, Fallback::Unavailable);
+    assert_eq!(told(&ui), Some(problem::NO_MICROPHONE));
+    // Muted, or deafened, you need no such word, not even one on its way.
+    ui.mute();
+    hear(&mut ui, mic, Fallback::Unavailable);
+    assert!(told(&ui).is_none() && ui.without_mic().is_none() && ui.muted);
+    ui.deafen();
+    hear(&mut ui, speaker, Fallback::Unavailable);
+    assert!(told(&ui).is_none());
+}
+
+/// You are heard once a microphone opens, and hear so. A mute of yours
+/// stands, whatever is plugged in, and unmuting without a microphone does not
+/// pretend that you are heard.
+#[test]
+fn a_microphone_that_appears_is_heard_unless_you_are_muted() {
+    let (mut ui, _rx) = controls();
+    let mic = |change| Update::Device(1, DeviceKind::Microphone, change);
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    ui.update(mic(Fallback::Unavailable));
+    ui.talk(true);
+    assert!(ui.silent() && !ui.muted && !ui.talking());
+    ui.update(mic(Fallback::Back));
+    assert!(!ui.silent() && ui.problem.is_none());
+    let sounds = |ui: &Controller| ui.fx.iter().map(|(_, fx)| *fx).collect::<Vec<_>>();
+    assert_eq!(sounds(&ui), [Fx::Unmute]);
+    ui.update(mic(Fallback::Unavailable));
+    ui.mute();
+    assert_eq!(sounds(&ui), [Fx::Unmute, Fx::Mute]);
+    ui.mute();
+    assert!(ui.silent() && !ui.muted);
+    assert_eq!(sounds(&ui).len(), 2);
+    // The button is the mute again with one that works.
+    ui.update(mic(Fallback::Back));
+    ui.press_microphone();
+    assert!(ui.muted);
+    ui.update(mic(Fallback::Back));
+    assert!(ui.muted && ui.silent());
+    // The key opens the microphone in push to talk, with no sound of its own.
+    ui.mute();
+    ui.toggle_talk_mode();
+    ui.update(mic(Fallback::Unavailable));
+    let before = ui.fx_seq;
+    ui.talk(true);
+    assert!(!ui.talking());
+    ui.update(mic(Fallback::Back));
+    assert!(ui.talking() && ui.fx_seq == before);
 }
 
 #[test]

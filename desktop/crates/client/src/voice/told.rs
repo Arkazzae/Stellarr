@@ -166,6 +166,7 @@ impl Told {
                     Fallback::Kept { .. } => "another did not open, the one before goes on",
                     Fallback::Unavailable => "none opens",
                     Fallback::Denied => "the system keeps it from the app",
+                    Fallback::Late => "has yet to open, the call goes on without it",
                     Fallback::Back => "works again",
                     Fallback::Forgotten => "the chosen one is gone while not in use",
                 };

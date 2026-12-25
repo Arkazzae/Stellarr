@@ -23,13 +23,16 @@ fn action_face() -> Face {
 /// A way out of a problem: one of the notice's buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Fix {
-    /// Starts the camera or share that failed again.
+    /// Starts the camera or share that failed again, or asks for a
+    /// microphone again.
     Retry,
     /// Joins the room a broken microphone ended.
     Rejoin,
     /// Joins the room a lost link ended.
     Reconnect,
     Settings,
+    /// Puts away the word on a device the call goes without.
+    Hide,
     /// Puts the call's diagnostics on the clipboard for whoever runs the server.
     Copy,
 }
@@ -82,7 +85,10 @@ pub(crate) fn fixes(v: &Controller, p: &Problem) -> Vec<Fix> {
         Kind::Screen if v.sharing() => vec![Fix::Settings],
         Kind::Camera | Kind::Screen => vec![Fix::Retry, Fix::Settings],
         Kind::Mic if p.seat.is_some() => vec![Fix::Rejoin, Fix::Settings],
+        Kind::Mic if p.lacking() => vec![Fix::Retry, Fix::Settings, Fix::Hide],
         Kind::Mic => vec![Fix::Settings],
+        // The call looks for one by itself, and nobody waits for it.
+        Kind::Speaker => vec![Fix::Settings, Fix::Hide],
         Kind::Signaling | Kind::Transport | Kind::Unheard if p.seat.is_some() => {
             vec![Fix::Reconnect, Fix::Copy]
         }
@@ -94,6 +100,11 @@ pub(crate) fn fixes(v: &Controller, p: &Problem) -> Vec<Fix> {
 pub(crate) fn title(kind: Kind) -> &'static str {
     match kind {
         Kind::Mic => web!("voiceError.titleMic"),
+        Kind::Speaker => tr!(
+            "Głośnik nie działa",
+            "The speaker is not working",
+            "Der Lautsprecher funktioniert nicht"
+        ),
         Kind::Signaling => web!("voiceError.titleSignaling"),
         Kind::Transport | Kind::Unheard => web!("voiceError.titleTransport"),
         Kind::Replaced => web!("voiceError.titleSessionReplaced"),
@@ -111,6 +122,8 @@ pub(crate) fn message(p: &Problem) -> &'static str {
         return language::worker_message(p.message);
     }
     match p.kind {
+        // The worker names what is wrong with a speaker.
+        Kind::Speaker => language::worker_message(p.message),
         Kind::Mic => web!("voiceError.micUnavailable"),
         Kind::Transport => web!("voiceError.transport"),
         Kind::Unheard => web!("voiceClient.incomingAudioMissing"),
@@ -128,6 +141,7 @@ fn glyph(kind: Kind) -> &'static str {
     match kind {
         Kind::Camera => "camera",
         Kind::Mic => "micSlash",
+        Kind::Speaker => "speaker",
         Kind::Screen => "screencast",
         Kind::Replaced => "phoneX",
         _ => "wifi",
@@ -139,6 +153,7 @@ pub(crate) fn diagnostics(v: &Controller, p: &Problem) -> String {
     let kind = match p.kind {
         Kind::Mic if p.denied() => "mic-denied",
         Kind::Mic => "mic-unavailable",
+        Kind::Speaker => "speaker-unavailable",
         Kind::Signaling => "signaling",
         Kind::Transport => "transport",
         Kind::Unheard => "incoming-audio",
@@ -180,8 +195,10 @@ impl Fix {
             Fix::Settings => match p.kind {
                 Kind::Camera => web!("room.cameraSettings"),
                 Kind::Screen => web!("room.qualitySettings"),
+                Kind::Speaker => web!("voiceBar.moreSoundSettings"),
                 _ => web!("room.micSettings"),
             },
+            Fix::Hide => web!("room.hideProblem"),
             Fix::Copy if copied => web!("voiceError.diagnosticsCopied"),
             Fix::Copy => web!("voiceError.copyDiagnostics"),
         }
@@ -407,11 +424,12 @@ impl ChatScene {
                     self.open_call_view();
                 }
             },
-            Fix::Retry => self.call_action(if p.kind == Kind::Camera {
-                Call::Camera
-            } else {
-                Call::Screen
+            Fix::Retry => self.call_action(match p.kind {
+                Kind::Camera => Call::Camera,
+                Kind::Mic => Call::Mic,
+                _ => Call::Screen,
             }),
+            Fix::Hide => v.put_away(),
             Fix::Settings => self.more_settings(),
             Fix::Copy => {
                 self.action = Some(Action::Copy(diagnostics(v, &p)));
@@ -468,6 +486,70 @@ mod tests {
         let line = super::super::dock::headline(v).map(|(text, _)| text);
         assert_eq!(line, Some(web!("shell.voiceReconnecting")));
         assert!(scene.dock_problem(0).is_some());
+    }
+
+    /// The call goes on without a microphone. The notice says what to do
+    /// and can be put away, and the microphone's buttons try again.
+    #[test]
+    fn a_call_without_a_microphone_says_so_and_its_button_tries_again() {
+        use crate::language::{Locale, sign_in};
+        let mic = |change| Update::Device(1, DeviceKind::Microphone, change);
+        for (why, said) in [
+            (Fallback::Unavailable, "Nie znaleziono mikrofonu"),
+            (Fallback::Denied, "Dostęp do mikrofonu został zablokowany."),
+            (Fallback::Late, "Mikrofon jeszcze się nie otworzył."),
+        ] {
+            let mut scene = call(1280, 800);
+            scene.voice_update(mic(why));
+            let v = scene.voice.as_ref().unwrap();
+            let p = v.problem.clone().unwrap();
+            assert!(v.connected && v.current.is_some());
+            assert_eq!(fixes(v, &p), [Fix::Retry, Fix::Settings, Fix::Hide]);
+            assert_eq!(title(p.kind), web!("voiceError.titleMic"));
+            assert!(message(&p).starts_with(said), "{}", message(&p));
+            for locale in [Locale::En, Locale::De] {
+                sign_in(locale);
+                assert!(!message(&p).starts_with(said));
+            }
+            sign_in(Locale::Pl);
+            // It mutes nothing, though it looks muted.
+            let look = |scene: &ChatScene| {
+                let v = scene.voice.as_ref().unwrap();
+                (Call::Mic.pressed(v), Call::Mic.title(v))
+            };
+            let missing = (Some(true), Some(web!("voiceBar.micMissing").to_owned()));
+            assert_eq!(look(&scene), missing);
+            let on = (Some(false), Some(web!("voiceBar.mute").to_owned()));
+            for c in [Call::Mic, Call::Fix(Fix::Retry)] {
+                scene.call_action(c);
+                assert!(!scene.voice.as_ref().unwrap().muted);
+                assert_eq!(look(&scene), missing);
+            }
+            scene.media_action(MicToggle);
+            assert!(!scene.voice.as_ref().unwrap().muted);
+            // Put away, it leaves the button as it is.
+            assert!(scene.dock_problem(0).is_some());
+            scene.call_action(Call::Fix(Fix::Hide));
+            assert!(scene.voice.as_ref().unwrap().problem.is_none());
+            assert!(scene.dock_problem(0).is_none());
+            assert_eq!(look(&scene), missing);
+            scene.voice_update(mic(Fallback::Back));
+            assert_eq!(look(&scene), on);
+            scene.call_action(Call::Mic);
+            assert!(scene.voice.as_ref().unwrap().muted);
+        }
+        // Without a speaker it is the same, but for the button.
+        let mut scene = call(1280, 800);
+        let speaker = |change| Update::Device(1, DeviceKind::Speaker, change);
+        scene.voice_update(speaker(Fallback::Unavailable));
+        let v = scene.voice.as_ref().unwrap();
+        let p = v.problem.clone().unwrap();
+        assert_eq!((p.kind, glyph(p.kind)), (Kind::Speaker, "speaker"));
+        assert_eq!(fixes(v, &p), [Fix::Settings, Fix::Hide]);
+        assert!(message(&p).starts_with("Nie znaleziono głośnika"));
+        assert_eq!(Call::Mic.pressed(v), Some(false));
+        scene.voice_update(speaker(Fallback::Back));
+        assert!(scene.voice.as_ref().unwrap().problem.is_none());
     }
 
     #[test]

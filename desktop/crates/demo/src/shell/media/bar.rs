@@ -135,14 +135,7 @@ impl ChatScene {
     }
     fn bar_groups(&self, v: &Controller, compact: bool) -> Vec<Vec<(Control, &'static str)>> {
         let caret = |m: Menu| (Control::Call(Call::Menu(m)), m.label());
-        let mut say = vec![(
-            MicToggle,
-            if v.muted {
-                web!("voiceBar.unmute")
-            } else {
-                web!("voiceBar.mute")
-            },
-        )];
+        let mut say = vec![(MicToggle, super::dock::mic_action(v))];
         if !compact {
             say.push(caret(Menu::Mic));
         }
@@ -366,7 +359,7 @@ impl ChatScene {
                 _ => false,
             };
             let (glyph, size, state) = match c {
-                MicToggle if v.muted => ("micSlash", 19, 2),
+                MicToggle if v.silent() => ("micSlash", 19, 2),
                 // Push to talk lets it through while its key is down.
                 MicToggle => ("mic", 19, u8::from(v.talking()) * 3),
                 SoundToggle if v.deaf => ("headphonesSlash", 19, 2),

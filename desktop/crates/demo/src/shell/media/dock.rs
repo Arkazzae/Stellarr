@@ -130,7 +130,7 @@ impl Call {
     /// the web.
     pub(crate) fn pressed(self, v: &Controller) -> Option<bool> {
         Some(match self {
-            Call::Mic => v.muted,
+            Call::Mic => v.silent(),
             Call::Sound => v.deaf,
             Call::Camera => v.camera(),
             Call::Screen => v.sharing(),
@@ -147,14 +147,21 @@ pub(super) fn no_camera() -> &'static str {
         "Dieses System bietet keine Kamera für Anrufe."
     )
 }
-/// What pressing the microphone does, and how it is held open by a key.
-fn mic_title(v: &Controller) -> String {
-    let action = if v.muted {
+/// What pressing the microphone does. Without one it mutes nothing, and
+/// looks for one again.
+pub(crate) fn mic_action(v: &Controller) -> &'static str {
+    if v.without_mic().is_some() {
+        web!("voiceBar.micMissing")
+    } else if v.muted {
         web!("voiceBar.unmute")
     } else {
         web!("voiceBar.mute")
-    };
-    if !v.push_to_talk() {
+    }
+}
+/// The same, and how the microphone is held open by a key.
+fn mic_title(v: &Controller) -> String {
+    let action = mic_action(v);
+    if !v.push_to_talk() || v.without_mic().is_some() {
         action.into()
     } else if let Some(key) = v.keys.talk().map(|k| k.label()) {
         tr_fmt!(
@@ -539,7 +546,7 @@ impl ChatScene {
             | Call::Status
             | Call::Clock
             | Call::Invite => {}
-            Call::Mic => v.mute(),
+            Call::Mic => v.press_microphone(),
             Call::Sound => v.deafen(),
             Call::Camera => v.toggle_camera(),
             Call::Screen if v.sharing() => v.stop(Source::Screen),
@@ -602,7 +609,11 @@ impl ChatScene {
     fn call_button(&self, s: &mut Surface, v: &Controller, c: Call, b: Rect) {
         let control = Control::Call(c);
         let (glyph, pressed, muted) = match c {
-            Call::Mic => (if v.muted { "micSlash" } else { "mic" }, false, v.muted),
+            Call::Mic => (
+                if v.silent() { "micSlash" } else { "mic" },
+                false,
+                v.silent(),
+            ),
             Call::Sound => (
                 if v.deaf {
                     "headphonesSlash"
