@@ -1,7 +1,16 @@
 import "fake-indexeddb/auto";
-import { expect, it } from "vitest";
+import { beforeEach, expect, it } from "vitest";
 import { requestResult, transactionDone } from "@/lib/chatTranslation/idb";
+import { visitFrom } from "@/test/device";
 import { setShareOwner, sharedFiles } from "./sharedFiles";
+
+beforeEach(() => visitFrom("Android phone"));
+
+it("keeps no database on a computer, where the system shares nothing with the page", async () => {
+  visitFrom("Mac");
+  await setShareOwner("ada");
+  expect(await indexedDB.databases()).toEqual([]);
+});
 
 async function stage(owner: string | null, expires = Date.now() + 10000) {
   const id = crypto.randomUUID();

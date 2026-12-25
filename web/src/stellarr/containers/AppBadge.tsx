@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { dismissActivityNotifications } from "@/lib/platform/badge";
+import { isPhoneOrTablet } from "@/lib/platform/device";
 import { useFriends, useNotifications, usePorts, useRuntime } from "@/state/hooks";
 
+/** Keeps the unread count on the icon of the app installed on a phone or tablet. */
 export function AppBadge() {
   const { unread } = useFriends();
   const { unreadCount } = useNotifications();
@@ -9,6 +11,7 @@ export function AppBadge() {
   const { notifications } = usePorts();
 
   useEffect(() => {
+    if (!isPhoneOrTablet()) return;
     const numeric = typeof navigator.setAppBadge === "function";
     if (!numeric && (typeof ServiceWorkerRegistration === "undefined" ||
         !("getNotifications" in ServiceWorkerRegistration.prototype))) return;
