@@ -10,6 +10,10 @@
     "./bots": {
       "types": "./bots/index.d.ts",
       "default": "./bots/index.js"
+    },
+    "./bots/testing": {
+      "types": "./bots/testing.d.ts",
+      "default": "./bots/testing.js"
     }
   },
   "bin": {

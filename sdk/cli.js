@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile, realpath } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { checkBotManifest } from "./dev/bot-manifest.js";
+import { checkBotManifest, sendPermission } from "./dev/bot-manifest.js";
 import { describeFiles, readRelease } from "./dev/files.js";
 import { warnAboutHtmlPaths } from "./dev/html-paths.js";
 import { packageRelease } from "./dev/release.js";
@@ -28,7 +28,11 @@ async function validateBot(file) {
     return;
   }
   const manifest = JSON.parse(bytes.toString("utf8"));
-  console.log(manifest.id + " " + manifest.version + " · " + manifest.commands.length + (manifest.commands.length === 1 ? " command" : " commands"));
+  const { commands, permissions } = manifest;
+  const does = [];
+  if (commands.length) does.push(commands.length + (commands.length === 1 ? " command" : " commands"));
+  if (permissions.includes(sendPermission)) does.push("posts messages of its own");
+  console.log(manifest.id + " " + manifest.version + " · " + does.join(" · "));
 }
 
 async function main() {
