@@ -183,6 +183,8 @@ function browserShortcut({ key = "", ctrlKey, altKey, metaKey, target }) {
   return (ctrlKey || metaKey) && !altKey && !editingKeys.has(key.toLowerCase());
 }
 function keepShortcut(event) { if (browserShortcut(event)) event.preventDefault(); }
+// An object, as removeEventListener in Node 22 and 24 reads no boolean, and would keep the listener.
+const whileCapturing = { capture: true };
 
 function deviceTheme(dark) {
   return { mode: dark ? "dark" : "light", colors: dark
@@ -349,7 +351,7 @@ export async function connect({ initialState = {} } = {}) {
     clearTimeout(timer);
     for (const notify of settlements) notify();
     window.removeEventListener("pagehide", onHide);
-    window.removeEventListener("keydown", keepShortcut, true);
+    window.removeEventListener("keydown", keepShortcut, whileCapturing);
     scheme?.removeEventListener("change", onScheme);
     media?.dispose?.();
     connection.update("closed");
@@ -428,8 +430,8 @@ export async function connect({ initialState = {} } = {}) {
   const held = (offered, hold) => () => closed || !offered ? { release() {} } : hold();
   const holdDock = held(shellHost, counted(asked => askShell({ dock: asked })));
   const holdKeyboard = held(keyboardHost, counted(asked => {
-    if (asked === "hold") window.addEventListener("keydown", keepShortcut, true);
-    else window.removeEventListener("keydown", keepShortcut, true);
+    if (asked === "hold") window.addEventListener("keydown", keepShortcut, whileCapturing);
+    else window.removeEventListener("keydown", keepShortcut, whileCapturing);
     askShell({ keyboard: asked });
   }));
 
