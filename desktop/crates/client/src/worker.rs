@@ -20,7 +20,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -139,10 +139,10 @@ async fn session(
         for server in &data.servers {
             server.queue_icon(&images);
         }
-        for member in &data.members {
-            if let Some(path) = &member.avatar_url {
-                crate::images::queue(&images, path, true);
-            }
+        let mut faces = HashSet::new();
+        for path in data.members.iter().filter_map(|m| m.avatar_url.as_ref()) {
+            crate::images::queue(&images, path, true);
+            faces.insert(path.clone());
         }
         out.emit(Event::Bootstrap {
             layout: layout.clone(),
@@ -195,6 +195,7 @@ async fn session(
             recent: VecDeque::new(),
             dir: dir.map(Path::to_path_buf),
             servers,
+            faces,
             out,
             ids,
             save_at: None,
@@ -314,6 +315,8 @@ struct Chat<'a> {
     out: &'a Output,
     ids: Vec<String>,
     servers: Vec<String>,
+    /// The members' pictures asked for already.
+    faces: HashSet<String>,
     save_at: Option<Instant>,
     authorized: bool,
     /// The connection is lost, or what the viewer sees could not be read
@@ -976,7 +979,7 @@ impl Chat<'_> {
                             .as_str()
                             .and_then(|key| self.marks.delete(id, key)),
                         _ => (|| {
-                            self.marks.message(
+                            self.marks.arrived(
                                 id,
                                 data["id"].as_str()?,
                                 data["author"]["id"].as_str()?,
@@ -1114,8 +1117,9 @@ impl Chat<'_> {
         let mut rehydrate = !self.cache.is_empty();
         let mut joined = false;
         // An update of the hub's that the worker gives itself, ahead of those
-        // that wait.
+        // that wait, and what was taken from the hub already.
         let mut replay = None;
+        let mut pending = VecDeque::new();
         // The hub was away: what it did not say is read again.
         let mut missed = false;
         // What every channel is read for starts once a connection.
@@ -1123,6 +1127,7 @@ impl Chat<'_> {
         let period = Duration::from_secs(30);
         let mut repair = interval_at(Instant::now() + period, period);
         repair.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        self.recheck.settled();
         self.reconcile(false).await?;
         loop {
             if !self.offline {
@@ -1229,12 +1234,13 @@ impl Chat<'_> {
                     } else if back {
                         replay = self.recheck.room.clone().map(Update::Joined);
                     }
+                    if let Some(heard) = self.recheck.heard.take() { replay = Some(heard); }
                     continue;
                 }
                 // What the hub says while the server is asked waits for the
                 // answer, which may be older.
                 update = async {
-                    match replay.take() {
+                    match replay.take().or_else(|| pending.pop_front()) {
                         Some(update) => Some(update),
                         None => updates.recv().await,
                     }
@@ -1264,6 +1270,9 @@ impl Chat<'_> {
                             if !counted {
                                 counted = true;
                                 self.catchup.start(&self.ids, &channel);
+                                // Nobody told of what changed since the app
+                                // was read, before the hub was there.
+                                if self.recheck.stale() { self.recheck.begin(&self.api); }
                             }
                             joined = true;
                             social_dirty=true;
@@ -1308,7 +1317,12 @@ impl Chat<'_> {
                                     self.withhold(&sure).await;
                                 } else {
                                     self.recheck.doubt(sure);
-                                    if !self.offline { self.recheck.begin(&self.api); }
+                                    if !self.offline {
+                                        // One read answers for a burst.
+                                        while let Ok(update) = updates.try_recv() { pending.push_back(update); }
+                                        pending.retain(|update| !navigation::covered(update));
+                                        self.recheck.begin(&self.api);
+                                    }
                                 }
                             }
                         }
@@ -1317,6 +1331,12 @@ impl Chat<'_> {
                         // keys does not wait.
                         Update::Event(name, _) if self.recheck.waiting()
                             && !matches!(name.as_str(), "SessionEnded" | "ServerAccessRevoked" | "ServerMemberRemoved" | "EncryptionAccountChanged") => {}
+                        // Nobody told of this channel: it is asked about
+                        // before the event is taken.
+                        Update::Event(name, data) if self.recheck.unknown(&self.layout, &name, &data) => {
+                            self.recheck.heard = Some(Update::Event(name, data));
+                            self.recheck.begin(&self.api);
+                        }
                         Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
                         Update::Event(name,data) if name=="PresenceChanged"
                             && data["userId"]==self.cache.scope().user_id
@@ -1479,6 +1499,7 @@ impl Chat<'_> {
                     match result{
                         Ok(mut list)=>{
                             self.vault.take_list(&mut list);
+                            self.recheck.asked.extend(list.conversations.iter().map(|c| c.id.clone()));
                             let view=View::Sync(list);
                             view.queue_images(&self.images);
                             self.out.emit(Event::Social(view)).await;
@@ -1579,7 +1600,14 @@ impl Chat<'_> {
                         _ => self.out.emit(Event::SwitchFailed).await,
                     }
                 }
-                Some(Command::Badge) => badge_due = true,
+                // The window is back in front. A server that tells of no new
+                // channel is asked, as one may have been made in a browser.
+                Some(Command::Badge) => {
+                    badge_due = true;
+                    if !self.offline && self.recheck.stale() {
+                        self.recheck.begin(&self.api);
+                    }
+                }
                 Some(Command::Refresh(batch)) => {
                     if !self.offline {
                         for read in batch {

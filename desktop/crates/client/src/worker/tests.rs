@@ -136,6 +136,7 @@ fn session_of(api: Arc<Api>, out: &Output) -> Chat<'_> {
         out,
         ids: vec![ROOM.into()],
         servers: vec!["here".into(), "other".into()],
+        faces: HashSet::new(),
         save_at: None,
         authorized: true,
         offline: false,

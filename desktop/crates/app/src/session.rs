@@ -2387,6 +2387,7 @@ impl Session {
                 }
             }
             Update::ChannelLayout { layout, context } => {
+                let mut people = None;
                 if let Some(chat) = &mut self.chat {
                     if let Some(context) = context {
                         chat.rename_server(chat.active_server(), context.server.name);
@@ -2395,6 +2396,7 @@ impl Session {
                         if let Some(v) = &mut chat.voice {
                             v.seat_lists(context.voice);
                         }
+                        people = Some(context.members);
                     }
                     let known = self.ids.len();
                     // A room no longer listed was deleted or hidden: its
@@ -2428,6 +2430,10 @@ impl Session {
                         chat.place_scheduled_again(|row| place_scheduled(row, ids, here));
                         self.fill_drafts();
                     }
+                }
+                if let Some(people) = people.filter(|people| *people != self.members) {
+                    self.members = people;
+                    self.roster(true);
                 }
             }
             Update::Threads(channel, threads) => {

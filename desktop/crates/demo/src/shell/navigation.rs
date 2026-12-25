@@ -94,7 +94,10 @@ impl ChatScene {
     /// The server's channels in its order.
     pub fn navigation(&mut self, layout: Arc<Layout>, ids: &[String]) {
         let nav = self.shell.navigation.as_ref();
-        if nav.is_some_and(|nav| nav.withheld.is_some()) || !self.moved_past(&layout) {
+        // What the rail shows already is left as it stands.
+        let same = nav.is_some_and(|nav| nav.withheld.is_none() && nav.layout == layout);
+        let withheld = nav.is_some_and(|nav| nav.withheld.is_some());
+        if withheld || !same && !self.moved_past(&layout) {
             self.arrange(layout, ids, false);
         }
     }
@@ -402,5 +405,7 @@ impl ChatScene {
     }
 }
 
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod real;
 #[cfg(test)]
 mod tests;

@@ -16,6 +16,26 @@ pub(super) fn handles(name: &str) -> bool {
     )
 }
 
+/// Whether the read that starts now covers an update that already waits: what
+/// it tells of is in the answer.
+pub(super) fn covered(update: &Update) -> bool {
+    matches!(update, Update::Event(name, _) if name == "ChannelAccessChanged")
+}
+
+/// The channel an event names as one where something goes on, which only
+/// somebody who sees it hears of.
+pub(super) fn seen_in<'a>(name: &str, data: &'a Value) -> Option<&'a str> {
+    let on = match name {
+        "MessageCreated" => true,
+        "VoiceParticipantChanged" => data["participants"]
+            .as_array()
+            .is_some_and(|seated| !seated.is_empty()),
+        "VoiceActivityChanged" => !data["activity"].is_null(),
+        _ => false,
+    };
+    data["channelId"].as_str().filter(|_| on)
+}
+
 // Only replay a permutation of the exact objects already authorized.
 // Missing, duplicate or previously unseen IDs require a new visibility check.
 fn permutation(layout: &Layout, name: &str, data: &Value) -> Option<Layout> {
@@ -195,12 +215,21 @@ impl Chat<'_> {
         for id in ids.iter().filter(|id| !self.ids.contains(id)) {
             self.catchup.add(catchup::Ask::Count(id.clone()));
             self.catchup.add(catchup::Ask::Threads(id.clone()));
+            if let Some(at) = data.channel_reads.remove(id) {
+                self.marks.learned(id, &at);
+            }
         }
         self.ids = ids;
         self.layout = order::navigation(data);
         data.server.queue_icon(&self.images);
+        for path in data.members.iter().filter_map(|m| m.avatar_url.as_ref()) {
+            if self.faces.insert(path.clone()) {
+                crate::images::queue(&self.images, path, true);
+            }
+        }
         let context = NavigationContext {
             server: data.server.clone(),
+            members: std::mem::take(&mut data.members),
             permissions: std::mem::take(&mut data.permissions),
             voice: std::mem::take(&mut data.voice),
         };
@@ -224,7 +253,7 @@ impl Chat<'_> {
         // What another session read meanwhile, and where a channel that came
         // back was left.
         for (id, at) in std::mem::take(&mut data.channel_reads) {
-            if let Some(n) = self.marks.read(&id, &at) {
+            if let Some(n) = self.marks.told(&id, &at) {
                 let open = id == self.channel();
                 self.out.emit(Event::Unread(id, n)).await;
                 if open {

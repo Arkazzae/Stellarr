@@ -115,6 +115,90 @@ fn thread() -> Vec<stellarr_client::chat_ops::Thread> {
     stellarr_client::chat_ops::Thread::count_reply(&mut list, root, at);
     list
 }
+/// The picture of the servers and the channels beside them, and what a reader
+/// finds in the window.
+pub(super) fn looks(s: &ChatScene) -> (Vec<u8>, Vec<String>) {
+    let mut surface = Surface::new(s.geometry.w, s.geometry.h);
+    s.draw(&mut surface);
+    let row = surface.width() as usize * 4;
+    let end = s.geometry.rail.x as usize + s.geometry.rail.width as usize;
+    let rows = surface.pixels().chunks(row);
+    let picture = rows.flat_map(|row| &row[..end * 4]).copied().collect();
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(s));
+    let names = tree.items.iter().filter_map(|i| i.node.label());
+    (picture, names.map(str::to_owned).collect())
+}
+/// The channels as somebody else leaves them, by a change of one's own.
+fn changed(s: &mut ChatScene, ids: &[&str], change: impl FnOnce(&mut Layout)) {
+    let mut layout = s.rail_layout().unwrap().clone();
+    change(&mut layout);
+    let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+    s.navigation(Arc::new(layout), &ids);
+}
+
+#[test]
+fn what_somebody_else_changes_is_drawn_and_named() {
+    let mut s = scene();
+    let room = |id: &str, kind: &str| admin::Room {
+        id: id.into(),
+        kind: kind.into(),
+        name: id.into(),
+        section_id: Some("a".into()),
+        topic: String::new(),
+        user_limit: 0,
+    };
+    let ids = ["one", "two", "three"];
+    let mut before = looks(&s);
+    let mut step = |s: &ChatScene, there: &[&str], gone: &[&str]| {
+        let now = looks(s);
+        assert!(now.0 != before.0, "{there:?} {gone:?}: the same picture");
+        let named = |name: &&str| now.1.iter().any(|n| n == name);
+        assert!(there.iter().all(named), "{there:?}: {:?}", now.1);
+        assert!(!gone.iter().any(named), "{gone:?}: {:?}", now.1);
+        before = now;
+    };
+    changed(&mut s, &ids, |l| l.rooms.push(room("three", "text")));
+    step(&s, &["three"], &[]);
+    changed(&mut s, &ids, |l| l.rooms.push(room("Taras", "voice")));
+    step(&s, &["Taras"], &[]);
+    changed(&mut s, &ids, |l| {
+        l.sections.push(admin::access::Section {
+            id: "d".into(),
+            name: "Plany".into(),
+        })
+    });
+    step(&s, &["Plany"], &[]);
+    changed(&mut s, &ids, |l| {
+        l.rooms[4].name = "trzy".into();
+        l.sections[3].name = "Zamiary".into();
+    });
+    step(&s, &["trzy", "Zamiary"], &["three", "Plany"]);
+    changed(&mut s, &ids, |l| l.sections.swap(0, 3));
+    step(&s, &["trzy"], &[]);
+    changed(&mut s, &ids, |l| {
+        l.rooms.truncate(4);
+        l.sections.retain(|s| s.id != "d");
+    });
+    step(&s, &["one"], &["trzy", "Taras", "Zamiary"]);
+    // Somebody leaves a voice channel.
+    s.voice.as_mut().unwrap().members.clear();
+    step(&s, &["Przy ognisku"], &[]);
+}
+
+#[test]
+fn the_same_channels_again_disturb_nothing() {
+    let mut s = scene();
+    let e = point(&s, Channel(1), 4);
+    s.event(e, 0);
+    s.event(Event::Down, 0);
+    let scope = s.shell.access_scope;
+    let pressed = s.focus.pressed;
+    assert!(pressed.is_some());
+    changed(&mut s, &["one", "two"], |_| {});
+    assert_eq!(s.shell.access_scope, scope);
+    assert_eq!(s.focus.pressed, pressed);
+}
+
 #[test]
 fn merged_sections_collapse_and_reorder_by_id() {
     let mut s = scene();
