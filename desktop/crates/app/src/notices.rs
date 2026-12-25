@@ -242,6 +242,10 @@ fn told(s: &Settings, news: News, server: String, here: bool) -> Option<(Place, 
         // who and what; the entry would say the same thing again.
         News::Mention(id) => (!here && s.mention_popups && !muted(s, &id))
             .then(|| (Place::Channel { server, id }, alerts::mention_elsewhere())),
+        // A bot's message calls on nobody, so the open server tells nothing
+        // of its answers either.
+        News::Answer(id) => (s.mention_popups && !muted(s, &id))
+            .then(|| (Place::Channel { server, id }, alerts::answered())),
         News::Event(what, id) => Some((Place::Event { server, id }, alerts::event(what))),
     }
 }
@@ -542,8 +546,15 @@ fn what_came_while_away_is_told_once_and_only_with_push_on() {
     // On the open server the message itself has told it.
     assert_eq!(mention(s, "loud", true), None);
     assert_eq!(mention(s, "quiet", false), None);
+    // A bot's answer is told by its entry alone, wherever it came.
+    let answer = |s: &Settings, id: &str, here| {
+        told(s, News::Answer(id.into()), "s".into(), here).map(|(_, words)| words)
+    };
+    assert_eq!(answer(s, "loud", true), Some(alerts::answered()));
+    assert_eq!(answer(s, "quiet", true), None);
     s.mention_popups = false;
     assert_eq!(mention(s, "loud", false), None);
+    assert_eq!(answer(s, "loud", true), None);
     // An event has no mute and no other source.
     for here in [true, false] {
         let news = News::Event(Happening::Seat, "e".into());

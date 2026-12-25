@@ -53,8 +53,9 @@ pub(super) fn voters(items: &mut Vec<Choice>, message: &Wire) {
         }
     }
 }
-/// Invitations, mentions and event notices are worded here, so they follow
-/// the reader's language; every other notice arrives already written.
+/// Invitations, mentions, bots' answers and event notices are worded here, so
+/// they follow the reader's language; every other notice arrives already
+/// written.
 pub(super) fn worded(n: &stellarr_client::chat_ops::agenda::Notification) -> (String, String) {
     let source = n.source.as_ref();
     let module = source.map_or("", |s| s.module_name.as_str());
@@ -75,6 +76,14 @@ pub(super) fn worded(n: &stellarr_client::chat_ops::agenda::Notification) -> (St
         );
     }
     match source.map(|s| (s.package_id.as_str(), s.module_id.as_str())) {
+        Some(("stellarr.mention", "reply")) => (
+            tr_fmt!(
+                "{module}: odpowiedź na Twoją wiadomość",
+                "{module} answered you",
+                "{module} hat Ihnen geantwortet"
+            ),
+            n.body.clone(),
+        ),
         Some(("stellarr.mention", _)) => (
             tr_fmt!(
                 "{module} oznacza Cię w wiadomości",
@@ -306,6 +315,12 @@ fn notices_are_worded_in_the_reader_language_and_capped() {
         Some(source("stellarr.mention", "message", "Ola")),
         Some(target("channel")),
     );
+    let answer = notice(
+        "ignored",
+        "42",
+        Some(source("stellarr.mention", "reply", "Helium")),
+        Some(target("channel")),
+    );
     let seat = notice(
         "Seat",
         "",
@@ -319,6 +334,7 @@ fn notices_are_worded_in_the_reader_language_and_capped() {
         worded(&mention),
         ("Ola mentioned you in a message".into(), "Hi @me".into())
     );
+    assert_eq!(worded(&answer), ("Helium answered you".into(), "42".into()));
     assert_eq!(worded(&seat).0, "You have a seat: Raid");
     assert_eq!(worded(&invite).1, "Ola invited you to join Gwiazdy.");
     sign_in(Locale::Pl);
