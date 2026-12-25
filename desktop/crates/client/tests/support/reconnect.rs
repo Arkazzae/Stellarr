@@ -601,3 +601,106 @@ fn a_private_file_being_saved_keeps_no_message_or_file_back() {
     live.server.accept_foreground("POST /api/uploads/images");
     drop(saved);
 }
+
+impl Live {
+    /// The rail as the client was told of it next, by the channels' ids.
+    fn told_rooms(&self) -> Vec<String> {
+        loop {
+            match self.next() {
+                Event::ChannelLayout { layout, .. } => {
+                    return layout.rooms.iter().map(|r| r.id.clone()).collect();
+                }
+                Event::Status(_) | Event::Snapshot { .. } => {}
+                other => panic!("{other:?} instead"),
+            }
+        }
+    }
+}
+
+/// Servers up to 0.7.0 say nothing of a channel that was made. The first word
+/// about it does.
+#[test]
+fn an_event_about_a_channel_nobody_told_of_brings_the_channel() {
+    let mut live = Live::new();
+    let written = |id: &str, room: &str, at: &str| {
+        let mut post = message(id);
+        post["channelId"] = json!(room);
+        post["author"]["id"] = json!("them");
+        post["createdAt"] = json!(at);
+        post
+    };
+    live.say(
+        "MessageCreated",
+        written("9", "news", "2025-01-01T10:00:01Z"),
+    );
+    // The server marks the channel at this first look, after the message.
+    let mut data = seen(&["general", OTHER, "news"]);
+    data["channelReads"] = json!({"news":"2025-01-01T10:00:02Z"});
+    live.answer(data);
+    assert_eq!(live.told_rooms(), ["v", "general", OTHER, "news"]);
+    let unread = |live: &Live| loop {
+        match live.next() {
+            Event::Unread(id, n) if n > 0 => return (id, n),
+            Event::Unread(..) | Event::Post(_) => {}
+            other => panic!("{other:?} instead"),
+        }
+    };
+    assert_eq!(unread(&live), ("news".into(), 1));
+
+    // One that is not the viewer's is asked about once.
+    for id in ["10", "11"] {
+        live.say(
+            "MessageCreated",
+            written(id, "elsewhere", "2025-01-01T10:00:03Z"),
+        );
+        if id == "10" {
+            live.answer(seen(&["general", OTHER, "news"]));
+            live.told_rooms();
+        }
+    }
+    live.say(
+        "MessageCreated",
+        written("12", "news", "2025-01-01T10:00:04Z"),
+    );
+    assert_eq!(unread(&live), ("news".into(), 2));
+}
+
+#[test]
+fn a_burst_of_changes_is_read_at_most_twice() {
+    let mut live = Live::new();
+    let change = json!({"serverId":"srv"});
+    live.say("ChannelAccessChanged", change.clone());
+    let asked = live.server.accept();
+    for _ in 0..5 {
+        live.say("ChannelAccessChanged", change.clone());
+    }
+    live.say("PresenceChanged", json!({"userId":"them","presence":"dnd"}));
+    std::thread::sleep(Duration::from_millis(200));
+    // What came since that question is read once more, and only once.
+    live.server.reply(
+        asked,
+        "GET /api/bootstrap",
+        seen(&["general", OTHER, "one"]),
+    );
+    assert_eq!(live.told_rooms().len(), 4);
+    live.answer(seen(&["general", OTHER, "one", "two"]));
+    assert_eq!(live.told_rooms().len(), 5);
+    loop {
+        match live.next() {
+            Event::Presence(id, _) => break assert_eq!(id, "them"),
+            Event::ChannelLayout { .. } => panic!("read again"),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_window_back_in_front_asks_what_was_never_told() {
+    let live = Live::new();
+    // Right after an answer there is nothing to ask.
+    assert!(live.client.command(Command::Badge));
+    std::thread::sleep(Duration::from_millis(5100));
+    assert!(live.client.command(Command::Badge));
+    live.answer(seen(&["general", OTHER, "made"]));
+    assert_eq!(live.told_rooms(), ["v", "general", OTHER, "made"]);
+}

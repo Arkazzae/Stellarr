@@ -78,6 +78,7 @@ pub struct Credentials {
 #[derive(Debug)]
 pub struct NavigationContext {
     pub server: ServerInfo,
+    pub members: Vec<Member>,
     pub permissions: Vec<String>,
     pub voice: std::collections::HashMap<String, Vec<voice::Member>>,
 }
@@ -96,7 +97,7 @@ pub struct Channel {
     pub name: String,
 }
 
-#[derive(Debug, Default, Clone, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
     #[serde(default)]

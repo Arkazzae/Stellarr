@@ -7,9 +7,9 @@ use tokio::{io::copy_bidirectional, net::TcpListener, sync::watch, task::JoinHan
 
 /// A way to the server that can be cut, so that things happen while the
 /// client is away.
-struct Line {
-    origin: String,
-    up: watch::Sender<bool>,
+pub(super) struct Line {
+    pub origin: String,
+    pub up: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
 impl Drop for Line {
@@ -18,7 +18,7 @@ impl Drop for Line {
     }
 }
 impl Line {
-    async fn to(server: &Server) -> Self {
+    pub async fn to(server: &Server) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let target = server.origin.strip_prefix("http://").unwrap().to_owned();
@@ -44,13 +44,14 @@ impl Line {
 }
 
 /// Another signed-in session, over plain HTTP.
-struct Person {
-    http: Http,
-    origin: String,
-    id: String,
+pub(super) struct Person {
+    pub http: Http,
+    pub cookie: header::HeaderValue,
+    pub origin: String,
+    pub id: String,
 }
 impl Person {
-    async fn register(server: &Server, name: &str, password: &str, key: (&str, &str)) -> Self {
+    pub async fn register(server: &Server, name: &str, password: &str, key: (&str, &str)) -> Self {
         let origin = server.origin.clone();
         let body = json!({"username":name.to_lowercase(),"displayName":name,"email":format!("{}@example.test",name.to_lowercase()),"password":password,key.0:key.1});
         let response = http(&origin, None)
@@ -72,7 +73,8 @@ impl Person {
             .unwrap();
         cookie.set_sensitive(true);
         let person = Self {
-            http: http(&origin, Some(cookie)),
+            http: http(&origin, Some(cookie.clone())),
+            cookie,
             origin,
             id: String::new(),
         };
@@ -83,7 +85,7 @@ impl Person {
         }
     }
     /// One request, on a server where one is named.
-    async fn call(&self, method: &str, path: &str, server: &str, body: Value) -> Value {
+    pub async fn call(&self, method: &str, path: &str, server: &str, body: Value) -> Value {
         let url = format!("{}{path}", self.origin);
         let mut request = self.http.request(method.parse().unwrap(), url);
         if !server.is_empty() {
@@ -96,12 +98,12 @@ impl Person {
         let text = response.text().await.unwrap();
         serde_json::from_str(&text).unwrap_or(Value::Null)
     }
-    async fn channel(&self, server: &str, name: &str) -> String {
+    pub async fn channel(&self, server: &str, name: &str) -> String {
         let body = json!({"name":name,"kind":"text"});
         let made = self.call("POST", "/api/admin/channels", server, body).await;
         made["id"].as_str().unwrap().into()
     }
-    async fn post(&self, server: &str, channel: &str, text: &str) -> Value {
+    pub async fn post(&self, server: &str, channel: &str, text: &str) -> Value {
         let body = json!({"content":text,"clientMessageId":new_message_id()});
         let path = format!("/api/channels/{channel}/messages");
         self.call("POST", &path, server, body).await
@@ -123,15 +125,15 @@ impl Person {
 }
 
 /// The host, who made everything, and the owner of the client under test.
-struct World {
-    server: Server,
-    password: String,
-    host: Person,
-    reader: Person,
-    home: String,
-    first: String,
+pub(super) struct World {
+    pub server: Server,
+    pub password: String,
+    pub host: Person,
+    pub reader: Person,
+    pub home: String,
+    pub first: String,
 }
-async fn world() -> World {
+pub(super) async fn world() -> World {
     let (server, code) = server();
     let password = format!("Qa7!{}", new_message_id());
     let host = Person::register(&server, "Host", &password, ("setupCode", &code)).await;

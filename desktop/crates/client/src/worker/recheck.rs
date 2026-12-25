@@ -6,11 +6,18 @@
 //! client counts as disconnected: the hub's events are left out and everything
 //! is read anew afterwards. What a change may have taken from the viewer is
 //! withheld meanwhile (`Chat::withhold`).
+//!
+//! Servers up to 0.7.0 say nothing of a channel or a section that was made,
+//! renamed or deleted. There the first event about a channel nobody told of
+//! asks again, and so does a window that comes back to the front.
 use super::*;
 use crate::{beside::Beside, chat_ops::admin::order::Layout, http::Bootstrap};
 
 /// Longest wait between two attempts, in seconds, as between connections.
 const LONGEST: u64 = 30;
+/// How long an answer is taken for what the server still says, where nothing
+/// told of a change.
+const FRESH: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(super) struct Recheck {
@@ -24,6 +31,14 @@ pub(super) struct Recheck {
     pub room: Option<String>,
     /// What is sure to be the viewer's still, once a change was heard of.
     pub sure: Option<Layout>,
+    /// When the server last said what the viewer sees.
+    answered: Option<Instant>,
+    /// Channels it was asked about, for being in no layout. One that stays
+    /// unknown is not the viewer's to see: it is not asked about again. Nor
+    /// is a private conversation, whose calls are told of like a channel's.
+    pub asked: HashSet<String>,
+    /// The event that made one known. It waits for the answer.
+    pub heard: Option<Update>,
 }
 
 impl Recheck {
@@ -73,6 +88,7 @@ impl Recheck {
     pub fn disconnected(&mut self) -> bool {
         self.read = None;
         self.at = None;
+        self.heard = None;
         if std::mem::take(&mut self.failed) {
             self.at = Some(Instant::now() + Duration::from_secs(self.delay));
             return true;
@@ -82,6 +98,20 @@ impl Recheck {
     }
     pub fn settled(&mut self) {
         self.delay = 0;
+        self.answered = Some(Instant::now());
+    }
+    /// Whether enough time went by since the last answer that something may
+    /// have changed unheard, and nothing asks yet.
+    pub fn stale(&self) -> bool {
+        !self.reading() && !self.waiting() && self.answered.is_none_or(|at| at.elapsed() >= FRESH)
+    }
+    /// Whether an event tells of a channel that `layout` lacks and that was
+    /// not asked about yet.
+    pub fn unknown(&mut self, layout: &Layout, name: &str, data: &Value) -> bool {
+        let Some(id) = navigation::seen_in(name, data) else {
+            return false;
+        };
+        layout.rooms.iter().all(|r| r.id != id) && self.asked.insert(id.into())
     }
 
     /// The hub told of a change that leaves only `sure` beyond doubt.
@@ -114,6 +144,50 @@ mod tests {
         let now = Instant::now();
         assert!(recheck.disconnected());
         (recheck.next().unwrap() - now).as_secs()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_is_believed_for_a_while() {
+        let mut recheck = Recheck::default();
+        assert!(recheck.stale());
+        recheck.settled();
+        assert!(!recheck.stale());
+        tokio::time::advance(FRESH).await;
+        assert!(recheck.stale());
+        recheck.lost();
+        recheck.disconnected();
+        assert!(!recheck.stale());
+    }
+
+    #[test]
+    fn a_channel_nobody_told_of_is_asked_about_once() {
+        let mut recheck = Recheck::default();
+        let layout = Layout {
+            rooms: vec![crate::chat_ops::admin::Room {
+                section_id: None,
+                id: "known".into(),
+                name: "known".into(),
+                topic: String::new(),
+                user_limit: 0,
+                kind: "text".into(),
+            }],
+            sections: vec![],
+        };
+        let mut unknown = |name: &str, data| recheck.unknown(&layout, name, &data);
+        let post = |id: &str| serde_json::json!({ "channelId": id });
+        assert!(!unknown("MessageCreated", post("known")));
+        assert!(!unknown("ChannelReadChanged", post("new")));
+        assert!(unknown("MessageCreated", post("new")));
+        assert!(!unknown("MessageCreated", post("new")));
+        // Everybody who leaves a private call is told of it like this.
+        let mut call = serde_json::json!({"channelId": "call", "participants": []});
+        assert!(!unknown("VoiceParticipantChanged", call.clone()));
+        call["participants"] = serde_json::json!([{}]);
+        assert!(unknown("VoiceParticipantChanged", call));
+        let mut run = serde_json::json!({"channelId": "voice", "activity": null});
+        assert!(!unknown("VoiceActivityChanged", run.clone()));
+        run["activity"] = serde_json::json!({});
+        assert!(unknown("VoiceActivityChanged", run));
     }
 
     #[test]

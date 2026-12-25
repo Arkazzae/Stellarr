@@ -10,6 +10,10 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 #[derive(Default)]
 struct Channel {
     through: Option<OffsetDateTime>,
+    /// The mark a channel came with that was learned of while connected. The
+    /// server sets one at the first look, which is later than the message
+    /// that may have made the channel known.
+    learned: Option<OffsetDateTime>,
     pending: HashMap<String, OffsetDateTime>,
     /// The journal position the count is complete to; none until the server
     /// has answered for the channel.
@@ -42,11 +46,46 @@ impl Marks {
         channel.pending.retain(|_, t| *t > at);
         Some(channel.pending.len() as u32)
     }
+    /// The mark of a channel just learned of.
+    pub fn learned(&mut self, room: &str, at: &str) {
+        self.read(room, at);
+        if let Some(channel) = self.rooms.get_mut(room) {
+            channel.learned = channel.through;
+        }
+    }
+    /// The mark a new look at the server gives. The one a channel came with
+    /// says no more the second time.
+    pub fn told(&mut self, room: &str, at: &str) -> Option<u32> {
+        let mark = OffsetDateTime::parse(at, &Rfc3339).ok()?;
+        if self
+            .rooms
+            .get(room)
+            .is_some_and(|c| c.learned == Some(mark))
+        {
+            return None;
+        }
+        self.read(room, at)
+    }
+    /// Counts a message as it is sent. One that a channel's first mark covers
+    /// was written before anybody here could read it, so the mark goes back
+    /// to where it started.
+    pub fn arrived(&mut self, room: &str, id: &str, author: &str, at: &str) -> Option<u32> {
+        if self.counts(author)
+            && let Ok(sent) = OffsetDateTime::parse(at, &Rfc3339)
+            && let Some(channel) = self.rooms.get_mut(room)
+            && channel.learned.is_some_and(|mark| sent <= mark)
+            && channel.through == channel.learned
+        {
+            channel.through = Some(sent - time::Duration::NANOSECOND);
+        }
+        self.message(room, id, author, at)
+    }
     /// Reads a channel through everything counted in it, and through `newest`
     /// where the reader has seen more: the web marks a channel at the moment
     /// it is left or marked, without waiting for the server's answer.
     pub fn clear(&mut self, room: &str, newest: Option<&str>) -> Option<u32> {
         let channel = self.rooms.entry(room.into()).or_default();
+        channel.learned = None;
         let had = !channel.pending.is_empty();
         let seen = channel.pending.drain().map(|(_, at)| at).max();
         let newest = newest.and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok());
@@ -124,11 +163,14 @@ impl Marks {
         };
         rows.get(rows.partition_point(read)).map(|m| m.id.as_str())
     }
+    fn counts(&self, author: &str) -> bool {
+        author != self.me && author != "system"
+    }
     pub fn loaded(&mut self, msg: &Message) -> Option<u32> {
         self.message(&msg.channel_id, &msg.id, &msg.author.id, &msg.created_at)
     }
     pub fn message(&mut self, room: &str, id: &str, author: &str, at: &str) -> Option<u32> {
-        if author == self.me || author == "system" {
+        if !self.counts(author) {
             return None;
         }
         let at = OffsetDateTime::parse(at, &Rfc3339).ok()?;
@@ -177,6 +219,38 @@ fn markers_advance_and_history_fills_gaps_without_replay() {
     assert_eq!(m.read("c", start), None);
     assert_eq!(m.loaded(&msg), None);
     assert_eq!(m.delete("c", "3"), Some(0));
+}
+
+#[test]
+fn what_made_a_channel_known_is_unread_there() {
+    let at = |s: u32| format!("2026-03-01T10:00:{s:02}Z");
+    let mut m = Marks::new("me", HashMap::new());
+    // The message was sent, the channel looked at, and then heard of.
+    m.learned("c", &at(10));
+    assert_eq!(m.arrived("c", "1", "them", &at(9)), Some(1));
+    assert_eq!(m.arrived("c", "1", "them", &at(9)), None);
+    assert_eq!(m.arrived("c", "2", "them", &at(10)), Some(2));
+    assert_eq!(m.arrived("c", "3", "them", &at(12)), Some(3));
+    // The next look gives the same mark, and nothing was read.
+    assert_eq!(m.told("c", &at(10)), None);
+    assert_eq!(m.count("c"), 3);
+    // Read elsewhere in the meantime.
+    assert_eq!(m.told("c", &at(11)), Some(1));
+    assert_eq!(m.arrived("c", "4", "them", &at(9)), None);
+
+    // The same mark heard of as a reading is one.
+    m.learned("d", &at(10));
+    assert_eq!(m.arrived("d", "1", "them", &at(9)), Some(1));
+    assert_eq!(m.read("d", &at(10)), Some(0));
+    // Left, it is read through what was counted.
+    m.learned("e", &at(10));
+    assert_eq!(m.arrived("e", "1", "them", &at(9)), Some(1));
+    assert_eq!(m.clear("e", None), Some(0));
+    assert_eq!(m.told("e", &at(10)), Some(0));
+    // The reader's own message moves nothing, and history counts from the mark.
+    m.learned("f", &at(10));
+    assert_eq!(m.arrived("f", "1", "me", &at(9)), None);
+    assert_eq!(m.message("f", "2", "them", &at(9)), None);
 }
 
 #[test]
