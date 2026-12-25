@@ -75,6 +75,25 @@ fn bot(id: &str, invoker: Option<&str>) -> Wire {
     m
 }
 
+/// The line over a bot's reply names the command it answers. A message of the
+/// bot's own right after it answers none, so it gets a head of its own.
+#[test]
+fn what_a_bot_says_next_does_not_stand_under_its_reply() {
+    let mut c = scene(1280, 800);
+    let mut own = bot("b", None);
+    own.integration.as_mut().unwrap().command = None;
+    let rows = [
+        bot("a", Some("Ola K.")),
+        own,
+        bot("c", Some("Ola K.")),
+        wire("d", "emil", "Dzięki"),
+        wire("e", "emil", "Do jutra"),
+    ];
+    sync(&mut c, &rows);
+    let grouped: Vec<_> = (c.rooms[0].messages.iter()).map(|m| m.grouped).collect();
+    assert_eq!(grouped, [false, false, false, false, true]);
+}
+
 /// Every word the tree reads beside the controls, in its order.
 fn read(c: &ChatScene) -> Vec<String> {
     crate::accessibility::Snapshot::new(1., None, Some(c))
