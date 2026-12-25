@@ -259,6 +259,8 @@ Known differences:
 
 HTML and JavaScript activities run in the Chromium-based engine that every package carries, on Windows, macOS and Linux, under the web frame's `sandbox` and `allow`, painted at the display's pixels, up to 2048 a side and 2048 × 1536 in all, which two pages share. Your own activity and the call's run side by side, each page in a helper process of its own.
 
+An activity that declares `input.keyboardLock` has every key in full screen, Esc included; holding Esc for a second and a half leaves, and the app's own line says so where a browser shows its bubble.
+
 Known differences:
 
 - Quizzes run in the app itself, without the engine.
@@ -269,6 +271,8 @@ Known differences:
 - Such an activity starts no service worker, cannot lead its frame to another address, and needs a certificate that browsers accept for its address, also when you accepted the server's own by hand.
 - The preview for authors of activities runs in the web's development server, not in the app.
 - Pages do not play H.264 or AAC.
+- On Linux a page gets no WebGPU.
+- `session.shell.keyboard.hold()` changes nothing in the app, which has no browser shortcuts.
 - In a page a list stops when the finger lifts; a browser lets it run on.
 - A finger held on a page's text selects the word, without the browser's handles to move the ends.
 - A page hears that you paste, not the key pressed for it. On Linux it gets the clipboard's text alone, not its picture, files or formatting.
