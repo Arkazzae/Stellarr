@@ -131,14 +131,19 @@ fn connections(origin: &str) -> ResultWire<Client> {
     headers.insert(header::ORIGIN, origin.parse().map_err(|_| BAD_ORIGIN)?);
     headers.insert("x-stellarr-client", KIND.parse().unwrap());
     headers.insert("x-stellarr-client-version", VERSION.parse().unwrap());
-    Client::builder()
+    let mut client = Client::builder()
         .use_preconfigured_tls(crate::trust::instance(origin)?)
         .redirect(reqwest::redirect::Policy::none())
         .default_headers(headers)
         .user_agent(agent())
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| NETWORK)
+        .timeout(Duration::from_secs(15));
+    // Without TLS only this machine is asked, see [origin]. A proxy from the
+    // environment would get the password and the session in the clear, so as
+    // in a browser it is not used for this machine.
+    if origin.starts_with("http://") {
+        client = client.no_proxy();
+    }
+    client.build().map_err(|_| NETWORK)
 }
 
 impl Api {
@@ -613,5 +618,45 @@ mod tests {
         ] {
             assert!(origin(value).is_err());
         }
+    }
+
+    /// Runs the ignored test below with a proxy in its environment, where a
+    /// client looks for one as it is made.
+    #[test]
+    fn no_proxy_hears_what_is_said_to_this_machine() {
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let address = format!("http://{}", proxy.local_addr().unwrap());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["http::tests::this_machine_answers", "--exact", "--ignored"]);
+        for name in ["NO_PROXY", "no_proxy", "REQUEST_METHOD"] {
+            child.env_remove(name);
+        }
+        for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+            child.env(name, &address);
+        }
+        let ran = child.output().unwrap();
+        assert!(proxy.accept().is_err(), "the proxy was asked");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+    }
+    #[tokio::test]
+    #[ignore = "needs a proxy in its environment, see above"]
+    async fn this_machine_answers() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", server.local_addr().unwrap());
+        let answer = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut asked = [0; 1024];
+            assert!(stream.read(&mut asked).await.unwrap() > 0);
+            let ok = b"HTTP/1.1 204 No Content\r\n\r\n";
+            stream.write_all(ok).await.unwrap();
+        });
+        let request = connections(&origin).unwrap().get(&origin);
+        let request = request.timeout(Duration::from_secs(5));
+        checked(request).await.unwrap();
+        answer.await.unwrap();
     }
 }
