@@ -356,7 +356,7 @@ npx stellarr pack --dir dist --out release
 
 ## Bots
 
-The package also has `@stellarr/sdk/bots`, for **bot workers**: programs that run outside Stellarr, connect to an instance, and answer slash commands or post messages of their own in the channels a server owner chose. It needs Node.js `22+`.
+The package also has `@stellarr/sdk/bots`, for **bot workers**: programs that run outside Stellarr, connect to an instance, and answer slash commands, answer members who write to them, or post messages of their own in the channels a server owner chose. It needs Node.js `22+`.
 
 ```js
 import { connectBot, decline } from "@stellarr/sdk/bots";
@@ -368,7 +368,18 @@ const bot = await connectBot({
 });
 ```
 
-`rollDice` is your own function that returns text, or nothing for an expression it cannot read. A bot with the permission `messages.send` posts with `await bot.send({ channelId, text, key })` (from `0.6.4` on). Describe the bot in a `stellarr.bot.json` manifest and check it with `npx stellarr bot validate stellarr.bot.json`. The full guide, with a complete Dice worker, is [Writing a bot](../docs/sdk/bots.md); the instance owner's side is [Bots](../docs/admin/bots.md), and the protocol is the [bot contract](BOT-CONTRACT.md).
+`rollDice` is your own function that returns text, or nothing for an expression it cannot read. A bot with the permission `messages.send` posts with `await bot.send({ channelId, text, key })` (from `0.6.4` on).
+
+With `mentions.respond` and `history.read` a bot answers whoever writes `@` and its `id` or replies to it, and reads the messages and files before that one while it does (from `0.7.0` on, with an instance of version `0.8.1` or later):
+
+```js
+onCall: async call => {
+  const { messages } = await call.history({ limit: 40 });
+  return `${messages.at(-1).author.name}, I have read ${messages.length} messages.`;
+}
+```
+
+It hears nothing else that is said there. Describe the bot in a `stellarr.bot.json` manifest and check it with `npx stellarr bot validate stellarr.bot.json`. The full guide, with complete bots, is [Writing a bot](../docs/sdk/bots.md); the instance owner's side is [Bots](../docs/admin/bots.md), and the protocol is the [bot contract](BOT-CONTRACT.md).
 
 ---
 

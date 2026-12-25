@@ -1,15 +1,19 @@
 // @stellarr/sdk/bots/testing: an instance for the tests of a bot, in the test's own process and without a network.
 // It speaks the gateway's protocol (section 5 of sdk/BOT-CONTRACT.md) on a loopback port and keeps the rules a
-// bot's code can meet. It has one server with one installation, and no members, database or Cockpit.
+// bot's code can meet. It has one server with one installation and one channel to talk in, and no database or Cockpit.
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { checkBotManifest } from "../dev/bot-manifest.js";
+import { checkBotManifest, historyPermission, mentionPermission } from "../dev/bot-manifest.js";
 import { gatewayPath, subprotocol } from "./address.js";
 import { sendFeature } from "./outbox.js";
+import { conversationFeature } from "./reading.js";
+import { answerFits, Chat, names } from "./testing-chat.js";
 import { accept, offered } from "./testing-socket.js";
 import { messageUnits, trimmed } from "./text.js";
 
 const invocationMs = 15000;
+const conversationMs = 300000; // for a message that calls the bot, and for a command of a bot that reads
+const maxFrameBytes = 640 * 1024;
 const pingIntervalMs = 20000;
 const fits = {
   string: value => typeof value === "string" && trimmed(value) !== "",
@@ -39,6 +43,9 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
   const [installationId, serverId] = [randomUUID(), randomUUID()];
   const posts = manifest.permissions.includes(sendFeature);
   let channelIds = posts ? Array.from({ length: channels }, () => randomUUID()) : [];
+  const room = channelIds[0] ?? randomUUID(); // where commands are used and people talk
+  const reads = manifest.permissions.includes(historyPermission);
+  const chat = new Chat({ slug: manifest.id, name: manifest.name, reads });
   const messages = [];
   const stored = new Map(); // channel and key -> message
   const refusals = [];
@@ -64,6 +71,7 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
     if (!stored.has(place)) {
       stored.set(place, Object.freeze({ messageId: randomUUID(), installationId, channelId, key, text }));
       messages.push(stored.get(place));
+      if (channelId === room) chat.add(chat.self, text);
     }
     const message = stored.get(place);
     return message.text === text ? { type: "message.result", installationId, channelId, key, messageId: message.messageId } : refuse("conflict");
@@ -77,16 +85,51 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
       case "interaction.decline": {
         const { interactionId } = frame;
         const answer = invocations.get(interactionId);
-        connection.send(answer ? { type: "interaction.result", interactionId } : { type: "interaction.error", interactionId, code: "unknown_interaction" });
+        const text = frame.type === "interaction.reply" ? trimmed(frame.text) : undefined;
+        const refuse = code => connection.send({ type: "interaction.error", interactionId, code });
+        if (!answer) { refuse("unknown_interaction"); break; }
+        if (text !== undefined && !answer.fits(text)) { refuse("invalid_reply"); break; }
         invocations.delete(interactionId);
-        answer?.(frame.type === "interaction.reply" ? { text: trimmed(frame.text) } : { declined: true, ...(frame.reason === undefined ? {} : { reason: frame.reason }) });
+        chat.end(interactionId);
+        const messageId = text === undefined ? undefined : chat.add(chat.self, text, { replyTo: answer.source }).id;
+        connection.send({ type: "interaction.result", interactionId, messageId });
+        answer.settle(text === undefined ? { declined: true, ...(frame.reason === undefined ? {} : { reason: frame.reason }) } : { text, messageId });
         break;
       }
       default: connection.close(1002, "unknown frame type");
     }
   }
 
-  const server = createServer((_, response) => { response.writeHead(400); response.end("Not a WebSocket upgrade"); });
+  /** Asks the bot, and resolves with what `settle` is given. `source` is the message that called it. */
+  function ask(frame, what, { ms, fits, source }) {
+    const interactionId = randomUUID();
+    chat.begin(interactionId, source);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        invocations.delete(interactionId);
+        chat.end(interactionId);
+        reject(new Error(`${what} was not answered within ${ms / 1000} s.`));
+      }, ms);
+      invocations.set(interactionId, { fits, source, settle: answer => { clearTimeout(timer); resolve(answer); } });
+      say({
+        ...frame, interactionId, installationId, serverId, channelId: room, manifestVersion: manifest.version,
+        expiresAt: new Date(Date.now() + ms).toISOString(), ttlMs: ms
+      });
+    });
+  }
+
+  function answerRead(request, response) {
+    const [status, answer] = request.headers.authorization === `Bearer ${token}` ? chat.read(new URL(request.url, "http://localhost")) : [401];
+    const file = answer?.file;
+    response.writeHead(status, { "Cache-Control": "no-store", "Content-Type": file ? file.shown.type : status === 200 ? "application/json" : "application/problem+json" });
+    response.end(file ? file.bytes : JSON.stringify(typeof answer === "string" ? { status, code: answer } : answer ?? { status }));
+  }
+
+  const server = createServer((request, response) => {
+    if (request.url.startsWith("/api/bot/")) { answerRead(request, response); return; }
+    response.writeHead(400);
+    response.end("Not a WebSocket upgrade");
+  });
   server.on("connection", socket => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
   server.on("upgrade", (request, socket) => {
     socket.on("error", () => {});
@@ -98,8 +141,8 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
     connection.listen(frame => receive(connection, frame));
     socket.on("close", () => { if (live === connection) live = null; });
     say({
-      type: "ready", instanceId: randomUUID(), appId: randomUUID(), serverTime: new Date().toISOString(), pingIntervalMs, maxFrameBytes: 32768,
-      revisionGraceDays: 30, revisions: { current: manifest.version, pinned: [manifest.version] }, features: [sendFeature]
+      type: "ready", instanceId: randomUUID(), appId: randomUUID(), serverTime: new Date().toISOString(), pingIntervalMs, maxFrameBytes,
+      revisionGraceDays: 30, revisions: { current: manifest.version, pinned: [manifest.version] }, features: [sendFeature, conversationFeature]
     });
     say(destinations());
     for (const worker of arrived.splice(0)) worker();
@@ -126,17 +169,25 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
       if (!command) throw new Error(`invoke: the manifest declares no command "${name}".`);
       const passed = argumentsOf(command, args);
       await worker();
-      const interactionId = randomUUID();
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          invocations.delete(interactionId);
-          reject(new Error(`invoke: /${name} was not answered within ${invocationMs / 1000} s.`));
-        }, invocationMs);
-        invocations.set(interactionId, answer => { clearTimeout(timer); resolve(answer); });
-        say({
-          type: "command.invoke", interactionId, installationId, serverId, channelId: channelIds[0] ?? randomUUID(), actorId: randomUUID(),
-          manifestVersion: manifest.version, name, args: passed, expiresAt: new Date(Date.now() + invocationMs).toISOString(), ttlMs: invocationMs
-        });
+      const { messageId, ...answer } = await ask({ type: "command.invoke", actorId: randomUUID(), name, args: passed }, `invoke: /${name}`, {
+        ms: reads ? conversationMs : invocationMs, fits: text => text.length >= 1 && text.length <= messageUnits
+      });
+      return answer;
+    },
+
+    get transcript() {
+      return chat.messages.map(({ shown: { id, author, text, replyTo } }) => Object.freeze({ messageId: id, author: author.name, text, replyTo }));
+    },
+
+    async say({ text = "", author = "Ada", attachments, replyTo } = {}) {
+      if (typeof text !== "string" || (trimmed(text) === "" && !attachments?.length)) throw new Error("say: a message has a `text` or `attachments`.");
+      const said = chat.add(chat.member(author), trimmed(text), { attachments, replyTo });
+      const mentioned = names(said.text, manifest.id);
+      const replied = said.replyTo !== null && chat.find(said.replyTo).shown.author === chat.self;
+      if (!manifest.permissions.includes(mentionPermission) || !(mentioned || replied)) return null;
+      await worker();
+      return ask({ type: "message.invoke", actorId: said.author.id, messageId: said.id, trigger: mentioned ? "mention" : "reply" }, "say: the message", {
+        ms: conversationMs, fits: answerFits, source: said.id
       });
     },
 
