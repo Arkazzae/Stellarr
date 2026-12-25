@@ -207,6 +207,11 @@ jobs:
         with:
           node-version: 22
       - run: npm run test:sdk
+      # The web client's own type check reads the types for activities. Nothing
+      # else reads the ones for bots, which are published as they are written.
+      - run: >-
+          npx --yes --package typescript@6.0.3 tsc --noEmit --strict --target es2022
+          --module nodenext --moduleResolution nodenext sdk/bots/index.d.ts sdk/bots/testing.d.ts
 
   # The API and the operator's tool, one Cargo workspace. --locked fails when
   # Cargo.lock no longer matches the manifests, as the image build would.
