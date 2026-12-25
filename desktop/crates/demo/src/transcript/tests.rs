@@ -1896,3 +1896,131 @@ fn a_long_list_goes_on_to_the_last_device_pixel() {
         assert_eq!(ink(&s, around).0, round(block + 11. * px), "at {scale}");
     }
 }
+
+/// The channel's list comes with these bots: a name, an id and whether it
+/// answers its name.
+fn answering(c: &mut ChatScene, bots: &[(&str, &str, bool)]) {
+    let bot = |(name, slug, mentions): &(&str, &str, bool)| {
+        serde_json::json!({"installationId": slug, "name": name, "slug": slug,
+            "authorId": format!("a-{slug}"), "mentions": mentions, "readsHistory": false, "online": true})
+    };
+    let bots: Vec<_> = bots.iter().map(bot).collect();
+    let offer = serde_json::json!({"commands": [], "bots": bots});
+    let token = c.next_offer();
+    c.receive_offer(token, Some(serde_json::from_value(offer).unwrap()));
+}
+#[test]
+fn a_bots_name_in_a_message_opens_its_card() {
+    use crate::inline::stops::Stop;
+    let mut c = scene(1280, 800);
+    let member = |name: &str| stellarr_client::Member {
+        id: name.into(),
+        username: name.into(),
+        display_name: name.into(),
+        ..Default::default()
+    };
+    let people = [member("ada"), member("emil")];
+    c.roster_members(&people);
+    c.mention_members(&people);
+    let mut posted = bot("d", None);
+    posted.content = "@helium odpowiada".into();
+    let rows = [
+        wire("a", "emil", "Zapytaj @Helium."),
+        wire("b", "emil", "@emil @cicho @helium.x a@helium"),
+        wire("c", "emil", "@emil. i @helium"),
+        posted,
+    ];
+    sync(&mut c, &rows);
+    let stops = |c: &ChatScene| -> Vec<Control> {
+        let all = crate::accessibility::reading_order(c).into_iter();
+        all.filter(|c| matches!(c, Words(_, Stop::Bot(..))))
+            .collect()
+    };
+    assert!(stops(&c).is_empty(), "an older server lists no bots");
+    // The account has the name, and a bot that answers commands alone none.
+    let bots = [
+        ("Helium", "helium", true),
+        ("Emil", "emil", true),
+        ("Cicho", "cicho", false),
+    ];
+    answering(&mut c, &bots);
+    let [first @ Words(0, _), Words(2, _)] = stops(&c)[..] else {
+        panic!("{:?}", stops(&c))
+    };
+    let card = |c: &mut ChatScene| match c.take_action() {
+        Some(Action::Chat(_, Op::BotCard(author))) => Some(author),
+        _ => None,
+    };
+    // The keyboard gets there and a reader hears where it leads.
+    c.take_action();
+    c.focus.focused = Some(first);
+    let name = "Otwórz kartę bota Helium".to_owned();
+    assert_eq!(word_nodes(&c)[0], (accesskit::Role::Button, name, true));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(card(&mut c).as_deref(), Some("a-helium"));
+    assert!(c.shell.card.is_some());
+    c.event(Event::Key(Key::Escape), 0);
+    // A press on it does the same.
+    let mut all = vec![];
+    c.entry_stops(&mut all);
+    let (_, at) = all.into_iter().find(|(c, _)| *c == first).unwrap();
+    c.event(Event::Move(at.x + 4, at.y + 4), 0);
+    assert_eq!(c.cursor(), Cursor::Pointer);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    assert_eq!(card(&mut c).as_deref(), Some("a-helium"));
+    c.event(Event::Key(Key::Escape), 0);
+    // Without its permission the name is a word again.
+    answering(&mut c, &[("Helium", "helium", false)]);
+    assert!(stops(&c).is_empty());
+}
+/// The answer to a message that called a bot is a reply of its own: labelled,
+/// under no command, and whoever called may take it away.
+#[test]
+fn an_answer_to_a_call_is_a_reply_that_its_caller_may_delete() {
+    let answer = |id: &str, who: &str| {
+        let mut m = bot(id, Some(who));
+        m.integration.as_mut().unwrap().command = None;
+        m.reply_to = Some(stellarr_client::Quote {
+            id: "q".into(),
+            author_name: who.into(),
+            preview: "@helium co dziś?".into(),
+        });
+        m
+    };
+    let mut c = scene(1280, 800);
+    sync(
+        &mut c,
+        &[
+            wire("q", ME, "@helium co dziś?"),
+            answer("a", ME),
+            answer("b", "emil"),
+        ],
+    );
+    let words = read(&c);
+    assert!(!words.iter().any(|w| w.starts_with("Komenda")), "{words:?}");
+    assert!(
+        words.iter().any(|w| w.contains("nocny-bot, Bot, ")),
+        "{words:?}"
+    );
+    let quotes: Vec<_> = (c.rooms[0].messages.iter())
+        .map(|m| m.reply.is_some())
+        .collect();
+    assert_eq!(quotes, [false, true, true]);
+    let deletes = [1, 2].map(|i| tools(&c, i).contains(&Delete(i)));
+    assert_eq!(deletes, [true, false]);
+}
+#[test]
+fn a_long_message_of_a_bot_folds_as_a_members_does() {
+    let long = "Wers nocnej piosenki\n".repeat(120);
+    let mut said = bot("a", None);
+    said.integration.as_mut().unwrap().command = None;
+    said.content = long.clone();
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[said, wire("b", "emil", &long)]);
+    let folds: Vec<_> = (0..2).map(|i| c.row_words(i).len()).collect();
+    assert_eq!(folds[0], folds[1]);
+    assert!(folds[0] > 0);
+    let tall = |i| c.rooms[0].timeline.tall(i).rounded();
+    assert!(tall(0) < 400, "{}", tall(0));
+}

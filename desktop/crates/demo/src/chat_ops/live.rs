@@ -337,3 +337,48 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     assert_eq!(c.tools.edit.body, "draft");
     assert_eq!(c.inbox_unread, 0);
 }
+
+/// The bots are read once when a channel opens, whatever is typed there, and
+/// again when the hub says that they changed. An answer that does not come
+/// leaves those that are known.
+#[test]
+fn the_bots_of_a_channel_are_read_as_it_opens() {
+    use stellarr_client::chat_ops::admin::Offer;
+    let rooms = vec!["one".into(), "two".into()];
+    let mut c = ChatScene::connected(980, 700, "server".into(), "me".into(), rooms);
+    let ids = ["c1".to_string(), "c2".to_string()];
+    let asked = |c: &mut ChatScene| {
+        let reads = c.reads("me", "server", &ids, false).into_iter();
+        let mut bots = reads.filter(|read| matches!(read.target, Target::Suggestions(_)));
+        let read = bots.next();
+        assert!(bots.next().is_none(), "once is enough");
+        c.refresh_sent(c.pending_changes, false);
+        read
+    };
+    let offer: Offer = serde_json::from_value(serde_json::json!({"commands": [], "bots": [
+        {"installationId": "i", "name": "Helium", "slug": "helium", "authorId": "a",
+         "mentions": true, "readsHistory": false, "online": true}]}))
+    .unwrap();
+    let answer = || Ok(Page::Admin(Panel::Commands(offer.clone())));
+    let first = asked(&mut c).expect("the open channel's");
+    assert_eq!(first.channel, "c1");
+    c.refreshed(&ids, first.clone(), answer());
+    assert_eq!(c.callable.0.len(), 1);
+    assert!(asked(&mut c).is_none());
+    c.refreshed(&ids, first.clone(), Err("offline"));
+    assert_eq!(c.callable.0.len(), 1);
+    c.invalidate(Changes {
+        commands: true,
+        ..Default::default()
+    });
+    assert!(asked(&mut c).is_some());
+    // Another channel has bots of its own.
+    c.active = 1;
+    let second = asked(&mut c).expect("the other channel's");
+    assert_eq!(second.channel, "c2");
+    assert!(c.callable.0.is_empty());
+    c.refreshed(&ids, first, answer());
+    assert!(c.callable.0.is_empty(), "an answer for the channel left");
+    c.refreshed(&ids, second, answer());
+    assert_eq!(c.callable.0.len(), 1);
+}

@@ -169,7 +169,7 @@ fn a_bot_that_posts_on_its_own_says_so_and_has_channels_for_that() {
     let text = shown(&s);
     assert!(text.contains(web!("srv.bots.review.posts")));
     assert!(text.contains(web!("srv.bots.messageChannels")));
-    assert!(!text.contains(web!("srv.bots.channels")));
+    assert!(!text.contains(heading(Use::Answer)));
     assert!(!text.contains(web!("srv.bots.review.sendsTitle")));
     press(&mut s, |a| *a == Act::BotInstall);
     assert!(s.take_action().is_none(), "no channel is chosen yet");
@@ -242,19 +242,20 @@ fn a_bot_that_does_both_says_how_many_channels_it_gets_for_each() {
             _ => None,
         })
         .collect();
-    assert!(lists.contains(&web!("srv.bots.channels").to_owned()));
+    assert!(lists.contains(&heading(Use::Answer).to_owned()));
     assert!(lists.contains(&web!("srv.bots.messageChannels").to_owned()));
 }
 
 #[test]
 fn a_permission_that_came_or_went_is_worded() {
     let said = |what: &str, permission: Option<&str>| {
-        difference(&Difference {
+        let change = Difference {
             what: what.into(),
             command: None,
             option: None,
             permission: permission.map(Into::into),
-        })
+        };
+        difference(&change, "kostka")
     };
     let (added, removed) = ("permission.added", "permission.removed");
     for (what, permission, words) in [
@@ -282,6 +283,17 @@ fn a_permission_that_came_or_went_is_worded() {
             added,
             Some("voice.join"),
             web!("srv.bots.change.permissionAdded"),
+        ),
+        (
+            added,
+            Some("mentions.respond"),
+            "Nowe uprawnienie: Odpowiadać, gdy ktoś napisze @kostka albo odpowie na jego wiadomość",
+        ),
+        (
+            removed,
+            Some("history.read"),
+            "Rezygnuje z uprawnienia: Czytać ostatnie wiadomości z kanału, gdy ktoś go tam zawoła, \
+             razem z imionami, godzinami i załącznikami",
         ),
         (added, None, web!("srv.bots.change.permissionAdded")),
         (removed, None, web!("srv.bots.change.permissionRemoved")),
@@ -339,4 +351,85 @@ fn a_channel_to_tick_is_a_label_as_in_the_browser() {
     press(&mut s, |a| *a == Act::BotRoom(Use::Answer, "c".into()));
     assert_eq!(s.sheet.bots.rooms, [(Use::Answer, "c".into())]);
     assert_eq!(s.server_sheet_cursor(), Cursor::Default);
+}
+
+/// A bot that members only talk to has no commands. Its owner reads what it
+/// asks for before it is installed and what it may do after, and chooses the
+/// channels where it can be called.
+#[test]
+fn a_bot_without_commands_is_installed_and_managed() {
+    let listed = |installed: bool, permissions: &[&str]| {
+        let ResultView::Admin(Panel::Bots(list)) = catalogue(installed, false) else {
+            unreachable!()
+        };
+        let mut list = Arc::into_inner(list).unwrap();
+        let kostka = &mut list.bots[0];
+        kostka.app.commands.clear();
+        kostka.app.permissions = permissions.iter().map(|p| (*p).into()).collect();
+        if let Some(held) = &mut kostka.installation {
+            held.permissions = kostka.app.permissions.clone();
+        }
+        Arc::new(list)
+    };
+    let both = ["mentions.respond", "history.read"];
+    let mentions = "Odpowiadać, gdy ktoś napisze @kostka albo odpowie na jego wiadomość";
+    let history = "Czytać ostatnie wiadomości z kanału, gdy ktoś go tam zawoła, razem z imionami, \
+                   godzinami i załącznikami";
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    click(&mut s, Hit::Nav(Pane::Bots));
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    let answers = ResultView::Admin(Panel::Bots(listed(false, &both[..1])));
+    s.chat_result(0, answers);
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    let text = shown(&s);
+    assert!(text.contains(mentions) && !text.contains(history));
+    assert!(text.contains("Nie otrzymuje żadnej innej wiadomości z kanału."));
+    // Nothing is said of commands, for it has none.
+    assert!(!text.contains(web!("srv.bots.review.sendsTitle")));
+
+    press(&mut s, |a| *a == Act::BotBack);
+    s.sheet.bots.list = Some(listed(false, &both));
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    let text = shown(&s);
+    assert!(text.contains(mentions) && text.contains(history));
+    assert!(text.contains("Ola otrzymuje też ostatnie wiadomości"));
+    assert!(text.contains("Kanały, na których można go zawołać"));
+    press(&mut s, |a| *a == Act::BotRoom(Use::Answer, "c1".into()));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply { change: bots::ChangeSet::Install(chosen), .. })
+            if chosen == [(Use::Answer, vec!["c1".to_owned()])]
+    ));
+    let after = ResultView::Admin(Panel::Bots(listed(true, &both)));
+    s.chat_result(0, after);
+
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    let text = shown(&s);
+    assert!(text.contains("Ten bot może:") && text.contains(mentions) && text.contains(history));
+    press(&mut s, |a| *a == Act::BotRoom(Use::Answer, "c1".into()));
+    press(&mut s, |a| *a == Act::BotChannels(Use::Answer));
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply { change: bots::ChangeSet::Channels(Use::Answer, rooms), .. })
+            if rooms.is_empty()
+    ));
+}
+/// What is said of a command's sender has to stay true for a bot that also
+/// reads the channel.
+#[test]
+fn a_command_of_a_bot_that_reads_the_channel_does_not_say_that_it_does_not() {
+    let ResultView::Admin(Panel::Bots(list)) = catalogue(false, false) else {
+        unreachable!()
+    };
+    let mut list = Arc::into_inner(list).unwrap();
+    let mut said = |permissions: &[&str]| {
+        list.bots[0].app.permissions = permissions.iter().map(|p| (*p).into()).collect();
+        let mut s = opened(1280, 800, ADMIN, "owner", Pane::Bots);
+        s.sheet.bots.list = Some(Arc::new(list.clone()));
+        press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+        shown(&s).contains(web!("srv.bots.review.sendsNot"))
+    };
+    assert!(said(&["commands.respond"]));
+    assert!(!said(&["commands.respond", "history.read"]));
 }

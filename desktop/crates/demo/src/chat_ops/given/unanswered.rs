@@ -205,3 +205,180 @@ fn called(row: &Row, reply: bool) -> Option<String> {
     let first = named.next()?;
     named.all(|name| name == first).then(|| first.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Message;
+    use serde_json::json;
+    use std::sync::Arc;
+    use stellarr_client::chat_ops::admin::commands::Called;
+    use stellarr_client::chat_ops::integration::{Integration, Marker};
+    use stellarr_client::live::Heard;
+
+    /// The reader's messages, which call bots, and one of a bot's.
+    fn sync(c: &mut ChatScene, rows: &[(&str, &str, &str)]) {
+        let rows = rows.iter().map(|&(id, author, content)| {
+            let mut m = stellarr_client::Message {
+                id: id.into(),
+                channel_id: "c".into(),
+                content: content.into(),
+                created_at: "2026-12-19T17:40:00Z".into(),
+                ..Default::default()
+            };
+            m.author.id = author.into();
+            m.author.display_name = author.into();
+            let bot = Marker {
+                kind: Integration::Bot,
+                invoker: None,
+                command: None,
+            };
+            m.integration = author.starts_with("a-").then_some(bot);
+            m.reply_to = content.starts_with('>').then(|| stellarr_client::Quote {
+                id: "q".into(),
+                author_name: "Kostka".into(),
+                preview: "Sześć".into(),
+            });
+            Arc::new(m)
+        });
+        let rows: Vec<_> = rows.collect();
+        c.snapshot(
+            0,
+            rows.iter().map(|m| Message {
+                raw: Some(m),
+                id: &m.id,
+                name: &m.author.display_name,
+                author_id: &m.author.id,
+                created_at: &m.created_at,
+                own: m.author.id == "me",
+                edited: false,
+                likes: 0,
+                liked: false,
+                reply: m.reply_to.as_ref().map(|q| q.preview.as_str()),
+                content: &m.content,
+            }),
+            false,
+        );
+    }
+    fn scene() -> ChatScene {
+        let mut c = ChatScene::connected(980, 700, "s".into(), "me".into(), vec!["room".into()]);
+        c.me_id("me".into());
+        let bot = |name: &str, slug: &str| {
+            json!({"installationId": slug, "name": name, "slug": slug, "authorId": format!("a-{slug}"),
+                "mentions": true, "readsHistory": false, "online": true})
+        };
+        let offer =
+            json!({"commands": [], "bots": [bot("Helium", "helium"), bot("Kostka", "kostka")]});
+        let token = c.next_offer();
+        c.receive_offer(token, Some(serde_json::from_value(offer).unwrap()));
+        c
+    }
+    const ROWS: [(&str, &str, &str); 3] = [
+        ("m1", "me", "@helium co dziś?"),
+        ("m2", "me", "> a teraz?"),
+        ("m3", "me", "@helium i @kostka"),
+    ];
+    /// What the hub says to whoever called with `message`.
+    fn end(c: &mut ChatScene, id: &str, message: &str, why: Why, bot: Option<&str>) {
+        let bot = bot.map(|name| Called {
+            name: name.into(),
+            author_id: format!("a-{}", name.to_lowercase()),
+        });
+        c.hear(Heard::Unanswered(Unanswered {
+            id: id.into(),
+            message: message.into(),
+            reply: message == "m2",
+            bot,
+            why,
+        }));
+    }
+    /// The notices as a reader hears them, and where each has its cross.
+    fn notes(c: &ChatScene) -> Vec<String> {
+        let tree = Snapshot::new(1., None, Some(c));
+        let notes = (tree.items.iter()).filter(|i| i.node.role() == Role::Note);
+        let label = |i: &crate::accessibility::Item| i.node.label().unwrap().to_owned();
+        let own = format!("\n{}", web!("integration.command.private"));
+        notes.map(|i| label(i).replace(&own, "")).collect()
+    }
+
+    #[test]
+    fn a_call_without_an_answer_says_so_under_the_message() {
+        let mut c = scene();
+        sync(&mut c, &ROWS);
+        let tall = |c: &ChatScene, i: usize| c.room().timeline.tall(i).rounded();
+        let before = [tall(&c, 0), tall(&c, 1)];
+        end(&mut c, "i1", "m1", Why::Unavailable, None);
+        end(&mut c, "i2", "m2", Why::Timeout, None);
+        assert_eq!(
+            notes(&c),
+            [
+                "Helium jest teraz niedostępny.",
+                "Kostka nie odpowiedział na czas."
+            ]
+        );
+        assert!(tall(&c, 0) > before[0] && tall(&c, 1) > before[1]);
+        // The same end twice is one notice, and messages that come leave it.
+        end(&mut c, "i1", "m1", Why::Unavailable, None);
+        sync(&mut c, &[ROWS[0], ROWS[1], ROWS[2], ("m4", "ola", "Hej")]);
+        assert_eq!(notes(&c).len(), 2);
+        // Its cross takes the one it is on.
+        let cross = |c: &ChatScene| {
+            let mut all = vec![];
+            c.entry_stops(&mut all);
+            all.retain(|(c, _)| matches!(c, Control::Unanswered(..)));
+            all
+        };
+        let [(first, r), _] = cross(&c)[..] else {
+            panic!("a cross for each")
+        };
+        c.pointer = Some((r.x + 4, r.y + 4));
+        assert_eq!(c.hit(), Some(first));
+        c.activate(first);
+        assert_eq!(notes(&c), ["Kostka nie odpowiedział na czas."]);
+        assert_eq!(tall(&c, 0), before[0]);
+    }
+    /// The server says which bot it was. An older answer names none, and then
+    /// a message that names two leaves it open.
+    #[test]
+    fn a_notice_names_the_bot_that_was_called() {
+        let mut c = scene();
+        sync(&mut c, &ROWS);
+        let refused = Why::Declined(Some("Limit na dziś".into()));
+        end(&mut c, "i1", "m3", refused, Some("Kostka"));
+        end(&mut c, "i2", "m3", Why::Invalid, None);
+        assert_eq!(
+            notes(&c),
+            [
+                "Kostka odmówił odpowiedzi.\nPowód podany przez bota: Limit na dziś",
+                "Bot nie odpowiedział, bo ustawienia serwera zmieniły się w międzyczasie.",
+            ]
+        );
+    }
+    #[test]
+    fn an_end_before_its_message_waits_for_it() {
+        let mut c = scene();
+        end(&mut c, "i1", "m1", Why::Timeout, None);
+        sync(&mut c, &[("m0", "ola", "Hej")]);
+        assert!(notes(&c).is_empty());
+        sync(&mut c, &[("m0", "ola", "Hej"), ROWS[0]]);
+        assert_eq!(notes(&c), ["Helium nie odpowiedział na czas."]);
+    }
+    /// The hub says that a bot writes for as long as a call waits. Neither an
+    /// answer nor another end waits for that to pass.
+    #[test]
+    fn a_bot_writes_no_more_once_its_call_has_ended() {
+        let mut c = scene();
+        sync(&mut c, &ROWS);
+        let writes = |c: &mut ChatScene| {
+            c.on_typing(0, "a-kostka".into(), "Kostka".into(), 6000);
+            assert!(c.typing.sentence().is_some());
+        };
+        writes(&mut c);
+        end(&mut c, "i1", "m1", Why::Timeout, Some("Kostka"));
+        assert!(c.typing.sentence().is_none());
+        writes(&mut c);
+        let answer = ("m4", "a-kostka", "Sześć");
+        sync(&mut c, &[ROWS[0], ROWS[1], ROWS[2], answer]);
+        assert!(c.typing.sentence().is_none());
+    }
+}
