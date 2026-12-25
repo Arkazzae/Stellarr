@@ -125,7 +125,7 @@ describe("what reading a manifest answers", () => {
     expect(review.existing).toEqual({
       id: "a1",
       version: "1.0.0",
-      difference: { kind: "consent", changes: [{ what: "command.added", command: "coin", option: null }] },
+      difference: { kind: "consent", changes: [{ what: "command.added", command: "coin", option: null, permission: null }] },
     });
   });
 
@@ -142,7 +142,7 @@ describe("the differences of a revision", () => {
       changes: [{ what: "scope.widened", command: null, option: null }],
     });
 
-    expect(difference).toEqual({ kind: "consent", changes: [{ what: "other", command: null, option: null }] });
+    expect(difference).toEqual({ kind: "consent", changes: [{ what: "other", command: null, option: null, permission: null }] });
   });
 
   it("reads the three kinds", () => {
@@ -210,11 +210,12 @@ describe("how a failure reads", () => {
 });
 
 describe("the words for a change", () => {
-  const change = (what: ChangeKind, command: string | null = null, option: string | null = null) => ({
-    what,
-    command,
-    option,
-  });
+  const change = (
+    what: ChangeKind,
+    command: string | null = null,
+    option: string | null = null,
+    permission: string | null = null,
+  ) => ({ what, command, option, permission });
 
   it.each([
     [change("name"), "bots.change.name", {}],
@@ -250,13 +251,22 @@ describe("the words for a change", () => {
     ],
     [change("permission.added"), "bots.change.permissionAdded", {}],
     [change("permission.removed"), "bots.change.permissionRemoved", {}],
+    [change("permission.added", null, null, "voice.join"), "bots.change.permissionAdded", {}],
+    [change("permission.added", null, null, "commands.respond"), "bots.change.mayAnswer", {}],
+    [change("permission.removed", null, null, "commands.respond"), "bots.change.mayNotAnswer", {}],
+    [change("permission.added", null, null, "messages.send"), "bots.change.mayPost", {}],
+    [change("permission.removed", null, null, "messages.send"), "bots.change.mayNotPost", {}],
     [change("other"), "bots.change.other", {}],
   ] as const)("words %j", (what, key, values) => {
     expect(describeChange(what)).toBe(t(key, values));
   });
 
-  it("calls the one permission by what it lets the bot do, and any other by its name", () => {
-    expect(permissionLabel("commands.respond")).toBe(t("bots.permission.respond"));
-    expect(permissionLabel("voice.join")).toBe("voice.join");
+  it("calls a permission by what it lets the bot do, and one it does not know by its name", () => {
+    expect(permissionLabel("commands.respond")).toEqual({ label: t("bots.permission.respond"), more: null });
+    expect(permissionLabel("messages.send")).toEqual({
+      label: t("bots.permission.send"),
+      more: t("bots.permission.sendMore"),
+    });
+    expect(permissionLabel("voice.join")).toEqual({ label: "voice.join", more: null });
   });
 });

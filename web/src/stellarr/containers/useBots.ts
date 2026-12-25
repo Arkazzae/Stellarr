@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { BotRefusedError, type BotAcceptance, type BotEntry } from "@/ports";
+import { BotRefusedError, type BotAcceptance, type BotChannels, type BotEntry } from "@/ports";
 import { usePorts } from "@/state/hooks";
 
 /** The refusals that say what the list on screen shows is out of date. */
@@ -19,8 +19,8 @@ export interface Bots {
   failed: boolean;
   /** Reads the list; the one on screen stays until the new one is in. */
   load: () => void;
-  install: (appId: string, channelIds: readonly string[]) => Promise<BotEntry>;
-  setChannels: (appId: string, channelIds: readonly string[]) => Promise<BotEntry>;
+  install: (appId: string, channels: BotChannels) => Promise<BotEntry>;
+  setChannels: (appId: string, channels: BotChannels) => Promise<BotEntry>;
   accept: (appId: string, acceptance: BotAcceptance) => Promise<BotEntry>;
   uninstall: (appId: string) => Promise<void>;
 }
@@ -81,8 +81,8 @@ export function useBots(): Bots {
     entries,
     failed,
     load,
-    install: (appId, channelIds) => changing(() => bots.install(appId, channelIds)),
-    setChannels: (appId, channelIds) => changing(() => bots.setChannels(appId, channelIds)),
+    install: (appId, channels) => changing(() => bots.install(appId, channels)),
+    setChannels: (appId, channels) => changing(() => bots.setChannels(appId, channels)),
     accept: (appId, acceptance) => changing(() => bots.accept(appId, acceptance)),
     uninstall: (appId) => changing(() => bots.uninstall(appId)),
   };

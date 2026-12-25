@@ -26,7 +26,10 @@ const ENTRIES = [
   entry("b", "bot.operator", "2026-08-05T10:04:00", [{ field: "operator", from: "Dice Club", to: "Dice Hosting" }]),
   entry("c", "bot.accept", "2026-08-05T10:03:00", [{ field: "version", from: "1.0.0", to: "1.1.0" }]),
   entry("d", "bot.channels", "2026-08-05T10:02:00", [{ field: "channels", added: ["games"], removed: ["general"] }]),
-  entry("e", "bot.install", "2026-08-05T10:01:00", [{ field: "channels", added: ["games"] }]),
+  entry("e", "bot.install", "2026-08-05T10:01:00", [
+    { field: "channels", added: ["games"] },
+    { field: "messageChannels", added: ["news"] },
+  ]),
   {
     id: "f",
     summary: "Maja renamed the server",
@@ -61,6 +64,7 @@ describe("the audit log's lines for bots", () => {
 
   it.each([
     ["srv.audit.a.bot.channels", 3, "srv.audit.f.channels", ["+ games", "− general"]],
+    ["srv.audit.a.bot.install", 4, "srv.audit.f.messageChannels", ["+ news"]],
     ["srv.audit.a.bot.accept", 2, "srv.audit.f.version", ["1.1.0"]],
     ["srv.audit.a.bot.operator", 1, "srv.audit.f.operator", ["Dice Hosting"]],
   ] as const)("opens %s to what changed, in words of its own", async (sentenceKey, index, field, values) => {

@@ -72,14 +72,14 @@ describe("useBots", () => {
     const installed = installedBot({ channelIds: ["c-games", "c-general"] });
     const { port, result } = mount({ install: vi.fn(async () => installed) });
 
-    await expect(result.current.install("a-dice", ["c-games", "c-general"])).resolves.toBe(installed);
-    expect(port.install).toHaveBeenCalledExactlyOnceWith("a-dice", ["c-games", "c-general"]);
+    await expect(result.current.install("a-dice", { channelIds: ["c-games", "c-general"] })).resolves.toBe(installed);
+    expect(port.install).toHaveBeenCalledExactlyOnceWith("a-dice", { channelIds: ["c-games", "c-general"] });
     await waitFor(() => expect(port.list).toHaveBeenCalledTimes(1));
 
-    await result.current.setChannels("a-dice", []);
+    await result.current.setChannels("a-dice", { channelIds: [] });
     await result.current.accept("a-dice", { version: "1.1.0" });
     await result.current.uninstall("a-dice");
-    expect(port.setChannels).toHaveBeenCalledWith("a-dice", []);
+    expect(port.setChannels).toHaveBeenCalledWith("a-dice", { channelIds: [] });
     expect(port.accept).toHaveBeenCalledWith("a-dice", { version: "1.1.0" });
     expect(port.uninstall).toHaveBeenCalledWith("a-dice");
     await waitFor(() => expect(port.list).toHaveBeenCalledTimes(4));
@@ -103,7 +103,7 @@ describe("useBots", () => {
       uninstall: vi.fn().mockRejectedValue(new Error("offline")),
     });
 
-    await expect(result.current.setChannels("a-dice", ["nope"])).rejects.toBeInstanceOf(BotRefusedError);
+    await expect(result.current.setChannels("a-dice", { channelIds: ["nope"] })).rejects.toBeInstanceOf(BotRefusedError);
     await expect(result.current.uninstall("a-dice")).rejects.toThrow("offline");
 
     expect(port.list).not.toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe("useBots", () => {
     const needsStep = new Error("fresh");
     const { port, result } = mount({ install: vi.fn().mockRejectedValue(needsStep) });
 
-    await expect(result.current.install("a-dice", ["c-games"])).rejects.toBe(needsStep);
+    await expect(result.current.install("a-dice", { channelIds: ["c-games"] })).rejects.toBe(needsStep);
 
     expect(port.list).not.toHaveBeenCalled();
   });

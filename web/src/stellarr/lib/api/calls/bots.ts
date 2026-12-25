@@ -8,6 +8,7 @@ import type {
   BotAcceptance,
   BotApp,
   BotChange,
+  BotChannels,
   BotChangeWhat,
   ManifestCommand,
   BotDifference,
@@ -21,7 +22,7 @@ import type {
   BotPending,
   BotRefusalReason,
 } from "@/ports/bots";
-import { BotRefusedError } from "@/ports/bots";
+import { ANSWERS, BotRefusedError } from "@/ports/bots";
 
 import { ApiError } from "../errors";
 import {
@@ -98,6 +99,7 @@ const parseChange: Parse<BotChange> = (value, path) => {
     what: CHANGES.includes(what as BotChangeWhat) ? (what as BotChangeWhat) : "other",
     command: nullableString(record, "command", path),
     option: nullableString(record, "option", path),
+    permission: nullableString(record, "permission", path),
   };
 };
 
@@ -110,6 +112,10 @@ export const parseBotDifference: Parse<BotDifference> = (value, path) => {
     changes: expectArray(record["changes"], `${path}.changes`).map((item) => parseChange(item, `${path}.changes[]`)),
   };
 };
+
+/** A server that does not say has only bots that answer commands. */
+const permissions = (record: Record<string, unknown>): string[] =>
+  record["permissions"] === undefined ? [ANSWERS] : stringArray(record["permissions"]);
 
 const parseApp: Parse<BotApp> = (value, path) => {
   const record = expectRecord(value, path);
@@ -124,6 +130,7 @@ const parseApp: Parse<BotApp> = (value, path) => {
     online: expectBoolean(record, "online", path),
     // A server that does not say has no way to disable a bot: it is enabled.
     enabled: record["enabled"] === undefined ? true : expectBoolean(record, "enabled", path),
+    permissions: permissions(record),
     commands: expectArray(record["commands"], `${path}.commands`).map((item) =>
       parseBotCommand(item, `${path}.commands[]`),
     ),
@@ -149,7 +156,9 @@ const parseInstallation: Parse<BotInstallation> = (value, path) => {
   const pending = record["pending"];
   return {
     id: expectString(record, "id", path),
+    permissions: permissions(record),
     channelIds: stringArray(record["channelIds"]),
+    messageChannelIds: stringArray(record["messageChannelIds"]),
     version: expectString(record, "version", path),
     operator: parseBotParty(record["operator"], `${path}.operator`),
     state: state as BotInstallationState,
@@ -187,7 +196,7 @@ export function botRefusal(error: unknown): unknown {
     if (reason !== undefined) return new BotRefusedError(reason, { cause: error });
   }
   if (error.status === 400 && error.fields !== undefined) {
-    if (Object.keys(error.fields).some((field) => field.toLowerCase() === "channelids")) {
+    if (Object.keys(error.fields).some((field) => /^(message)?channelids$/i.test(field))) {
       return new BotRefusedError("channels", { cause: error });
     }
   }
@@ -205,8 +214,8 @@ async function refused<T>(call: Promise<T>): Promise<T> {
 
 export interface BotApiClient {
   listBots(signal?: AbortSignal): Promise<BotEntry[]>;
-  installBot(appId: string, channelIds: readonly string[]): Promise<BotEntry>;
-  setBotChannels(appId: string, channelIds: readonly string[]): Promise<BotEntry>;
+  installBot(appId: string, channels: BotChannels): Promise<BotEntry>;
+  setBotChannels(appId: string, channels: BotChannels): Promise<BotEntry>;
   acceptBot(appId: string, acceptance: BotAcceptance): Promise<BotEntry>;
   uninstallBot(appId: string): Promise<void>;
 }
@@ -214,10 +223,10 @@ export interface BotApiClient {
 export function botCalls(): BotApiClient {
   return {
     listBots: (signal) => getJson(BOTS_PATH, parseBotList, signal),
-    installBot: (appId, channelIds) =>
-      refused(sendJson("POST", route`/api/admin/bots/${appId}/install`, { channelIds }, parseBotEntry)),
-    setBotChannels: (appId, channelIds) =>
-      refused(sendJson("PUT", route`/api/admin/bots/${appId}/channels`, { channelIds }, parseBotEntry)),
+    installBot: (appId, channels) =>
+      refused(sendJson("POST", route`/api/admin/bots/${appId}/install`, channels, parseBotEntry)),
+    setBotChannels: (appId, channels) =>
+      refused(sendJson("PUT", route`/api/admin/bots/${appId}/channels`, channels, parseBotEntry)),
     acceptBot: (appId, { version, operator }) =>
       refused(
         sendJson(

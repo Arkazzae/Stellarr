@@ -227,6 +227,18 @@ describe("BotsPage: admitting a bot", () => {
     expect(requests("POST", BASE)).toHaveLength(0);
   });
 
+  it("says of a bot that posts on its own what approving that allows, and that it has no commands", async () => {
+    const user = userEvent.setup();
+    await toReview(user, { manifest: manifest({ permissions: ["messages.send"], commands: [] }) });
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(t("bots.permission.send"))).toBeTruthy();
+    expect(within(dialog).getByText(t("bots.permission.sendMore"))).toBeTruthy();
+    expect(within(dialog).queryByText(t("bots.permission.respond"))).toBeNull();
+    expect(within(dialog).queryByRole("list", { name: t("bots.commands") })).toBeNull();
+    expect(within(dialog).getByText(t("bots.none"))).toBeTruthy();
+  });
+
   it("offers the operator prefilled from the author, with the reason they may differ", async () => {
     const user = userEvent.setup();
     await toReview(user);
@@ -376,9 +388,9 @@ describe("BotsPage: updating a bot", () => {
   }
 
   it.each([
-    ["display", [{ what: "name", command: null, option: null }]],
-    ["removal", [{ what: "command.removed", command: "roll", option: null }]],
-    ["consent", [{ what: "command.added", command: "coin", option: null }]],
+    ["display", [{ what: "name", command: null, option: null, permission: null }]],
+    ["removal", [{ what: "command.removed", command: "roll", option: null, permission: null }]],
+    ["consent", [{ what: "command.added", command: "coin", option: null, permission: null }]],
   ] as const)("explains an update of kind %s, lists its differences and says the order of release", async (kind, changes) => {
     const user = userEvent.setup();
     serve(reviewed(kind, [...changes]));
@@ -405,7 +417,7 @@ describe("BotsPage: updating a bot", () => {
   it("approves the manifest that was reviewed and says how many installations moved and how many wait", async () => {
     const user = userEvent.setup();
     serve({
-      ...reviewed("consent", [{ what: "command.added", command: "coin", option: null }]),
+      ...reviewed("consent", [{ what: "command.added", command: "coin", option: null, permission: null }]),
       [`POST ${BASE}/a1/revisions`]: () => json({ bot: bot({ version: "1.1.0" }), moved: 3, pinned: 2 }),
     });
     await toReview(user);

@@ -2,7 +2,7 @@ import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/errors";
-import { BotRefusedError, type BotsPort } from "@/ports";
+import { BotRefusedError, type BotChannels, type BotsPort } from "@/ports";
 import type * as Hooks from "@/state/hooks";
 import { LanguageProvider } from "@/state/LanguageProvider";
 import { availableBot, fakeBotsPort, installedBot } from "@/test/bots";
@@ -79,8 +79,8 @@ interface BotsProps {
   failed: boolean;
   channels: { id: string; name: string }[];
   onShow: () => void;
-  onInstall: (appId: string, channelIds: string[]) => Promise<unknown>;
-  onChannels: (appId: string, channelIds: string[]) => Promise<unknown>;
+  onInstall: (appId: string, channels: BotChannels) => Promise<unknown>;
+  onChannels: (appId: string, channels: BotChannels) => Promise<unknown>;
   onAccept: (appId: string, acceptance: { version?: string }) => Promise<unknown>;
   onUninstall: (appId: string) => Promise<void>;
 }
@@ -146,10 +146,10 @@ describe("the second step around install and accept", () => {
 
     let made: unknown;
     await act(async () => {
-      made = await pane?.onInstall("a-dice", ["c-games"]);
+      made = await pane?.onInstall("a-dice", { channelIds: ["c-games"] });
     });
 
-    expect(harness.port.install).toHaveBeenCalledExactlyOnceWith("a-dice", ["c-games"]);
+    expect(harness.port.install).toHaveBeenCalledExactlyOnceWith("a-dice", { channelIds: ["c-games"] });
     expect(made).toEqual(installedBot());
     expect(confirm).not.toHaveBeenCalled();
   });
@@ -161,7 +161,7 @@ describe("the second step around install and accept", () => {
 
     let made: unknown = "unset";
     await act(async () => {
-      made = await pane?.onInstall("a-dice", ["c-games"]);
+      made = await pane?.onInstall("a-dice", { channelIds: ["c-games"] });
     });
 
     expect(confirm).toHaveBeenCalledTimes(1);
@@ -203,7 +203,7 @@ describe("the second step around install and accept", () => {
     const pane = open();
 
     await act(async () => {
-      await expect(pane?.onInstall("a-dice", ["c-games"])).rejects.toMatchObject({ reason: "unavailable" });
+      await expect(pane?.onInstall("a-dice", { channelIds: ["c-games"] })).rejects.toMatchObject({ reason: "unavailable" });
     });
 
     expect(confirm).not.toHaveBeenCalled();
@@ -214,11 +214,11 @@ describe("the second step around install and accept", () => {
     const pane = open();
 
     await act(async () => {
-      await pane?.onChannels("a-dice", []);
+      await pane?.onChannels("a-dice", { channelIds: [] });
       await pane?.onUninstall("a-dice");
     });
 
-    expect(harness.port.setChannels).toHaveBeenCalledWith("a-dice", []);
+    expect(harness.port.setChannels).toHaveBeenCalledWith("a-dice", { channelIds: [] });
     expect(harness.port.uninstall).toHaveBeenCalledWith("a-dice");
     expect(confirm).not.toHaveBeenCalled();
   });

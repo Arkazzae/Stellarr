@@ -74,6 +74,8 @@ export interface BotChange {
   what: ChangeKind;
   command: string | null;
   option: string | null;
+  /** The name of the permission that came or went. */
+  permission: string | null;
 }
 
 export interface BotDifference {
@@ -233,6 +235,7 @@ export function parseDifference(value: unknown): BotDifference {
         what: CHANGES.find((known) => known === what) ?? "other",
         command: nullableText(change, "command"),
         option: nullableText(change, "option"),
+        permission: nullableText(change, "permission"),
       };
     }),
   };
@@ -340,9 +343,14 @@ export function operatorFault(cause: unknown, field: "name" | "url"): string | n
   return cause instanceof CockpitApiError ? (cause.errors[`operator.${field}`]?.[0] ?? null) : null;
 }
 
-/** A permission as a sentence. */
-export function permissionLabel(name: string): string {
-  return name === "commands.respond" ? t("bots.permission.respond") : name;
+const ANSWERS = "commands.respond";
+const POSTS = "messages.send";
+
+/** A permission as a sentence, with what an owner should know before approving it when there is more to say. */
+export function permissionLabel(name: string): { label: string; more: string | null } {
+  if (name === ANSWERS) return { label: t("bots.permission.respond"), more: null };
+  if (name === POSTS) return { label: t("bots.permission.send"), more: t("bots.permission.sendMore") };
+  return { label: name, more: null };
 }
 
 /** The sentence for a kind of update: what it does to the installations. */
@@ -376,6 +384,14 @@ const CHANGE: Readonly<Record<Exclude<ChangeKind, "description">, MessageKey>> =
   other: "bots.change.other",
 };
 
+/** A permission that came or went, for the ones this panel knows, in words that say what it lets the bot do. */
+const PERMISSION_CHANGE: Readonly<Record<string, MessageKey>> = {
+  [`permission.added ${ANSWERS}`]: "bots.change.mayAnswer",
+  [`permission.removed ${ANSWERS}`]: "bots.change.mayNotAnswer",
+  [`permission.added ${POSTS}`]: "bots.change.mayPost",
+  [`permission.removed ${POSTS}`]: "bots.change.mayNotPost",
+};
+
 /** Text from a manifest, set in an isolate so a directional character in it cannot reorder what is beside it. */
 export function isolate(value: string): string {
   return `⁨${value}⁩`;
@@ -391,7 +407,7 @@ export function describeChange(change: BotChange): string {
       ? t("bots.change.descriptionCommand", { command })
       : t("bots.change.descriptionOption", { command, option });
   }
-  return t(CHANGE[change.what], { command, option });
+  return t(PERMISSION_CHANGE[`${change.what} ${change.permission}`] ?? CHANGE[change.what], { command, option });
 }
 
 /** Reads the text of a file the owner chose. */

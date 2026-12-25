@@ -1,4 +1,5 @@
 import type { MessageKey, Translator } from "@/i18n";
+import { ANSWERS, POSTS } from "@/ports";
 import type { BotApp, BotChange, BotChangeWhat, BotInstallation, ManifestCommand, BotInstallationState, ManifestOptionType, BotParty } from "@/ports";
 
 /**
@@ -67,6 +68,14 @@ const CHANGE: Readonly<Record<Exclude<BotChangeWhat, "description">, MessageKey>
   other: "srv.bots.change.other",
 };
 
+/** A permission that came or went, for the ones this client knows, in words that say what it lets the bot do. */
+const PERMISSION_CHANGE: Readonly<Record<string, MessageKey>> = {
+  [`permission.added ${ANSWERS}`]: "srv.bots.change.mayAnswer",
+  [`permission.removed ${ANSWERS}`]: "srv.bots.change.mayNotAnswer",
+  [`permission.added ${POSTS}`]: "srv.bots.change.mayPost",
+  [`permission.removed ${POSTS}`]: "srv.bots.change.mayNotPost",
+};
+
 /** One difference between two revisions, worded for a person. */
 export function describeChange(t: Translator, change: BotChange): string {
   const command = isolate(`/${change.command ?? ""}`);
@@ -77,7 +86,7 @@ export function describeChange(t: Translator, change: BotChange): string {
       ? t("srv.bots.change.descriptionCommand", { command })
       : t("srv.bots.change.descriptionOption", { command, option });
   }
-  return t(CHANGE[change.what], { command, option });
+  return t(PERMISSION_CHANGE[`${change.what} ${change.permission}`] ?? CHANGE[change.what], { command, option });
 }
 
 /** A name and, as a link when it is a safe one, the address that goes with it. */

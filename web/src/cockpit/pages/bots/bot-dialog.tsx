@@ -144,9 +144,15 @@ function ManifestFacts({ manifest, previous }: { manifest: BotManifest; previous
         <h3 className="font-medium">{t("bots.permissions")}</h3>
         {manifest.permissions.length > 0 ? (
           <ul className="space-y-1">
-            {manifest.permissions.map((name) => (
-              <li key={name}>{permissionLabel(name)}</li>
-            ))}
+            {manifest.permissions.map((name) => {
+              const { label, more } = permissionLabel(name);
+              return (
+                <li key={name}>
+                  {label}
+                  {more ? <p className="text-muted-foreground">{more}</p> : null}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="text-muted-foreground">{t("bots.none")}</p>
@@ -154,7 +160,11 @@ function ManifestFacts({ manifest, previous }: { manifest: BotManifest; previous
       </section>
       <section className="space-y-2 text-sm">
         <h3 className="font-medium">{t("bots.commands")}</h3>
-        <Commands commands={manifest.commands} />
+        {manifest.commands.length > 0 ? (
+          <Commands commands={manifest.commands} />
+        ) : (
+          <p className="text-muted-foreground">{t("bots.none")}</p>
+        )}
       </section>
     </>
   );

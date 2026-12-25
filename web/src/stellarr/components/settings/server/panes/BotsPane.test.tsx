@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { formatShortDate } from "@/components/settings/paneFormat";
-import { BotRefusedError, type BotChange, type BotRefusalReason } from "@/ports";
+import { ANSWERS, BotRefusedError, POSTS, type BotChange, type BotRefusalReason } from "@/ports";
 import { answerConfirm, renderInConfirm, renderWithConfirm } from "@/test/confirm";
 import {
   BOT_CHANNELS,
@@ -195,9 +195,53 @@ describe("the bots pane: the install review", () => {
     await user.click(screen.getByRole("checkbox", { name: "#games" }));
     await user.click(screen.getByRole("button", { name: t("srv.bots.install") }));
 
-    expect(p.onInstall).toHaveBeenCalledExactlyOnceWith("a-dice", ["c-games", "c-general"]);
+    expect(p.onInstall).toHaveBeenCalledExactlyOnceWith("a-dice", { channelIds: ["c-games", "c-general"] });
     expect(await screen.findByText(t("srv.bots.done.installed", { name: NAME }))).toBeVisible();
     expect(screen.getByRole("region", { name: t("srv.bots.title") })).toBeVisible();
+  });
+
+  it("says nothing of messages of its own for a bot that only answers", async () => {
+    await openReview();
+
+    expect(screen.queryByRole("region", { name: t("srv.bots.review.postsTitle") })).toBeNull();
+    expect(screen.queryByRole("region", { name: t("srv.bots.messageChannels") })).toBeNull();
+  });
+
+  it("says what a bot that posts on its own may do, and installs it for the channels chosen for that", async () => {
+    const { user, p } = await openReview({}, { permissions: [POSTS], commands: [] });
+
+    const posts = screen.getByRole("region", { name: t("srv.bots.review.postsTitle") });
+    expect(within(posts).getByText(t("srv.bots.review.posts"))).toBeVisible();
+    expect(within(posts).getByText(t("srv.bots.review.postsNot", { operator: isolate("Dice Club") }))).toBeVisible();
+    // It has no commands, so nothing is said of them.
+    expect(screen.queryByRole("region", { name: t("srv.bots.commands") })).toBeNull();
+    expect(screen.queryByRole("region", { name: t("srv.bots.review.sendsTitle") })).toBeNull();
+    expect(screen.queryByRole("region", { name: t("srv.bots.channels") })).toBeNull();
+
+    const install = screen.getByRole("button", { name: t("srv.bots.install") });
+    expect(install).toBeDisabled();
+    expect(screen.getByText(t("srv.bots.review.needsChannel"))).toBeVisible();
+    await user.click(screen.getByRole("checkbox", { name: "#general" }));
+    expect(screen.queryByText(t("srv.bots.review.needsChannel"))).toBeNull();
+    await user.click(install);
+
+    expect(p.onInstall).toHaveBeenCalledExactlyOnceWith("a-dice", { messageChannelIds: ["c-general"] });
+  });
+
+  it("lets a bot that does both answer in some channels and post in others", async () => {
+    const { user, p } = await openReview({}, { permissions: [ANSWERS, POSTS] });
+    const answers = screen.getByRole("region", { name: t("srv.bots.channels") });
+    const posts = screen.getByRole("region", { name: t("srv.bots.messageChannels") });
+
+    await user.click(within(answers).getByRole("checkbox", { name: "#games" }));
+    expect(within(posts).getByRole("checkbox", { name: "#games" })).not.toBeChecked();
+    await user.click(within(posts).getByRole("checkbox", { name: "#general" }));
+    await user.click(screen.getByRole("button", { name: t("srv.bots.install") }));
+
+    expect(p.onInstall).toHaveBeenCalledExactlyOnceWith("a-dice", {
+      channelIds: ["c-games"],
+      messageChannelIds: ["c-general"],
+    });
   });
 
   it("stays on the review when the person was sent to confirm a second step instead", async () => {
@@ -280,8 +324,30 @@ describe("the bots pane: an installed bot", () => {
     expect(screen.getByText(t("srv.bots.manage.channelsEmpty"))).toBeVisible();
     await user.click(screen.getByRole("button", { name: t("srv.bots.manage.saveChannels") }));
 
-    expect(p.onChannels).toHaveBeenCalledExactlyOnceWith("a-dice", []);
+    expect(p.onChannels).toHaveBeenCalledExactlyOnceWith("a-dice", { channelIds: [] });
     expect(await screen.findByText(t("srv.bots.done.channels", { name: NAME }))).toBeVisible();
+  });
+
+  it("shows and saves the channels a bot posts in apart from the ones it answers in", async () => {
+    const { user, p } = await openManage(
+      installedBot({ permissions: [ANSWERS, POSTS], channelIds: ["c-games"], messageChannelIds: ["c-general"] }),
+    );
+    const posts = screen.getByRole("region", { name: t("srv.bots.messageChannels") });
+
+    expect(within(posts).getByRole("checkbox", { name: "#general" })).toBeChecked();
+    expect(within(posts).getByRole("checkbox", { name: "#games" })).not.toBeChecked();
+    await user.click(within(posts).getByRole("checkbox", { name: "#general" }));
+    expect(within(posts).getByText(t("srv.bots.manage.messageChannelsEmpty"))).toBeVisible();
+    await user.click(within(posts).getByRole("button", { name: t("srv.bots.manage.saveChannels") }));
+
+    expect(p.onChannels).toHaveBeenCalledExactlyOnceWith("a-dice", { messageChannelIds: [] });
+  });
+
+  it("offers only the channels for what the accepted revision may do", async () => {
+    await openManage(installedBot({}, { permissions: [ANSWERS, POSTS] }));
+
+    expect(screen.getByRole("region", { name: t("srv.bots.channels") })).toBeVisible();
+    expect(screen.queryByRole("region", { name: t("srv.bots.messageChannels") })).toBeNull();
   });
 
   it("explains needs-channel: the bot stays installed and exposes nothing", async () => {
@@ -349,56 +415,76 @@ describe("the bots pane: an installed bot", () => {
   });
 
   const CHANGES: readonly [string, BotChange, string][] = [
-    ["a new name", { what: "name", command: null, option: null }, t("srv.bots.change.name")],
-    ["the bot's description", { what: "description", command: null, option: null }, t("srv.bots.change.description")],
+    ["a new name", { what: "name", command: null, option: null, permission: null }, t("srv.bots.change.name")],
+    ["the bot's description", { what: "description", command: null, option: null, permission: null }, t("srv.bots.change.description")],
     [
       "a command's description",
-      { what: "description", command: "roll", option: null },
+      { what: "description", command: "roll", option: null, permission: null },
       t("srv.bots.change.descriptionCommand", { command: isolate("/roll") }),
     ],
     [
       "an option's description",
-      { what: "description", command: "roll", option: "dice" },
+      { what: "description", command: "roll", option: "dice", permission: null },
       t("srv.bots.change.descriptionOption", { command: isolate("/roll"), option: isolate("dice") }),
     ],
-    ["the author's details", { what: "author", command: null, option: null }, t("srv.bots.change.author")],
+    ["the author's details", { what: "author", command: null, option: null, permission: null }, t("srv.bots.change.author")],
     [
       "an added command",
-      { what: "command.added", command: "coin", option: null },
+      { what: "command.added", command: "coin", option: null, permission: null },
       t("srv.bots.change.commandAdded", { command: isolate("/coin") }),
     ],
     [
       "a removed command",
-      { what: "command.removed", command: "roll", option: null },
+      { what: "command.removed", command: "roll", option: null, permission: null },
       t("srv.bots.change.commandRemoved", { command: isolate("/roll") }),
     ],
     [
       "an added option",
-      { what: "option.added", command: "roll", option: "sides" },
+      { what: "option.added", command: "roll", option: "sides", permission: null },
       t("srv.bots.change.optionAdded", { command: isolate("/roll"), option: isolate("sides") }),
     ],
     [
       "a removed option",
-      { what: "option.removed", command: "roll", option: "dice" },
+      { what: "option.removed", command: "roll", option: "dice", permission: null },
       t("srv.bots.change.optionRemoved", { command: isolate("/roll"), option: isolate("dice") }),
     ],
     [
       "a changed type",
-      { what: "option.type", command: "roll", option: "dice" },
+      { what: "option.type", command: "roll", option: "dice", permission: null },
       t("srv.bots.change.optionType", { command: isolate("/roll"), option: isolate("dice") }),
     ],
     [
       "a changed requirement",
-      { what: "option.required", command: "roll", option: "dice" },
+      { what: "option.required", command: "roll", option: "dice", permission: null },
       t("srv.bots.change.optionRequired", { command: isolate("/roll"), option: isolate("dice") }),
     ],
-    ["an added permission", { what: "permission.added", command: null, option: null }, t("srv.bots.change.permissionAdded")],
+    ["an added permission", { what: "permission.added", command: null, option: null, permission: null }, t("srv.bots.change.permissionAdded")],
     [
       "a removed permission",
-      { what: "permission.removed", command: null, option: null },
+      { what: "permission.removed", command: null, option: null, permission: null },
       t("srv.bots.change.permissionRemoved"),
     ],
-    ["a change it has no word for", { what: "other", command: null, option: null }, t("srv.bots.change.other")],
+    [
+      "the permission to answer commands",
+      { what: "permission.added", command: null, option: null, permission: ANSWERS },
+      t("srv.bots.change.mayAnswer"),
+    ],
+    [
+      "the permission to answer commands, given up",
+      { what: "permission.removed", command: null, option: null, permission: ANSWERS },
+      t("srv.bots.change.mayNotAnswer"),
+    ],
+    [
+      "the permission to post",
+      { what: "permission.added", command: null, option: null, permission: POSTS },
+      t("srv.bots.change.mayPost"),
+    ],
+    [
+      "the permission to post, given up",
+      { what: "permission.removed", command: null, option: null, permission: POSTS },
+      t("srv.bots.change.mayNotPost"),
+    ],
+    ["a change it has no word for", { what: "other", command: null, option: null, permission: null }, t("srv.bots.change.other")],
   ];
 
   it.each(CHANGES)("words %s for a person", async (_name, change, sentence) => {

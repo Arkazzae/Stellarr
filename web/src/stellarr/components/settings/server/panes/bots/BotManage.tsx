@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "@stellarr/ui";
 import { formatShortDate } from "@/components/settings/paneFormat";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import type { BotAcceptance, BotEntry } from "@/ports";
+import { ANSWERS, POSTS, type BotAcceptance, type BotChannels, type BotEntry } from "@/ports";
 import { useLanguage } from "@/state/hooks";
 
 import { Fact } from "./BotInstallReview";
@@ -16,26 +16,63 @@ export interface BotManageProps {
   entry: Installed;
   channels: readonly { id: string; name: string }[];
   busy: boolean;
-  /** Replaces the channels; none is allowed. */
-  onChannels: (channelIds: string[]) => void;
+  /** Replaces the channels of one kind; none is allowed. */
+  onChannels: (channels: BotChannels) => void;
   /** Accepts exactly what was shown: the revision, the operator, or each in its own card. */
   onAccept: (acceptance: BotAcceptance) => void;
   onUninstall: () => void;
   onBack: () => void;
 }
 
+interface ChannelsCardProps {
+  title: string;
+  help: string;
+  /** What it means that no channel is ticked. */
+  empty: string;
+  channels: readonly { id: string; name: string }[];
+  /** The channels saved for this. */
+  saved: readonly string[];
+  busy: boolean;
+  onSave: (channelIds: string[]) => void;
+}
+
+/** The channels a bot may do one thing in, to change and save apart from the rest. */
+function ChannelsCard({ title, help, empty, channels, saved, busy, onSave }: ChannelsCardProps) {
+  const { t } = useLanguage();
+  const known = new Set(channels.map((channel) => channel.id));
+  const chosen = saved.filter((id) => known.has(id));
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(chosen));
+  const changed = selected.size !== chosen.length || chosen.some((id) => !selected.has(id));
+
+  return (
+    <SettingsSection title={title}>
+      <p className="set-note">{help}</p>
+      {selected.size === 0 ? <p className="set-note">{empty}</p> : null}
+      <ChannelPicker label={title} channels={channels} selected={selected} onChange={setSelected} disabled={busy} />
+      <div className="sec-row ss-foot">
+        <span className="ss-foot-note" />
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={busy || !changed}
+          onClick={() => onSave(channels.filter((channel) => selected.has(channel.id)).map((channel) => channel.id))}
+        >
+          {t("srv.bots.manage.saveChannels")}
+        </Button>
+      </div>
+    </SettingsSection>
+  );
+}
+
 /**
  * What one installed bot is doing and what its owner can do about it: the
- * channels it answers in, a newer revision or a new operator that wait to be
+ * channels it answers in and posts in, a newer revision or a new operator that wait to be
  * accepted, and removing it.
  */
 export function BotManage({ entry, channels, busy, onChannels, onAccept, onUninstall, onBack }: BotManageProps) {
   const { locale, t } = useLanguage();
   const { app, installation } = entry;
-  const known = new Set(channels.map((channel) => channel.id));
-  const chosen = installation.channelIds.filter((id) => known.has(id));
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(chosen));
-  const changed = selected.size !== chosen.length || chosen.some((id) => !selected.has(id));
   const operatorWaits = !sameParty(installation.operator, app.operator);
   const { pending } = installation;
   const stopped = installation.state === "awaiting-revision";
@@ -132,23 +169,31 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
         </SettingsSection>
       )}
 
-      <SettingsSection title={t("srv.bots.channels")}>
-        <p className="set-note">{t("srv.bots.manage.channelsHelp")}</p>
-        {selected.size === 0 ? <p className="set-note">{t("srv.bots.manage.channelsEmpty")}</p> : null}
-        <ChannelPicker channels={channels} selected={selected} onChange={setSelected} disabled={busy} />
-        <div className="sec-row ss-foot">
-          <span className="ss-foot-note" />
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={busy || !changed}
-            onClick={() => onChannels(channels.filter((channel) => selected.has(channel.id)).map((channel) => channel.id))}
-          >
-            {t("srv.bots.manage.saveChannels")}
-          </Button>
-        </div>
-      </SettingsSection>
+      {installation.permissions.includes(ANSWERS) ? (
+        <ChannelsCard
+          key={`answers ${installation.channelIds.join(",")}`}
+          title={t("srv.bots.channels")}
+          help={t("srv.bots.manage.channelsHelp")}
+          empty={t("srv.bots.manage.channelsEmpty")}
+          channels={channels}
+          saved={installation.channelIds}
+          busy={busy}
+          onSave={(channelIds) => onChannels({ channelIds })}
+        />
+      ) : null}
+
+      {installation.permissions.includes(POSTS) ? (
+        <ChannelsCard
+          key={`posts ${installation.messageChannelIds.join(",")}`}
+          title={t("srv.bots.messageChannels")}
+          help={t("srv.bots.manage.messageChannelsHelp")}
+          empty={t("srv.bots.manage.messageChannelsEmpty")}
+          channels={channels}
+          saved={installation.messageChannelIds}
+          busy={busy}
+          onSave={(messageChannelIds) => onChannels({ messageChannelIds })}
+        />
+      ) : null}
     </>
   );
 }
