@@ -189,6 +189,10 @@ async fn every_other_route_needs_the_secret() {
         ("POST", "/v1/sessions/x/answer"),
         ("POST", "/v1/sessions/x/candidate"),
         ("POST", "/v1/sessions/x/subscriptions"),
+        ("POST", "/v1/sources"),
+        ("PATCH", "/v1/sources/x"),
+        ("DELETE", "/v1/sources/x"),
+        ("GET", "/v1/sources/x/audio"),
         ("GET", "/v1/events?epoch=x&after=0"),
         ("GET", "/v1/stats"),
     ];
@@ -836,6 +840,145 @@ async fn reset_and_stats_report_what_the_contract_says() {
     server.shutdown().await.unwrap();
 }
 
+async fn create_source(server: &Server) -> String {
+    let body = json!({ "roomId": ROOM, "userId": uuid(90), "streamId": uuid(91) });
+    let reply = post(server, "/v1/sources", body).await;
+    assert_eq!(reply.status, 201, "{}", reply.body);
+    assert_eq!(reply.body["epoch"], server.epoch());
+    reply.body["sourceId"].as_str().unwrap().to_string()
+}
+
+/// Takes the audio connection of a source: the status it is answered with,
+/// and the stream it became.
+async fn play(server: &Server, source: &str) -> (String, TcpStream) {
+    let mut stream = TcpStream::connect(server.control_addr()).await.unwrap();
+    let head = format!(
+        "GET /v1/sources/{source}/audio HTTP/1.1\r\nHost: media\r\nConnection: upgrade\r\n\
+         Upgrade: stellarr-source\r\nAuthorization: Bearer {SECRET}\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    while !answer.ends_with(b"\r\n\r\n") {
+        answer.push(stream.read_u8().await.unwrap());
+    }
+    let status = String::from_utf8(answer[9..12].to_vec()).unwrap();
+    (status, stream)
+}
+
+/// One Opus packet as the connection carries it.
+fn framed(packet: &[u8]) -> Vec<u8> {
+    let mut framed = (packet.len() as u16).to_be_bytes().to_vec();
+    framed.extend_from_slice(packet);
+    framed
+}
+
+#[tokio::test]
+async fn sources_are_made_changed_and_ended() {
+    let server = start().await;
+    for body in [
+        json!({}),
+        json!({ "roomId": ROOM, "userId": uuid(90) }),
+        json!({ "roomId": ROOM, "userId": uuid(90), "streamId": "mic" }),
+        json!({ "roomId": "lobby", "userId": uuid(90), "streamId": uuid(91) }),
+    ] {
+        let reply = post(&server, "/v1/sources", body.clone()).await;
+        assert_eq!(reply.status, 422, "{body}");
+        assert_eq!(reply.body["error"], "invalid-request");
+    }
+
+    let source = create_source(&server).await;
+    let path = format!("/v1/sources/{source}");
+    let change = |body: Value| {
+        let (path, server) = (path.clone(), &server);
+        async move {
+            request(
+                server,
+                "PATCH",
+                &path,
+                Some(SECRET),
+                Some(&body.to_string()),
+            )
+            .await
+        }
+    };
+    for body in [
+        json!({}),
+        json!({ "muted": true }),
+        json!({ "roomId": uuid(7), "muted": false }),
+    ] {
+        assert_eq!(change(body.clone()).await.status, 204, "{body}");
+    }
+    for body in [
+        json!({ "muted": "yes" }),
+        json!({ "roomId": 7 }),
+        json!({ "roomId": "lobby" }),
+    ] {
+        let reply = change(body.clone()).await;
+        assert_eq!(reply.status, 422, "{body}");
+        assert_eq!(reply.body["error"], "invalid-request");
+    }
+    let stats = get(&server, "/v1/stats").await;
+    let room = &stats.body["rooms"][0];
+    assert_eq!(room["roomId"], uuid(7));
+    assert_eq!(room["sessions"], json!([]));
+    assert_eq!(room["sources"][0]["sourceId"], source);
+    assert_eq!(room["sources"][0]["userId"], uuid(90));
+    assert_eq!(room["sources"][0]["bufferedMs"], 0);
+
+    // A request that does not ask for the upgrade gets none.
+    let reply = get(&server, &format!("{path}/audio")).await;
+    assert_eq!(reply.status, 426);
+    assert_eq!(reply.body["error"], "upgrade-required");
+
+    let deleted = request(&server, "DELETE", &path, Some(SECRET), None).await;
+    assert_eq!(deleted.status, 204);
+    let reply = change(json!({ "muted": true })).await;
+    assert_eq!(reply.status, 404);
+    assert_eq!(reply.body["error"], "unknown-source");
+    assert_eq!(play(&server, &source).await.0, "404");
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_source_lives_as_long_as_its_one_connection() {
+    let server = start().await;
+    let rooms = async || get(&server, "/v1/stats").await.body["rooms"].clone();
+    let ended = async || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while rooms().await != json!([]) {
+            assert!(Instant::now() < deadline, "the source stayed");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+
+    // Closed by whoever plays.
+    let source = create_source(&server).await;
+    let (status, stream) = play(&server, &source).await;
+    assert_eq!(status, "101");
+    assert_eq!(play(&server, &source).await.0, "422");
+    drop(stream);
+    ended().await;
+
+    // Closed by the control API, which ends the connection.
+    let source = create_source(&server).await;
+    let (_, mut stream) = play(&server, &source).await;
+    let path = format!("/v1/sources/{source}");
+    request(&server, "DELETE", &path, Some(SECRET), None).await;
+    assert_eq!(stream.read(&mut [0; 16]).await.unwrap(), 0);
+
+    // Fed what is no packet, or more than it holds.
+    let too_much = framed(&[0xfc, 1, 2]).repeat(501);
+    for wrong in [vec![0, 0], too_much] {
+        let source = create_source(&server).await;
+        let (_, mut stream) = play(&server, &source).await;
+        // Paused, so nothing of it is played meanwhile.
+        stream.write_all(&[0xff, 3]).await.unwrap();
+        stream.write_all(&wrong).await.unwrap();
+        ended().await;
+    }
+    server.shutdown().await.unwrap();
+}
+
 // ------------------------------------------------------- over real UDP and TCP
 
 enum MediaWire {
@@ -1148,6 +1291,64 @@ async fn clients_forward_media_in_both_directions_between_tcp_and_udp() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_clients_talk_over_tcp_without_a_udp_route() {
     conversation_over_media(true, true).await;
+}
+
+/// What is written to a source's connection reaches a browser over the
+/// network, and whoever writes it is told how far it has come.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_is_heard_over_real_udp_through_the_process() {
+    let server = start().await;
+    let mut listener = NetworkClient::new(&server, 1, false).await;
+    let mut api = listener.rtc.sdp_api();
+    api.add_media(
+        MediaKind::Audio,
+        Direction::SendOnly,
+        Some("mic".into()),
+        None,
+        None,
+    );
+    let (offer, pending) = api.apply().unwrap();
+    listener.pending = Some(pending);
+    let path = format!("/v1/sessions/{}/offer", listener.session);
+    let body = json!({ "sdp": offer.to_sdp_string() });
+    assert_eq!(post(&server, &path, body).await.status, 204);
+    listener.drain().await;
+
+    let source = create_source(&server).await;
+    let (_, mut stream) = play(&server, &source).await;
+    let mut seen = 0;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // Silence comes before anything is played.
+    while listener.received.is_empty() {
+        assert!(Instant::now() < deadline, "the source is not heard");
+        relay(&server, &mut [&mut listener], &mut seen).await;
+        listener.pump().await;
+    }
+
+    let mut sound: Vec<u8> = (0..60u8).flat_map(|n| framed(&[0xfc, n, 1, 2])).collect();
+    sound.extend([0xff, 1]);
+    stream.write_all(&sound).await.unwrap();
+    let mut level = [0; 16];
+    let told = tokio::spawn(async move {
+        loop {
+            stream.read_exact(&mut level).await.unwrap();
+            if level[15] == 1 {
+                return (stream, level);
+            }
+        }
+    });
+    while !told.is_finished() {
+        assert!(Instant::now() < deadline, "the end was never told");
+        listener.pump().await;
+    }
+    let (_stream, level) = told.await.unwrap();
+    assert_eq!(level[7], 61);
+    let sound = listener.received.iter().map(|(_, p)| p);
+    let sound: Vec<Vec<u8>> = sound.filter(|p| p.len() > 3).cloned().collect();
+    // The packets the newest of which each payload ends with.
+    let newest: Vec<u8> = sound.iter().map(|p| p[p.len() - 3]).collect();
+    assert_eq!(newest[..60], (0..60).collect::<Vec<u8>>());
+    server.shutdown().await.unwrap();
 }
 
 /// Two people behind one address, as in a household, an office or on a
