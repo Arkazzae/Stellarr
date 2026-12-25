@@ -1,3 +1,8 @@
+import { isPhoneOrTablet } from "./device";
+
+/** Where the server gives this instance's web app manifest. */
+const MANIFEST_PATH = "/api/client/manifest.webmanifest";
+
 interface InstallPrompt extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -8,8 +13,21 @@ let installed = false;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
-/** Capture the one-use prompt before the lazy signed-in shell loads. */
+/**
+ * On a phone or tablet, links the manifest that makes the page installable and
+ * captures the browser's one-use prompt before the lazy signed-in shell loads.
+ * The link is not in the document, because Chrome and Edge on a computer put
+ * an install button beside the address of any page that has one. The entry
+ * adds it before the page's `load` event, and browsers read it no earlier:
+ * Chrome when the page has loaded, Safari when the person adds the page to the
+ * Home Screen.
+ */
 export function observeInstallation() {
+  if (!isPhoneOrTablet()) return;
+  const manifest = document.createElement("link");
+  manifest.rel = "manifest";
+  manifest.href = MANIFEST_PATH;
+  document.head.append(manifest);
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     available = event as InstallPrompt;

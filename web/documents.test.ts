@@ -185,6 +185,8 @@ describe("the web client's document", () => {
     expect(head).toContain('<meta name="theme-color" content="#111111" />');
     expect(head).toContain("width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover");
     expect(head).toContain('<link rel="icon" href="/src/stellarr/assets/icon.svg"');
+    // On a computer it would put an install button in the address bar: lib/platform/install.ts links it.
+    expect(head).not.toContain('rel="manifest"');
   });
 });
 
