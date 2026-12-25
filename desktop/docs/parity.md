@@ -48,11 +48,14 @@ Known differences:
 
 Unread counts follow the web's rules from the first screen: up to 50 of the newest messages in each text channel when the app connects, then what arrives. Channel and section orders the hub sends are applied without fetching history. A room that is taken away leaves in place, with its history and unsent message, while a call, every draft and open dialogs stay. [Drag and drop](../crates/demo/src/shell/navigation/drag.rs) of sections, channels and people works with the pointer and with the keyboard, and a screen reader hears each step.
 
+Channels and sections that others make, rename, edit, move, hide or delete change in place, and so do the people in voice channels and the account's list of servers. An event about a channel the app has not heard of brings the channels anew, and what is written there counts as unread. A window that comes back to the front asks again when the last answer is 5 seconds old or more. A server of version 0.7.0 or older does not announce a new, renamed or deleted channel or section, nor a change of the list of servers other than a removal, so those show at the next such read.
+
 After a reconnect or a change of access, an answer that is lost is [asked for again](../crates/client/src/worker/recheck.rs) after 1 to 30 seconds. Until it comes the client counts as disconnected, takes nothing from the hub, and rooms the change may have taken are off the screen.
 
 Known differences:
 
 - The web keeps showing those rooms until its next reconnect.
+- The web's list of servers changes only when the page is loaded again.
 - On macOS closing the window leaves the app in the Dock, signed in and in its call. A second start, a click in the Dock or on a notification brings the window back, and ⌘Q ends the app.
 - The count that the installed web app shows on its icon is on the Windows taskbar button, on the app's icon in the Dock on macOS, and on Linux in docks that read the launcher entry signal.
 - The open navigation and members drawers are solid over a wallpaper, and a closed one casts no shadow. On the web they are see-through, and the shadow stays at the window's edge.
