@@ -18,6 +18,7 @@ import {
   useModelStatus,
   type ModelDownloadState,
 } from "@/lib/chatTranslation/useModelStatus";
+import { reloadPage } from "@/lib/platform/closing";
 
 import { FormRow } from "./VoiceFields";
 
@@ -298,7 +299,7 @@ export function LanguagePane({
             role="alert"
             title={t("language.interface.switchFailed", { name: locales[switching.locale].nativeName })}
           >
-            <Button type="button" variant="secondary" size="sm" onClick={() => window.location.reload()}>
+            <Button type="button" variant="secondary" size="sm" onClick={reloadPage}>
               {t("language.interface.reload")}
             </Button>
           </ModelLine>

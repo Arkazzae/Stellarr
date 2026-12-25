@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 
 import { ServerSettings, type SettingsPaneKey } from "@/components/settings/server/ServerSettings";
 import type { Translator } from "@/i18n";
+import { reloadPage } from "@/lib/platform/closing";
 import { routeAudioOutput } from "@/lib/voice/playback/playback";
 import {
   useDirectory,
@@ -275,7 +276,7 @@ export function ServerSettingsDialog({ open, initialPane, data, reload }: Server
               // Nothing was deleted: the question card has to hear a failure,
               // not close as if the server were gone.
               if (deleted !== true) throw new Error("The server was not deleted.");
-              window.location.reload();
+              reloadPage();
             },
           }
         : {})}
