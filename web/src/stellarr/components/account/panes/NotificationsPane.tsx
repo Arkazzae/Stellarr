@@ -69,8 +69,9 @@ export interface NotificationDeliveryDeviceProps {
 
 /**
  * Account-wide e-mail and push choices, plus the separate enrollment of this
- * device. The switches are stored on the account; enrolling the device is a
- * browser action with its own consent and never changes a global switch.
+ * phone or tablet. The switches are stored on the account; enrolling the
+ * device is a browser action with its own consent and never changes a global
+ * switch.
  */
 export interface NotificationDeliveryProps {
   loading: boolean;
@@ -86,7 +87,8 @@ export interface NotificationDeliveryProps {
   savingPush: boolean;
   emailError: MessageKey | null;
   pushError: MessageKey | null;
-  device: NotificationDeliveryDeviceProps;
+  /** Null on a computer, which gets no push. */
+  device: NotificationDeliveryDeviceProps | null;
   onEmailChange(enabled: boolean): void;
   onPushChange(enabled: boolean): void;
   onEnableDevice(): void;
@@ -522,16 +524,17 @@ function SwitchRow({
  * do about it, with the browser's own words under it for whoever has to help.
  */
 function DeviceRow({
+  device,
   delivery,
   usable,
   checking,
 }: {
+  device: NotificationDeliveryDeviceProps;
   delivery: NotificationDeliveryProps;
   usable: boolean;
   checking: boolean;
 }) {
   const { t } = useLanguage();
-  const { device } = delivery;
 
   let detail: string;
   let control: ReactNode = null;
@@ -604,10 +607,9 @@ function DeviceRow({
 }
 
 /**
- * Delivery over e-mail and Web Push. The two switches belong to the account;
- * the device row below them only enrolls the browser in front of the person.
- * Keeping them apart is what lets a phone and a laptop choose different
- * devices while one global choice says whether push is wanted at all.
+ * Delivery over e-mail and Web Push. The two switches belong to the account,
+ * so a computer shows them both, though push reaches phones and tablets only.
+ * The device row below them enrolls the phone or tablet in the person's hand.
  */
 function DeliveryCard({ delivery }: { delivery: NotificationDeliveryProps }) {
   const { t } = useLanguage();
@@ -632,7 +634,7 @@ function DeliveryCard({ delivery }: { delivery: NotificationDeliveryProps }) {
       ? t("preference.pushUnavailable")
       : !delivery.pushKeyAvailable
         ? t("preference.pushDeviceUnavailable")
-        : t("preference.pushDetail");
+        : t("preference.pushPhones");
 
   return (
     <section className="sc" aria-labelledby={titleId}>
@@ -640,7 +642,7 @@ function DeliveryCard({ delivery }: { delivery: NotificationDeliveryProps }) {
         {t("preference.delivery")}
       </header>
       <div className="sc-b">
-        <p className="nt-note">{t("preference.deliveryIntro")}</p>
+        <p className="nt-note">{t("preference.deliveryAccount")}</p>
         {loading ? <p className="nt-note">{t("preference.deliveryLoading")}</p> : null}
         {loadFailed ? (
           <div className="frm-row nt-solo">
@@ -673,7 +675,9 @@ function DeliveryCard({ delivery }: { delivery: NotificationDeliveryProps }) {
             error={delivery.pushError}
             onChange={delivery.onPushChange}
           />
-          <DeviceRow delivery={delivery} usable={pushUsable} checking={checking} />
+          {delivery.device === null ? null : (
+            <DeviceRow device={delivery.device} delivery={delivery} usable={pushUsable} checking={checking} />
+          )}
         </div>
       </div>
     </section>
@@ -686,10 +690,10 @@ function DeliveryCard({ delivery }: { delivery: NotificationDeliveryProps }) {
  * The table of what reaches you is where it is set: a cell that is a setting
  * of its own is a switch in place, so a choice and its consequence are the
  * same thing on screen. Below it is only what a table cannot say: whether the
- * instance can deliver e-mail or push, whether this device is enrolled, whether
+ * instance can deliver e-mail or push, whether this phone is enrolled, whether
  * the device allows pop-ups at all, and the muted channels, which were set in
  * the channel list and never seen again. The account choices follow the person
- * to every device; enrolling a device in push is done on that device.
+ * to every device; enrolling a phone or tablet in push is done on it.
  */
 export function UserNotificationsPane({
   preferences,

@@ -127,11 +127,20 @@ describe("notification delivery settings", () => {
     const onEnableDevice = vi.fn();
     renderPane(delivery({ onEnableDevice }));
 
-    expect(screen.getByText(/Każde urządzenie zapisujesz do push osobno/)).toBeInTheDocument();
+    expect(screen.getByText(/dotyczy wszystkich naraz/)).toBeInTheDocument();
     expect(screen.getByText(/Przeglądarka zapyta o zgodę dopiero po kliknięciu/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Zapisz to urządzenie" }));
 
     expect(onEnableDevice).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the account's push switch on a computer, says whose it is, and enrolls nothing there", () => {
+    renderPane(delivery({ device: null }));
+
+    expect(screen.getByRole("switch", { name: "Powiadomienia push" })).toBeEnabled();
+    expect(screen.getByText(/na Twoje telefony i tablety/)).toBeInTheDocument();
+    expect(screen.queryByText("To urządzenie")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Zapisz to urządzenie" })).toBeNull();
   });
 
   it("shows an enrolled device with the way to turn it off", async () => {
