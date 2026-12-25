@@ -266,6 +266,11 @@ describe("the words for a change", () => {
       "bots.change.permissionLost",
       { permission: t("bots.permission.history") },
     ],
+    [
+      change("permission.added", null, null, "direct.respond"),
+      "bots.change.permissionGained",
+      { permission: t("bots.permission.direct") },
+    ],
     [change("other"), "bots.change.other", {}],
   ] as const)("words %j", (what, key, values) => {
     expect(describeChange(what, "dice")).toBe(t(key, values));
@@ -283,6 +288,7 @@ describe("the words for a change", () => {
     expect(permissionLabel("history.read", "dice").label).toBe(
       "Read the recent messages of the channel when somebody calls it there, with names, times and attachments",
     );
+    expect(permissionLabel("direct.respond", "dice").label).toBe("Answer members who write to it in private");
     expect(permissionLabel("voice.join", "dice")).toEqual({ label: "voice.join", more: null });
   });
 });
