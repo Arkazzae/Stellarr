@@ -196,7 +196,9 @@ From 0.2.0 on, the app updates itself; the deb, the rpm, and the Arch package as
 
 ### In the browser
 
-On a phone, or if you prefer the browser, open your instance over trusted HTTPS. After joining, choose **Install Stellarr** from the menu beneath the server list. Chrome and Edge offer an install dialog when available. In Safari on iPhone or iPad, choose **Share → Add to Home Screen**. On macOS, choose **File → Add to Dock**. The icon opens all your servers on that instance. For mentions and direct messages on a closed app, enable [Web Push](docs/admin/notifications.md).
+Open your instance over trusted HTTPS. Nothing has to be installed, on a computer or on a phone.
+
+On a phone or tablet, you can also install Stellarr as an app from the browser: after joining, choose **Install Stellarr** from the menu beneath the server list. Chrome on Android offers an install dialog. In Safari on iPhone or iPad, choose **Share → Add to Home Screen**. The icon opens all your servers on that instance, and with [Web Push](docs/admin/notifications.md#web-push) mentions and direct messages reach the phone while the app is closed. On a computer, **Install Stellarr** leads to the desktop app.
 
 ---
 

@@ -18,9 +18,11 @@ Create additional servers from the far-left server rail. Inside each server, tex
 
 ## Installed web app (PWA)
 
-When served over trusted HTTPS, users can install each Stellarr instance as a standalone desktop or mobile app (**Install Stellarr** beneath the server rail, **Share → Add to Home Screen** on iOS/iPadOS, or **File → Add to Dock** on macOS):
+On a phone or tablet, users can install each Stellarr instance served over trusted HTTPS as an app of its own (**Install Stellarr** in the menu beneath the server rail on Android, or **Share → Add to Home Screen** in Safari on iOS/iPadOS). On a computer, **Install Stellarr** leads to the [desktop app](../../README.md#desktop-app) instead, and the web client stays an ordinary browser tab without a service worker, Web Push, or an app badge.
 
-- **Unread app badge:** Syncs the OS dock/launcher badge with unread direct messages and `@mention` notifications across accessible channels.
+The installed app on a phone or tablet adds:
+
+- **Unread app badge:** Syncs the badge on the home screen icon with unread direct messages and `@mention` notifications across accessible channels.
 - **Share target:** Sharing photos, videos, or files from the OS share sheet into an installed Stellarr app opens a picker to drop them straight into a channel or direct message.
 - **Deep links & shortcuts:** System push notifications and app-icon shortcuts open the target conversation directly after verifying live server access.
 
