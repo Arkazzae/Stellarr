@@ -1,11 +1,87 @@
 use super::*;
-use windows_sys::Win32::{
-    Networking::WindowsWebServices::*,
-    UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+use windows_sys::{
+    Win32::{
+        Networking::WindowsWebServices::*,
+        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+    },
+    core::HRESULT,
 };
+#[cfg(test)]
+mod tests;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
+}
+
+/// A record the system answered with. Its memory is the system's, and is
+/// given back when this is dropped, however the reading ended.
+///
+/// Fields are read through the pointer, never through a reference to the
+/// whole record: an older system's record is shorter than the type here.
+/// Those read are of version 1, which every system has.
+struct Record<T> {
+    raw: *mut T,
+    free: unsafe extern "system" fn(*const T),
+}
+impl<T> Record<T> {
+    /// What a call that ended with `code` put in `raw`, if it went well.
+    ///
+    /// # Safety
+    /// After a `code` of 0, `raw` is null or a record as webauthn.h has it,
+    /// which nobody else frees and `free` is for.
+    unsafe fn new(
+        code: HRESULT,
+        raw: *mut T,
+        free: unsafe extern "system" fn(*const T),
+    ) -> ResultWire<Self> {
+        if code != 0 || raw.is_null() {
+            return Err(CLOSED);
+        }
+        Ok(Self { raw, free })
+    }
+}
+impl<T> Drop for Record<T> {
+    fn drop(&mut self) {
+        // SAFETY: the record is ours to free, see `new`, and nothing read
+        // from it outlives this.
+        unsafe { (self.free)(self.raw) }
+    }
+}
+impl Record<WEBAUTHN_CREDENTIAL_ATTESTATION> {
+    fn response(&self, options: &Options) -> ResultWire<Value> {
+        let raw = self.raw;
+        // SAFETY: not null and alive as long as `self`, see `new`. `buffer`
+        // takes a null pointer only with no length.
+        unsafe {
+            options.response(
+                buffer((*raw).pbCredentialId, (*raw).cbCredentialId as usize)?,
+                buffer(
+                    (*raw).pbAuthenticatorData,
+                    (*raw).cbAuthenticatorData as usize,
+                )?,
+                &[],
+                &[],
+            )
+        }
+    }
+}
+impl Record<WEBAUTHN_ASSERTION> {
+    fn response(&self, options: &Options) -> ResultWire<Value> {
+        let raw = self.raw;
+        // SAFETY: as above. A key that was asked for by its id may name no
+        // user: null, with no length.
+        unsafe {
+            options.response(
+                buffer((*raw).Credential.pbId, (*raw).Credential.cbId as usize)?,
+                buffer(
+                    (*raw).pbAuthenticatorData,
+                    (*raw).cbAuthenticatorData as usize,
+                )?,
+                buffer((*raw).pbSignature, (*raw).cbSignature as usize)?,
+                buffer((*raw).pbUserId, (*raw).cbUserId as usize)?,
+            )
+        }
+    }
 }
 
 pub(super) fn perform(mut options: Options) -> ResultWire<Value> {
@@ -37,7 +113,7 @@ pub(super) fn perform(mut options: Options) -> ResultWire<Value> {
     };
     let required = WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED;
     // SAFETY: all pointers refer to owned buffers kept alive during these
-    // synchronous calls. Only read the version 1 prefix of DLL-owned records.
+    // synchronous calls, and each answer goes with the function that frees it.
     unsafe {
         let window = GetForegroundWindow();
         let mut pid = 0;
@@ -83,26 +159,11 @@ pub(super) fn perform(mut options: Options) -> ResultWire<Value> {
                 ..Default::default()
             };
             let mut raw = std::ptr::null_mut();
-            if WebAuthNAuthenticatorMakeCredential(
+            let code = WebAuthNAuthenticatorMakeCredential(
                 window, &relying, &who, &params, &client, &make, &mut raw,
-            ) != 0
-                || raw.is_null()
-            {
-                return Err(CLOSED);
-            }
-            let result = (|| {
-                options.response(
-                    buffer((*raw).pbCredentialId, (*raw).cbCredentialId as usize)?,
-                    buffer(
-                        (*raw).pbAuthenticatorData,
-                        (*raw).cbAuthenticatorData as usize,
-                    )?,
-                    &[],
-                    &[],
-                )
-            })();
-            WebAuthNFreeCredentialAttestation(raw);
-            result
+            );
+            let made = Record::new(code, raw, WebAuthNFreeCredentialAttestation)?;
+            made.response(&options)
         } else {
             let get = WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS {
                 dwVersion: 1,
@@ -112,24 +173,9 @@ pub(super) fn perform(mut options: Options) -> ResultWire<Value> {
                 ..Default::default()
             };
             let mut raw = std::ptr::null_mut();
-            if WebAuthNAuthenticatorGetAssertion(window, rp.as_ptr(), &client, &get, &mut raw) != 0
-                || raw.is_null()
-            {
-                return Err(CLOSED);
-            }
-            let result = (|| {
-                options.response(
-                    buffer((*raw).Credential.pbId, (*raw).Credential.cbId as usize)?,
-                    buffer(
-                        (*raw).pbAuthenticatorData,
-                        (*raw).cbAuthenticatorData as usize,
-                    )?,
-                    buffer((*raw).pbSignature, (*raw).cbSignature as usize)?,
-                    buffer((*raw).pbUserId, (*raw).cbUserId as usize)?,
-                )
-            })();
-            WebAuthNFreeAssertion(raw);
-            result
+            let code =
+                WebAuthNAuthenticatorGetAssertion(window, rp.as_ptr(), &client, &get, &mut raw);
+            Record::new(code, raw, WebAuthNFreeAssertion)?.response(&options)
         }
     }
 }
