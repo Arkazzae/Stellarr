@@ -10,10 +10,13 @@ use super::*;
 use crate::appearance::rows::{TITLE, px, snap};
 use crate::controls::{Place, State};
 use stellarr_client::chat_ops::admin::bots::{
-    Action as Bot, App, Catalogue, Change as Difference, ChangeSet, Entry, Installation, Party, Use,
+    Action as Bot, App, COMMANDS, Catalogue, Change as Difference, ChangeSet, Entry, HISTORY,
+    Installation, Party, Use,
 };
 use stellarr_client::chat_ops::agenda::clock;
-use stellarr_ui::text::{LineBox, bidi};
+use stellarr_ui::text::LineBox;
+
+mod calls;
 
 /// What the pane shows besides the list: a bot being installed or managed,
 /// the channels ticked for it, and what the last change did.
@@ -33,17 +36,6 @@ fn rooms(i: &Installation) -> Vec<(Use, String)> {
         .into_iter()
         .flat_map(|what| i.channels(what).iter().map(move |id| (what, id.clone())))
         .collect()
-}
-/// Names a manifest's author wrote sit in a run isolated for direction, so
-/// a directional character in them cannot reorder what is around them. Text
-/// without one needs no isolation, and the marks would take its whole line
-/// out of the app's own typeface.
-fn isolate(text: &str) -> String {
-    if text.lines().any(bidi::directional) {
-        format!("\u{2068}{text}\u{2069}")
-    } else {
-        text.to_owned()
-    }
 }
 fn same(a: &Party, b: &Party) -> bool {
     a.name == b.name && a.url == b.url
@@ -77,7 +69,11 @@ fn explanation(state: &str) -> &'static str {
 /// What the channels for one thing are listed under.
 fn heading(what: Use) -> &'static str {
     match what {
-        Use::Answer => web!("srv.bots.channels"),
+        Use::Answer => tr!(
+            "Kanały, na których można go zawołać",
+            "Channels where members can call it",
+            "Kanäle, in denen Mitglieder ihn rufen können"
+        ),
         Use::Post => web!("srv.bots.messageChannels"),
     }
 }
@@ -88,8 +84,12 @@ fn option_kind(kind: &str) -> &'static str {
         _ => web!("srv.bots.type.string"),
     }
 }
-/// One difference between two revisions, worded for a person.
-fn difference(c: &Difference) -> String {
+/// One difference between two revisions of the bot called `slug`, worded for
+/// a person.
+fn difference(c: &Difference, slug: &str) -> String {
+    if let Some(call) = calls::difference(c, slug) {
+        return call;
+    }
     let form = match (c.what.as_str(), &c.command, &c.option) {
         ("description", None, _) => web_form!("srv.bots.change.description"),
         ("description", _, None) => web_form!("srv.bots.change.descriptionCommand"),
@@ -226,21 +226,32 @@ impl ChatScene {
         }
         b.push(fact(web!("srv.bots.review.version"), app.version.as_str()));
 
-        if app.may(Use::Answer) {
+        if app.asks(COMMANDS) {
             b.push(Block::Section(web!("srv.bots.commands").into()));
             b.push(Block::Own(Box::new(commands(app))));
 
             b.push(Block::Section(web!("srv.bots.review.sendsTitle").into()));
+            // One that reads the channel learns names and other messages.
+            let sends_not = if app.asks(HISTORY) {
+                tr!(
+                    "Nie otrzymuje profili ani ról członków. Identyfikator członka jest inny na każdym serwerze i zmienia się po ponownym zainstalowaniu bota.",
+                    "It does not receive members' profiles or roles. The identifier for a member differs on every server, and it differs again if the bot is reinstalled.",
+                    "Es erhält weder Profile noch Rollen der Mitglieder. Die Kennung eines Mitglieds ist auf jedem Server anders und ändert sich noch einmal, wenn der Bot neu installiert wird."
+                )
+            } else {
+                web!("srv.bots.review.sendsNot")
+            };
             let sends = Prose::default()
                 .last()
                 .note(language::filled(
                     web_form!("srv.bots.review.sends"),
                     &run_by,
                 ))
-                .note(web!("srv.bots.review.sendsNot"))
+                .note(sends_not)
                 .note(web!("srv.bots.review.reply"));
             b.push(Block::Own(Box::new(sends)));
         }
+        calls::review(app, b);
         if app.may(Use::Post) {
             b.push(Block::Section(web!("srv.bots.review.postsTitle").into()));
             let posts = Prose::default()
@@ -264,7 +275,7 @@ impl ChatScene {
         let [commands, messages] = Use::ALL.map(|what| self.ticked(what).len());
         let none = commands + messages == 0;
         let note = if none {
-            web!("srv.bots.review.needsChannel").into()
+            calls::no_channel(app).into()
         } else if Use::ALL.into_iter().all(|what| app.may(what)) {
             // The first list is out of sight by now.
             language::filled(
@@ -282,7 +293,7 @@ impl ChatScene {
             note,
             vec![
                 button(web!("common.cancel"), Act::BotBack, Tone::Plain).off(busy),
-                install.off(busy || none),
+                install.off(busy || none && !app.needs_no_channel()),
             ],
         ));
     }
@@ -297,7 +308,7 @@ impl ChatScene {
             )
         };
         b.push(Block::Section(isolate(&app.name)));
-        b.push(Words::empty(explanation(&i.state)));
+        b.push(Words::empty(calls::explanation(i)));
         if !app.enabled {
             b.push(Words::empty(web!("srv.bots.explain.disabled")));
         }
@@ -346,13 +357,14 @@ impl ChatScene {
                 ))
                 .note(web!("srv.bots.revision.differences"));
             for (n, c) in p.difference.changes.iter().enumerate() {
-                let line = format!("• {}", difference(c));
+                let line = format!("• {}", difference(c, &app.slug));
                 waits.push(vec![(line, false)], 0, if n == 0 { 10 } else { 0 });
             }
             b.push(Block::Own(Box::new(waits)));
             let label = language::filled(web_form!("srv.bots.revision.accept"), &newer);
             b.push(accept(&label, Act::BotAcceptVersion));
         }
+        calls::manage(app, &i.permissions, b);
         for what in Use::ALL.into_iter().filter(|what| i.may(*what)) {
             let ticked = self.ticked(what);
             let (help, empty) = match what {
@@ -509,7 +521,8 @@ impl ChatScene {
                 };
                 let uses = Use::ALL.into_iter().filter(|what| entry.app.may(*what));
                 let chosen: Vec<_> = uses.map(|what| (what, self.ticked(what))).collect();
-                if chosen.iter().any(|(_, rooms)| !rooms.is_empty()) {
+                let any = chosen.iter().any(|(_, rooms)| !rooms.is_empty());
+                if any || entry.app.needs_no_channel() {
                     self.bot_apply(ChangeSet::Install(chosen))
                 }
             }

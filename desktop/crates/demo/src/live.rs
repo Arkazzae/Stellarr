@@ -161,6 +161,7 @@ impl Row {
             playing: 0,
             band: false,
             line: Default::default(),
+            unanswered: vec![],
         };
         row.translate(by);
         row.follow_poll();
@@ -545,6 +546,15 @@ impl ChatScene {
         // Whether the reader follows what arrives is settled before it does.
         let near = self.at_bottom();
         let landed = self.merge_rows(index, rows);
+        self.note_unanswered();
+        // A bot that has answered writes no more.
+        if landed == Landed::Arrived
+            && let Some(m) = self.room().messages.last().and_then(Row::wire)
+            && m.integration.is_some()
+        {
+            let author = m.author.id.clone();
+            self.remove_typist(&author);
+        }
         self.fit_older_band();
         // The last message says whether the day stands over the commands.
         self.pad_rooms();
@@ -577,6 +587,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            bots: Some(&self.callable),
             translations: &self.translations,
         };
         let mut rows = rows.into_iter().fuse();

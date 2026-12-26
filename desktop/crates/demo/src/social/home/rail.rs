@@ -542,7 +542,9 @@ impl ChatScene {
         self.paint_open(s, r, on, hot);
         let ground = mix(self.rail_lit(PANEL, OVER, hot), self.rail_tone(ROOM), on);
         let face = row_face(r);
-        self.person_face(s, face, &user.id, Some(&user.presence), ground);
+        let bot = c.bot().is_some();
+        let presence = (!bot).then_some(user.presence.as_str());
+        self.person_face(s, face, &user.id, presence, ground);
         let unread = c.unread > 0;
         let call = self.dm_in_call(id);
         let x = r.x + 52;
@@ -574,7 +576,16 @@ impl ChatScene {
         let ink = self.rail_lit(BODY, INK, if unread { 255 } else { on.max(hot) });
         let face = Face::new(14, if unread { 600 } else { 500 });
         let y = LineBox::below(14, 1820, r.y, top);
-        view::label_face(s, name_x, y, name_end, &user.display_name, face, ink);
+        let mut name = std::borrow::Cow::from(&user.display_name);
+        if bot {
+            // The name gives way to the label after it.
+            let tag = view::tag_width(bot::tag()) as i32 + 8;
+            let room = (name_end - name_x - tag).max(0) as u32;
+            name = crate::shell::ellipsize_face(&name, face, room).into();
+            let at = name_x + face.width(&name) as i32 + 8;
+            view::draw_tag(s, at, r.y + if unread { 3 } else { 4 }, bot::tag());
+        }
+        view::label_face(s, name_x, y, name_end, &name, face, ink);
         // The preview line ends in the count, or the call when all is read.
         let mut line_end = right;
         if unread {

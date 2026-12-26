@@ -410,12 +410,14 @@ impl ChatScene {
         });
     }
     /// The bar over the field while replying: web `.comp-reply`, with the
-    /// verb faint and the author in ink.
+    /// verb faint and the author in ink. What the answer `does`, if anything,
+    /// stays whole at its end.
     pub(crate) fn paint_bar(
         &self,
         s: &mut Surface,
         r: Rect,
         parts: [(&str, Face, Color); 3],
+        does: Option<&str>,
         close: Option<(Rect, Look)>,
     ) {
         let tones = &self.appearance.tones;
@@ -423,10 +425,18 @@ impl ChatScene {
         s.group(pose, r, |s| {
             s.rounded(r, 10, tones.surface_pop);
             s.border(r, 10, 1, tones.line_subtle);
-            let end = match close {
+            let mut end = match close {
                 Some((x, _)) => x.x - 10,
                 None => r.x + r.width as i32 - 11,
             };
+            if let Some(does) = does {
+                // `.comp-reply-calls`.
+                let face = Face::regular(12);
+                let x = (end - face.width(does) as i32).max(r.x + 13);
+                let y = LineBox::centred(12, r.y, r.height);
+                view::label_face(s, x, y, end, does, face, BODY);
+                end = x - 10;
+            }
             let mut x = r.x + 13;
             for (text, face, color) in parts {
                 if text.is_empty() || x >= end {
@@ -874,7 +884,7 @@ impl ChatScene {
                 (flat.as_str(), plain, DIM),
             ];
             let close = control(Cancel).map(|r| (r, self.look(Cancel)));
-            self.paint_bar(s, bar, parts, close);
+            self.paint_bar(s, bar, parts, self.reply_calls(), close);
         }
         self.paint_chips(s);
         if self.taping() {

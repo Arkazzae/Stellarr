@@ -115,6 +115,7 @@ fn row(author: usize, time: String, body: String, likes: u32) -> Row {
         playing: 0,
         band: false,
         line: Default::default(),
+        unanswered: vec![],
     }
 }
 

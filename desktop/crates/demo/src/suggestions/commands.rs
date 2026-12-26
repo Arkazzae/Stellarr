@@ -841,18 +841,14 @@ impl ChatScene {
     /// Reads the channel's bot commands each time a list opens. The ones
     /// read before stand meanwhile.
     pub(super) fn ask_for_bots(&mut self, fresh: bool) {
-        let p = &mut self.suggestions;
+        let p = &self.suggestions;
         let elsewhere = p.request.is_none_or(|(room, _)| room != self.active);
         let without = self.social.open || self.panel.reading();
         if without || self.action.is_some() || !(fresh || elsewhere) {
             return;
         }
-        if elsewhere {
-            p.bots.clear();
-        }
-        p.generation = p.generation.wrapping_add(1);
-        p.request = Some((self.active, p.generation));
-        self.action = Some(Action::Chat(self.active, Op::SuggestCommands(p.generation)));
+        let token = self.next_offer();
+        self.action = Some(Action::Chat(self.active, Op::SuggestCommands(token)));
     }
     /// The one command `word`, a slash and a name, calls whole and that has
     /// something to be told. A name that more than one command answers to

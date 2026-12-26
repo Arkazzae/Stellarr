@@ -347,6 +347,7 @@ mod tests {
             }),
             last_message: None,
             held: false,
+            program: None,
         }
     }
     /// The encrypted conversation of `state()` and two plain ones.

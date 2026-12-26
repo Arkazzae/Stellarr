@@ -1175,6 +1175,7 @@ impl ChatScene {
                 OldServerClose => web!("common.close"),
                 Input => {
                     r = g.text;
+                    about = self.reply_calls().map(Into::into);
                     item = self.composer_name();
                     &item
                 }

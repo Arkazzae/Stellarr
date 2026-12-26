@@ -2,12 +2,33 @@ use super::*;
 use crate::roster::{Anchor, Answer, Posted};
 use stellarr_client::chat_ops::admin::Bot;
 use stellarr_client::chat_ops::integration::{Card, Integration};
+use stellarr_ui::text::bidi;
 
+/// Names a manifest's author wrote sit in a run isolated for direction, so
+/// a directional character in them cannot reorder what is around them. Text
+/// without one needs no isolation, and the marks would take its whole line
+/// out of the app's own typeface.
+pub(crate) fn isolate(text: &str) -> String {
+    if text.lines().any(bidi::directional) {
+        format!("\u{2068}{text}\u{2069}")
+    } else {
+        text.to_owned()
+    }
+}
 pub(super) fn tag(kind: Integration) -> &'static str {
     match kind {
         Integration::Bot => "Bot",
         Integration::Webhook => "Webhook",
     }
+}
+/// What a bot that may read a channel's messages does there, said where it is
+/// called and on its card.
+pub(crate) fn reads_history() -> &'static str {
+    tr!(
+        "Czyta ostatnie wiadomości, gdy go zawołasz",
+        "Reads recent messages here when called",
+        "Liest hier die letzten Nachrichten, wenn Sie ihn rufen"
+    )
 }
 /// Who wrote a message, as their card is opened from it.
 struct Writer {
@@ -30,6 +51,9 @@ impl Writer {
 }
 impl Row {
     pub(crate) fn tag(&self) -> Option<&'static str> {
+        if self.private().is_some_and(|private| private.bot) {
+            return Some(tag(Integration::Bot));
+        }
         self.wire()?.integration.as_ref().map(|i| tag(i.kind))
     }
 }
@@ -83,14 +107,17 @@ impl ChatScene {
     }
     /// The card of a bot whose command is chosen, beside its name there.
     pub(crate) fn open_command_bot(&mut self, bot: &Bot) {
+        self.open_bot(bot.author_id.clone(), bot.name.clone(), Anchor::Command);
+    }
+    /// The card of the bot that writes as `author`.
+    pub(crate) fn open_bot(&mut self, author: String, name: String, anchor: Anchor) {
         let posted = Posted {
             kind: Integration::Bot,
-            name: bot.name.clone(),
+            name,
             answer: Answer::Waiting,
         };
-        let author = bot.author_id.clone();
         let ask = Op::BotCard(author.clone());
-        self.ask_integration(author, posted, Anchor::Command, ask);
+        self.ask_integration(author, posted, anchor, ask);
     }
     /// Shows what is known of an integration and asks the server for the
     /// rest of its card.

@@ -881,6 +881,13 @@ impl Chat<'_> {
                 {
                     self.out.emit(Event::Typing(n)).await;
                 }
+                // A bot that a private conversation is with writes in it.
+                if self.authorized
+                    && let Some(talk) = &self.vault.opened
+                    && let Some(n) = typing::notice(&data, talk, &self.cache.scope().user_id)
+                {
+                    self.out.emit(Event::Typing(n)).await;
+                }
                 return Ok(());
             }
             "EncryptionAccountChanged" => {
@@ -1092,6 +1099,8 @@ impl Chat<'_> {
         // resetting an open room or blocking the socket on a slow snapshot.
         let mut changes = crate::live::Changes::default();
         let mut notify_at = None;
+        // When the bots of the channel are read again.
+        let mut bots_at = None;
         let mut reads = VecDeque::<crate::live::Read>::new();
         let mut reading = None;
         let mut receipts = VecDeque::<String>::new();
@@ -1206,6 +1215,12 @@ impl Chat<'_> {
                     self.out.emit(Event::Changed(std::mem::take(&mut changes))).await;
                     continue;
                 }
+                _ = sleep_until(bots_at.unwrap_or_else(Instant::now)), if bots_at.is_some() => {
+                    bots_at = None;
+                    changes.commands = true;
+                    notify_at.get_or_insert_with(Instant::now);
+                    continue;
+                }
                 _ = sleep_until(self.recheck.next().unwrap_or_else(Instant::now)), if self.recheck.waiting() => {
                     self.recheck.begin(&self.api);
                     continue;
@@ -1261,6 +1276,11 @@ impl Chat<'_> {
                             self.out.emit(Event::Entry(entry)).await;
                         }
                     }
+                    if let Update::Event(name, data) = &update
+                        && crate::live::bots_changed(self.cache.scope(), name, data)
+                    {
+                        bots_at.get_or_insert_with(|| Instant::now() + crate::live::spread());
+                    }
                     match update {
                         Update::Joined(channel) if channel == self.channel() => {
                             self.recheck.room = Some(channel.clone());
@@ -1294,6 +1314,7 @@ impl Chat<'_> {
                             reads.clear();
                             reading = None;
                             notify_at = None;
+                            bots_at = None;
                             snapshot = None;
                             social_dirty = false;
                             badge = None;
@@ -1986,7 +2007,7 @@ impl Chat<'_> {
                         Err(SESSION) => return Err(SESSION),
                         // A failed autocomplete lookup must never replace a foreground dialog.
                         Err(_) if suggestion.is_some() => {
-                            ResultView::Suggested(suggestion.unwrap(), Vec::new())
+                            ResultView::Suggested(suggestion.unwrap(), None)
                         }
                         Err(ACCESS) => ResultView::Error("Brak dostępu lub usunięto wiadomość."),
                         Err(error) => ResultView::Error(error),

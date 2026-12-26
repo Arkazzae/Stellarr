@@ -26,10 +26,11 @@ impl ChatScene {
                 let row = self.rail_place(b)?;
                 let c = p.list.conversations.iter().find(|c| c.id == *id)?;
                 let read = c.unread == 0;
-                let mut marks = vec![(
-                    row_face(row),
-                    presence(p.user(&c.peer.id).unwrap_or(&c.peer)),
-                )];
+                let mut marks = vec![];
+                if c.bot().is_none() {
+                    let state = presence(p.user(&c.peer.id).unwrap_or(&c.peer));
+                    marks.push((row_face(row), state));
+                }
                 if self.wears_lock(c) {
                     marks.push((lock_mark(row, !read), web!("e2ee.lock")));
                 }

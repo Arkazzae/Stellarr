@@ -96,10 +96,19 @@ impl ChatScene {
             out.push((Button::CloseNotice, close, web!("common.close")));
         }
     }
-    /// `.dm-who`: the face, the name and the lock, 12 px apart.
+    /// `.dm-who`: the face, the name and what follows it, 12 px apart.
     fn who_width(&self, c: &Conversation) -> i32 {
-        let lock = if self.wears_lock(c) { LOCK } else { 0 };
-        24 + 12 + name_face().width(&c.peer.display_name) as i32 + lock
+        24 + 12 + name_face().width(&c.peer.display_name) as i32 + self.who_mark(c)
+    }
+    /// The room for what follows the name: the lock, or that it is a bot's.
+    fn who_mark(&self, c: &Conversation) -> i32 {
+        if c.bot().is_some() {
+            12 + view::tag_width(bot::tag()) as i32
+        } else if self.wears_lock(c) {
+            LOCK
+        } else {
+            0
+        }
     }
     /// Whether the lock stands beside the person's name, here and in the
     /// rail: the conversation is encrypted. During a call this device is in,
@@ -116,7 +125,7 @@ impl ChatScene {
     /// one takes over from, and in a locked conversation, whose keys a call
     /// asks for first. A conversation whose call cannot be made keeps them
     /// too, faint, and pressing one says why, as `DmRoom` does for a blocked
-    /// call.
+    /// call. A bot is nobody to call.
     fn head_pills(&self) -> Vec<(Button, &'static str)> {
         let p = &self.social;
         let mut pills = Vec::new();
@@ -124,7 +133,7 @@ impl ChatScene {
         if self.call_blocked().is_some() {
             pills.push((Button::Refused("phone"), "phone"));
             pills.push((Button::Refused("camera"), "camera"));
-        } else if self.voice.is_some() {
+        } else if self.voice.is_some() && c.bot().is_none() {
             pills.push((Button::Call, "phone"));
             pills.push((Button::Camera, "camera"));
         }
@@ -150,7 +159,7 @@ impl ChatScene {
     /// their word.
     fn call_blocked(&self) -> Option<&'static str> {
         let p = &self.social;
-        let c = p.current()?;
+        let c = p.current().filter(|c| c.bot().is_none())?;
         (self.voice.is_some() && !self.in_this_call() && !encrypted(c) && !p.callable(c))
             .then(unsettled)
     }
@@ -344,11 +353,12 @@ impl ChatScene {
                 Button::Who => {
                     let u = p.user(&c.peer.id).unwrap_or(&c.peer);
                     let at = Rect::new(r.x, r.y + 1, 24, 24);
-                    self.person_face(s, at, &u.id, Some(&u.presence), ROOM);
-                    let lock = self.wears_lock(c);
+                    let bot = c.bot().is_some();
+                    let presence = (!bot).then_some(u.presence.as_str());
+                    self.person_face(s, at, &u.id, presence, ROOM);
                     let right = r.x + r.width as i32;
                     let left = r.x + 36;
-                    let room = (right - left - if lock { LOCK } else { 0 }).max(0) as u32;
+                    let room = (right - left - self.who_mark(c)).max(0) as u32;
                     let face = name_face();
                     let name = crate::shell::ellipsize_face(&u.display_name, face, room);
                     let y = r.y + centred(16, r.height);
@@ -358,8 +368,11 @@ impl ChatScene {
                         // `text-underline-offset: 3px`.
                         s.fill(Rect::new(left, y + baseline(16) + 3, long, 1), INK);
                     }
-                    if lock {
-                        icon(s, "lock", left + long as i32 + 12, r.y + 6, 14, DIM);
+                    let after = left + long as i32 + 12;
+                    if bot {
+                        view::draw_tag(s, after, r.y + 4, bot::tag());
+                    } else if self.wears_lock(c) {
+                        icon(s, "lock", after, r.y + 6, 14, DIM);
                     }
                     if focus(b) {
                         self.focus_ring(s, *r, 6);
@@ -443,7 +456,9 @@ impl ChatScene {
             }
             Button::Camera => web!("voiceBar.cameraStart"),
             Button::Chat => web!("dm.chat"),
+            Button::Profile(_) if self.social.bot().is_some() => bot::about(),
             Button::Profile(_) if c.is_some() => web!("common.profile"),
+            Button::HideProfile if self.social.bot().is_some() => web!("common.close"),
             Button::HideProfile => web!("dm.closeProfile"),
             _ => return None,
         })
@@ -451,6 +466,9 @@ impl ChatScene {
     /// `.topic`, what the person says of themselves; gone on a phone.
     pub(super) fn talk_topic(&self) -> Option<String> {
         let c = self.social.current().filter(|_| !self.phone())?;
+        if c.bot().is_some() {
+            return None;
+        }
         let u = self.social.user(&c.peer.id).unwrap_or(&c.peer);
         Some(match custom(u) {
             Some(status) => format!("{} · {status}", presence(u)),
@@ -472,8 +490,10 @@ impl ChatScene {
         let p = &self.social;
         let mut rows = Vec::new();
         // Earlier encrypted history read in a plain conversation has no
-        // switch to offer; an encrypted one read only keeps its rows.
-        let Some(c) = p.current().filter(|c| !p.history || encrypted(c)) else {
+        // switch to offer; an encrypted one read only keeps its rows. One
+        // with a bot is never encrypted.
+        let offers = |c: &&Conversation| c.bot().is_none() && (!p.history || encrypted(c));
+        let Some(c) = p.current().filter(offers) else {
             return rows;
         };
         let name = c.peer.display_name.as_str();
@@ -590,6 +610,10 @@ impl ChatScene {
         if p.writable() || p.history && !encrypted(c) || !self.talk_shown() {
             return None;
         }
+        if c.bot().is_some() {
+            let away = crate::chat_ops::given::unavailable(&c.peer.display_name);
+            return Some((away, None));
+        }
         if p.kept.is_some() && p.code() {
             // The key kept on this device is being tried.
             return Some((web!("e2ee.unlock.working").into(), None));
@@ -685,8 +709,9 @@ impl ChatScene {
         s.rounded(note, 14, FIELD);
         s.border(note, 14, 1, self.appearance.tones.line_subtle);
         // Centred beside a wrapped button, as the web's note centres it.
-        let lock = note.y + (note.height as i32 - 16) / 2;
-        icon(s, "lock", note.x + NOTE_PAD, lock, 16, DIM);
+        let mark = note.y + (note.height as i32 - 16) / 2;
+        let glyph = self.social.bot().map_or("lock", |_| "bot");
+        icon(s, glyph, note.x + NOTE_PAD, mark, 16, DIM);
         let lines = note_lines(&text, note.width);
         let top = note.y + (note.height as i32 - 21 * lines.len() as i32) / 2;
         for (i, line) in lines.iter().enumerate() {

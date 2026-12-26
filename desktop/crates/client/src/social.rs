@@ -23,6 +23,13 @@ pub struct User {
     #[serde(flatten)]
     pub profile: Box<Profile>,
 }
+impl User {
+    /// The row a bot writes under, not an account. Its username is the
+    /// server's own, with a colon, which registration gives to nobody.
+    pub fn is_bot(&self) -> bool {
+        self.username.starts_with("bot:")
+    }
+}
 impl std::ops::Deref for User {
     type Target = Profile;
     fn deref(&self) -> &Profile {
@@ -78,6 +85,24 @@ pub struct Conversation {
     /// its encryption: that waits for the person's consent here.
     #[serde(skip)]
     pub held: bool,
+    /// What the server says of the peer when that is a bot, see
+    /// [`Conversation::bot`].
+    #[serde(default, rename = "bot")]
+    pub program: Option<Box<Bot>>,
+}
+/// The bot at the other end of a conversation: nobody's account, and never
+/// encrypted, as whoever runs it reads what it is sent.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+pub struct Bot {
+    pub slug: String,
+    pub operator: Operator,
+    /// It may answer the reader now. Its worker may still be away.
+    pub available: bool,
+}
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+pub struct Operator {
+    pub name: String,
+    pub url: Option<String>,
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -106,6 +131,16 @@ impl Conversation {
     /// Plaintext may go out here, to the server and from this device.
     pub fn plain(&self) -> bool {
         self.takes_plain() && !self.held
+    }
+    /// The bot this conversation is with. What this device knows as
+    /// encrypted is a person's, whatever the server says of it: no word of
+    /// the server's takes the lock off.
+    pub fn bot(&self) -> Option<&Bot> {
+        self.program.as_deref().filter(|_| self.plain())
+    }
+    /// What stands after the `@`: a person's username, or a bot's slug.
+    pub fn handle(&self) -> &str {
+        self.bot().map_or(&self.peer.username, |bot| &bot.slug)
     }
 }
 #[derive(Debug, Deserialize, Default)]
@@ -1193,4 +1228,28 @@ impl Moment {
         };
         (image.width(), image.height(), image.as_raw())
     }
+}
+
+#[test]
+fn a_conversation_with_a_bot_says_so_and_never_takes_the_lock_off() {
+    let mut value = json!({
+        "id":"dm",
+        "peer":{"id":"helium","username":"bot:4f1c","displayName":"Helium"},
+        "unread":0,
+        "encryption":{"state":"off","requestedById":null,"enabledAt":null,"currentEpochId":null},
+        "lastMessage":null
+    });
+    let read = |value: &Value| serde_json::from_value::<Conversation>(value.clone()).unwrap();
+    assert!(read(&value).bot().is_none(), "a server from before");
+    assert!(read(&value).peer.is_bot());
+    value["bot"] = Value::Null;
+    assert!(read(&value).bot().is_none());
+    value["bot"] =
+        json!({"slug":"helium","operator":{"name":"Domowe Boty","url":null},"available":true});
+    let with = read(&value);
+    assert!(with.bot().is_some_and(|bot| bot.available));
+    let held = Conversation { held: true, ..with };
+    assert!(held.bot().is_none(), "it was encrypted on this device");
+    value["encryption"]["state"] = "on".into();
+    assert!(read(&value).bot().is_none());
 }

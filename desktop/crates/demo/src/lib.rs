@@ -122,6 +122,8 @@ struct Row {
     band: bool,
     /// What stands under its words where messages are translated.
     line: translation::Line,
+    /// The bots it called that gave no answer.
+    unanswered: Vec<chat_ops::given::Note>,
 }
 
 /// `.reply-line`: the answered message on one line, and the 2 px under it.
@@ -284,6 +286,11 @@ impl Row {
         self.private().map_or(0, |p| p.tail)
     }
 
+    /// All that stands under the message and is not a part of it.
+    fn foot(&self, column: u32) -> u32 {
+        self.tail() + self.notes_height(column)
+    }
+
     /// How tall the row is laid out. Its lines may end between two pixels,
     /// which every row under it feels.
     fn height(&self, column: u32, style: Type) -> Tall {
@@ -295,7 +302,7 @@ impl Row {
             Some(edit) => Tall::px(edit.height()),
             None => self.body_tall(column, self.body_type(style)),
         };
-        let around = self.body_top(style) + style.pad + self.tail();
+        let around = self.body_top(style) + style.pad + self.foot(column);
         let whole = around + self.extra_height(column, style);
         let rest = self.over_rest(style) + self.material_rest(column, style);
         (body + Tall::px(whole)).grown_parts(rest)
@@ -477,6 +484,7 @@ pub struct ChatScene {
     picked: select::Picked,
     /// Whom an `@name` in a message calls on.
     people: inline::People,
+    callable: inline::Bots,
     updates: updates::Updates,
     translations: translation::Translations,
 }
@@ -569,6 +577,7 @@ impl ChatScene {
             code_turning: None,
             picked: Default::default(),
             people: Default::default(),
+            callable: Default::default(),
             updates: Default::default(),
             translations: Default::default(),
         };

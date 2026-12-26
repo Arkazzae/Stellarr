@@ -8,10 +8,19 @@ pub struct Party {
     pub name: String,
     pub url: String,
 }
+/// What a manifest can ask for, as it names it: to answer commands, to answer
+/// its name and replies to it, to read the messages before a call, to answer
+/// the members who write to it in private and to post by itself.
+pub const COMMANDS: &str = "commands.respond";
+pub const MENTIONS: &str = "mentions.respond";
+pub const HISTORY: &str = "history.read";
+pub const DIRECT: &str = "direct.respond";
+pub const MESSAGES: &str = "messages.send";
+
 /// What a bot does in a channel, which its server's owner allows apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
-    /// Answers the commands members give.
+    /// Answers the members who call it, by a command or by its name.
     Answer,
     /// Posts messages nobody asked for.
     Post,
@@ -19,10 +28,11 @@ pub enum Use {
 impl Use {
     pub const ALL: [Self; 2] = [Self::Answer, Self::Post];
 
-    fn permission(self) -> &'static str {
+    /// Any of these is enough for it.
+    fn permissions(self) -> &'static [&'static str] {
         match self {
-            Self::Answer => "commands.respond",
-            Self::Post => "messages.send",
+            Self::Answer => &[COMMANDS, MENTIONS],
+            Self::Post => &[MESSAGES],
         }
     }
     /// The channels for it, as a request names them.
@@ -35,10 +45,11 @@ impl Use {
 }
 /// A server from before bots could post has only ones that answer.
 fn answers() -> Vec<String> {
-    vec![Use::Answer.permission().into()]
+    vec![COMMANDS.into()]
 }
 fn may(permissions: &[String], what: Use) -> bool {
-    permissions.iter().any(|name| name == what.permission())
+    let enough = what.permissions();
+    permissions.iter().any(|name| enough.contains(&&**name))
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Command {
@@ -64,6 +75,15 @@ pub struct App {
 impl App {
     pub fn may(&self, what: Use) -> bool {
         may(&self.permissions, what)
+    }
+    /// Whether it asks for `permission`, named as above.
+    pub fn asks(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|name| name == permission)
+    }
+    /// It has something to do on a server where no channel is ticked: the
+    /// members write to it in private.
+    pub fn needs_no_channel(&self) -> bool {
+        self.asks(DIRECT)
     }
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -125,7 +145,8 @@ pub struct Catalogue {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeSet {
-    /// The channels for each thing the bot does, at least one of them all.
+    /// The channels for each thing the bot does: at least one of them all,
+    /// unless it [needs none](App::needs_no_channel).
     Install(Vec<(Use, Vec<String>)>),
     Channels(Use, Vec<String>),
     AcceptVersion,
@@ -193,7 +214,7 @@ async fn list(api: &Api, scope: &Scope) -> ResultWire<Catalogue> {
         let app = &entry.app;
         if !valid_id(&app.id)
             || !ids.insert(&app.id)
-            || app.may(Use::Answer) && app.commands.is_empty()
+            || app.asks(COMMANDS) && app.commands.is_empty()
             || app
                 .commands
                 .iter()
@@ -273,7 +294,8 @@ pub(super) async fn execute(
     let req = match (&entry.installation, change) {
         (None, ChangeSet::Install(chosen))
             if entry.app.enabled
-                && chosen.iter().any(|(_, ids)| !ids.is_empty())
+                && (entry.app.needs_no_channel()
+                    || chosen.iter().any(|(_, ids)| !ids.is_empty()))
                 && chosen.iter().all(|(what, ids)| {
                     entry.app.may(*what) && valid_channels(ids, &current.channels)
                 }) =>
@@ -380,6 +402,15 @@ mod tests {
         assert!(held.may(Use::Answer) && !held.may(Use::Post));
         assert_eq!(held.channels(Use::Answer), ["c1"]);
         assert!(held.channels(Use::Post).is_empty());
+    }
+
+    #[test]
+    fn a_bot_that_is_only_talked_to_answers_in_the_channels_of_commands() {
+        let named = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let talks = named(&[MENTIONS, HISTORY]);
+        assert!(may(&talks, Use::Answer) && !may(&talks, Use::Post));
+        assert!(!may(&named(&[HISTORY]), Use::Answer));
+        assert!(!may(&named(&[MESSAGES]), Use::Answer));
     }
 
     #[test]

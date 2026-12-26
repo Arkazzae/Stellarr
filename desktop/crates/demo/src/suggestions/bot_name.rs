@@ -55,6 +55,15 @@ impl BotName {
     }
 }
 
+/// What a name of a bot's says that opens its card.
+pub(crate) fn opens_card(bot: &str) -> String {
+    tr_fmt!(
+        "Otwórz kartę bota {bot}",
+        "Open the card of the bot {bot}",
+        "Karte des Bots {bot} öffnen"
+    )
+}
+
 impl ChatScene {
     /// The bot whose name can be pressed, and where: of the command in the
     /// field, or of the one chosen in the list where its hint has room.
@@ -91,12 +100,7 @@ impl ChatScene {
         let Some((bot, at)) = self.command_bot() else {
             return;
         };
-        let name = tr_fmt!(
-            "Otwórz kartę bota {}",
-            "Open the card of the bot {}",
-            "Karte des Bots {} öffnen",
-            bot.name
-        );
+        let name = opens_card(&bot.name);
         let target = Target::Argument(Part::Bot);
         tree.control(target, at, Role::Button, &name, focused);
     }

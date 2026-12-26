@@ -30,6 +30,7 @@ pub(crate) use event::{
 mod form;
 pub(crate) mod given;
 mod integration;
+pub(crate) use integration::{isolate, reads_history};
 mod live;
 mod memo;
 mod moderation;
@@ -509,9 +510,9 @@ impl ChatScene {
         if matches!(result, ResultView::Error(_)) {
             self.clip_refused();
         }
-        if let ResultView::Suggested(token, commands) = result {
+        if let ResultView::Suggested(token, offer) = result {
             if self.active == i {
-                self.receive_commands(token, commands)
+                self.receive_offer(token, offer)
             }
             return;
         }

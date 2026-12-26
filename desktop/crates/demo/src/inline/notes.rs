@@ -27,7 +27,7 @@ impl Row {
             Touch::Button(..) | Touch::Fold(_) | Touch::Thumb(..) | Touch::Translation => {
                 return None;
             }
-            Touch::Noted(block, run) => (block, run),
+            Touch::Noted(block, run) | Touch::Bot(block, run) => (block, run),
         };
         let Block::Text(p) = self.rich.as_ref()?.blocks.get(block)? else {
             return None;
@@ -97,6 +97,7 @@ impl ChatScene {
             Touch::Button(block, button) => (3, block, button as usize),
             Touch::Thumb(block, across) => (4, block, usize::from(across)),
             Touch::Translation => (5, 0, 0),
+            Touch::Bot(block, run) => (6, block, run),
         };
         self.title_note(s, ("words", id, place), r, &note);
     }

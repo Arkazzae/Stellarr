@@ -33,6 +33,8 @@ impl PrivateId {
 /// What a conversation's row is besides its words.
 pub(crate) struct Private {
     id: PrivateId,
+    /// The bot of the conversation wrote it.
+    pub(crate) bot: bool,
     /// The files under the message. One of an encrypted message has what
     /// stands for an address instead of one.
     pub(crate) files: Vec<Attachment>,
@@ -71,6 +73,8 @@ pub(super) enum RowPart {
     Author(bool),
     /// The dots on a phone, which open the sheet of what it offers.
     More,
+    /// "Zamknij" of the notice, by its number, that no answer came.
+    Note(usize),
 }
 impl RowPart {
     /// The keyboard stops here.
@@ -134,6 +138,7 @@ struct Facts {
     /// Unlocked, read only, without a backup, with older pages to come.
     state: [bool; 4],
     encryption: Option<stellarr_client::social::Encryption>,
+    bot: Option<stellarr_client::social::Bot>,
     dismissed: usize,
     locale: language::Locale,
 }
@@ -256,7 +261,7 @@ impl Panel {
         self.talk.left_at = None;
     }
     /// What the rows were made from changed.
-    pub(super) fn talk_changed(&mut self) {
+    pub(crate) fn talk_changed(&mut self) {
         self.talk.stale = true;
     }
     pub(super) fn talk_at_end(&self) -> bool {
@@ -378,6 +383,7 @@ impl Panel {
                 page.next_cursor.is_some(),
             ],
             encryption: self.current().and_then(|c| c.encryption.clone()),
+            bot: self.bot().cloned(),
             dismissed: self.friends.dismissed.len(),
             locale: language::current(),
         })
@@ -410,6 +416,7 @@ impl ChatScene {
             Control::Clip(i, n, part) => (i, RowPart::Clip(n, part)),
             Control::Preview(i, k) => (i, RowPart::Card(k)),
             Control::More(i) => (i, RowPart::More),
+            Control::Unanswered(i, seq) => (i, RowPart::Note(seq)),
             _ => return (false, false),
         };
         let p = &self.social;
@@ -522,6 +529,8 @@ impl ChatScene {
         } else {
             area.bottom + 15
         };
+        // The line that says that a bot writes stands between them.
+        let bottom = bottom - p.writes().map_or(0, |typing| typing.height() as i32);
         // Why a call was refused stands over the rows and pushes them down.
         let refused = self.refusal_layout().filter(|_| !beside);
         let top = match refused {
@@ -670,7 +679,7 @@ impl ChatScene {
         old: &mut HashMap<PrivateId, (Row, Option<Tall>)>,
     ) -> Vec<(Row, Tall)> {
         let p = &self.social;
-        let Some((_, page)) = &p.conversation else {
+        let Some((page_id, page)) = &p.conversation else {
             return vec![];
         };
         // The intro opens a history read to its beginning.
@@ -702,11 +711,13 @@ impl ChatScene {
             };
             before = message.filter(|_| notice.is_none());
             let id = PrivateId(message.map_or_else(String::new, |m| m.id.clone()));
-            let (row, kept) = match (old.remove(&id), before) {
-                (Some((row, kept)), Some(m)) if says(&row, m) => (row, kept),
+            let by_bot = before.is_some_and(|m| p.by_bot(m));
+            let notes = self.private_notes(page_id, &id);
+            let (mut row, mut kept) = match (old.remove(&id), before) {
+                (Some((row, kept)), Some(m)) if says(&row, m, by_bot) => (row, kept),
                 (Some((row, kept)), None) if row.notice().is_some() => (row, kept),
                 (other, _) => {
-                    let mut row = self.private_row(id, message, before.is_some());
+                    let mut row = self.private_row(id, message, before.is_some(), by_bot);
                     if let Some((mut other, _)) = other {
                         row.keep_opened(&other);
                         other.wipe();
@@ -714,6 +725,10 @@ impl ChatScene {
                     (row, None)
                 }
             };
+            if row.unanswered != notes {
+                row.unanswered = notes;
+                kept = None;
+            }
             rows.push(place(
                 row,
                 kept,
@@ -733,13 +748,14 @@ impl ChatScene {
     }
     /// One row, not placed yet. `words` tells a message from a notice, whose
     /// words are its own.
-    fn private_row(&self, id: PrivateId, message: Option<&Message>, words: bool) -> Row {
+    fn private_row(&self, id: PrivateId, message: Option<&Message>, words: bool, bot: bool) -> Row {
         let author = message.map(|m| &m.author);
         let said = message.filter(|_| words).map_or("", |m| &m.content);
         let by = inline::Reading {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            bots: None,
             translations: &self.translations,
         };
         let mut row = Row::channel(
@@ -759,10 +775,11 @@ impl ChatScene {
             by,
         );
         row.body = said.into();
-        row.rich = inline::Rich::private(said, by);
+        row.rich = inline::Rich::private(said, by, bot);
         if let Some(meta) = &mut row.remote {
             meta.private = Some(Box::new(Private {
                 id,
+                bot,
                 files: message.filter(|_| words).map_or_else(Vec::new, files),
                 notice: None,
                 lead: 0,
@@ -778,6 +795,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            bots: None,
             translations: &self.translations,
         };
         let page = |row: &Row| row.body.trim_start().starts_with("https://");
@@ -924,6 +942,7 @@ impl ChatScene {
                 | RowPart::Clip(..)
                 | RowPart::Card(_)
                 | RowPart::More
+                | RowPart::Note(_)
                 | RowPart::Text => None,
             };
             if let Some((r, radius)) = ring {
@@ -1076,6 +1095,11 @@ impl ChatScene {
                     push(RowPart::Card(k), r);
                 }
             }
+            for (c, r) in self.note_stops(&front, i) {
+                if let Control::Unanswered(_, seq) = c {
+                    push(RowPart::Note(seq), r);
+                }
+            }
             for (n, r) in self.placed_files(i) {
                 use crate::chat_ops::parts::{Stands, is_picture};
                 let f = &private.files[n];
@@ -1114,9 +1138,19 @@ impl ChatScene {
                 let author = &self.social.private_message(id)?.author;
                 // The lists know the person as they are now.
                 let person = person_of(self.social.user(&author.id).unwrap_or(author));
+                let bot = self.social.by_bot(self.social.private_message(id)?);
                 self.social.card_on = Some((Button::Row(id.clone(), part), 0));
                 self.social.hover = None;
-                self.show_person(person, roster::Anchor::Social);
+                if bot {
+                    let (author, name) = (person.id, person.display_name);
+                    self.open_bot(author, name, roster::Anchor::Social);
+                } else {
+                    self.show_person(person, roster::Anchor::Social);
+                }
+            }
+            RowPart::Note(seq) => {
+                (self.social.hover, self.social.home.focus) = (None, None);
+                self.unanswered_activate(seq);
             }
             RowPart::More => self.open_private_more(id.clone()),
             RowPart::Fetch(n) => self.save_private_file(id, n),
@@ -1175,6 +1209,7 @@ impl ChatScene {
             }
             RowPart::Word(stop) => self.talk_word(id, stop)?.0.word_name(stop),
             RowPart::More => Some(web!("message.actions").into()),
+            RowPart::Note(_) => Some(web!("integration.command.dismiss").into()),
             RowPart::Picture(n) => {
                 let i = self.social.talk.place(id)?;
                 let file = self.social.talk.rows[i].files().get(n)?;
@@ -1185,10 +1220,12 @@ impl ChatScene {
     }
 }
 
-/// `row` still says what `message` does.
-fn says(row: &Row, message: &Message) -> bool {
-    let had = row.private().map_or(&[][..], |p| &p.files);
-    row.notice().is_none() && row.body == message.content && had == files(message)
+/// `row` still says what `message` does, which is the `bot`'s or a person's.
+fn says(row: &Row, message: &Message, bot: bool) -> bool {
+    let had = row.private().filter(|p| p.bot == bot);
+    had.is_some_and(|p| p.files == files(message))
+        && row.notice().is_none()
+        && row.body == message.content
 }
 /// Puts a row in its place among the others: whether it starts a day, joins
 /// the block before it, what stands over it and the notice it is.

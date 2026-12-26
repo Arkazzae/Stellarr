@@ -612,13 +612,14 @@ impl Meetings {
 }
 
 impl ChatScene {
-    /// What the hub says of an event, of the reader's place in it or of a
-    /// command the reader gave.
+    /// What the hub says of an event, of the reader's place in it, of a
+    /// command the reader gave or of a bot the reader called.
     pub fn hear(&mut self, heard: Heard) {
         match heard {
             Heard::Event(event) => self.meetings.hear(&event),
             Heard::Signup(change) => self.meetings.place(&change),
             Heard::Command(end) => return self.command_ended(end),
+            Heard::Unanswered(end) => return self.call_ended(end),
         }
         self.sync_events();
     }

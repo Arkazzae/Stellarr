@@ -36,11 +36,18 @@ impl ChatScene {
     /// closes.
     pub(super) fn ask_in_private(&mut self, op: Op) {
         let p = &mut self.social;
-        let Some((words, id)) = words(&op) else {
+        let Some((mut words, id)) = words(&op) else {
             return;
         };
         let person = p.user(id);
-        let about = person.map(|u| About::person(&u.id, &u.display_name, &u.username));
+        let bot = person.and_then(|u| p.bot_of(u));
+        if bot.is_some() {
+            words = Words::block_bot();
+        }
+        let about = person.map(|u| {
+            let handle = bot.map_or(&*u.username, Conversation::handle);
+            About::person(&u.id, &u.display_name, handle)
+        });
         let asked = Confirm::new(words, op);
         p.friends.ask = Some(match about {
             Some(about) => asked.about(about),

@@ -1789,7 +1789,6 @@ macro_rules! web {
     ("srv.bots.change.mayPost") => { tr!("Prosi o możliwość publikowania własnych wiadomości. Nigdzie ich nie opublikuje, dopóki nie wybierzesz do tego kanałów.", "Asks to post messages of its own. It can post nowhere until you choose channels for that.", "Möchte eigene Nachrichten posten. Er kann das nirgends, bis Sie Kanäle dafür wählen.") };
     ("srv.bots.change.permissionAdded") => { tr!("Prosi o uprawnienie, którego bot nie miał.", "Asks for a permission the bot did not have.", "Fordert eine Berechtigung an, die der Bot nicht hatte.") };
     ("srv.bots.change.permissionRemoved") => { tr!("Nie prosi już o uprawnienie.", "No longer asks for a permission.", "Fordert eine Berechtigung nicht mehr an.") };
-    ("srv.bots.channels") => { tr!("Kanały, na których można go zawołać", "Channels where members can call it", "Kanäle, in denen Mitglieder ihn rufen können") };
     ("srv.bots.commands") => { tr!("Polecenia", "Commands", "Befehle") };
     ("srv.bots.disabled") => { tr!("Wyłączony przez właściciela instancji", "Turned off by the instance's owner", "Vom Eigentümer der Instanz ausgeschaltet") };
     ("srv.bots.empty") => { tr!("Właściciel instancji nie dopuścił jeszcze żadnych botów.", "The owner of this instance has not admitted any bots yet.", "Der Eigentümer dieser Instanz hat noch keine Bots zugelassen.") };

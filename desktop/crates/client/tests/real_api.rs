@@ -1199,7 +1199,7 @@ async fn native_settings() {
     reader
         .operation(
             Op::Admin(Request::Commands),
-            |r| matches!(r,ResultView::Admin(Panel::Commands(list)) if list.is_empty()),
+            |r| matches!(r,ResultView::Admin(Panel::Commands(offer)) if offer.commands.is_empty()),
         )
         .await;
     let channel = std::cell::RefCell::new(None);

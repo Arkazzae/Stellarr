@@ -919,3 +919,128 @@ fn the_phone_reaches_the_commands_through_a_sheet() {
     press(&mut c, Rect::new(180, 10, 1, 1));
     assert!(!c.plus_open() && c.room().draft.body == "hej");
 }
+
+/// The open channel's list comes with these `bots` and no command.
+fn answering(c: &mut ChatScene, bots: serde_json::Value) {
+    let token = c.next_offer();
+    let offer = serde_json::json!({"commands": [], "bots": bots});
+    c.receive_offer(token, Some(serde_json::from_value(offer).unwrap()));
+}
+fn answers(name: &str, slug: &str, online: bool) -> serde_json::Value {
+    serde_json::json!({"installationId": slug, "name": name, "slug": slug, "authorId": format!("a-{slug}"),
+        "mentions": true, "readsHistory": true, "online": online})
+}
+/// Whom the list of names offers, by what is written.
+fn named(c: &ChatScene) -> Vec<&str> {
+    let found = &c.suggestions.people.found;
+    found.iter().map(|one| one.word.as_str()).collect()
+}
+#[test]
+fn bots_that_answer_their_name_follow_the_people() {
+    let mut c = scene(1280);
+    let mut silent = answers("Mara", "mara", true);
+    silent["mentions"] = false.into();
+    let bots = [
+        answers("Makler", "agent", false),
+        answers("Helium", "ma-helium", true),
+        // An account and a group's word have their names first.
+        answers("Marta bot", "marta", true),
+        answers("Makaron", "here", true),
+        silent,
+    ];
+    answering(&mut c, bots.into());
+    write(&mut c, "@ma");
+    assert_eq!(named(&c), ["marta", "ada", "ma-helium", "agent"]);
+    let tree = Snapshot::new(1., None, Some(&c));
+    let said = |label: &str| tree.items.iter().any(|i| i.node.label() == Some(label));
+    assert!(said(
+        "Helium, Bot, @ma-helium, Czyta ostatnie wiadomości, gdy go zawołasz"
+    ));
+    assert!(said(
+        "Makler, Bot, Niedostępny, @agent, Czyta ostatnie wiadomości, gdy go zawołasz"
+    ));
+    // The keys bring one into the message as they do a person.
+    for _ in 0..2 {
+        key(&mut c, Key::Down);
+    }
+    key(&mut c, Key::Enter);
+    assert_eq!(c.room().draft.body, "@ma-helium ");
+    // The list is read again while a name is being typed.
+    write(&mut c, "@ma");
+    answering(&mut c, serde_json::json!([]));
+    assert_eq!(named(&c), ["marta", "ada"]);
+}
+#[test]
+fn no_bot_is_offered_where_a_message_calls_none() {
+    let mut c = scene(1280);
+    answering(&mut c, [answers("Helium", "helium", true)].into());
+    write(&mut c, "@hel");
+    assert_eq!(named(&c), ["helium"]);
+    // Neither in a thread nor in a private conversation.
+    let Some(Desk::Room(place)) = c.suggestions.desk.clone() else {
+        panic!("the channel's field")
+    };
+    let thread = Place {
+        thread: Some("m".into()),
+        ..place.clone()
+    };
+    for desk in [Desk::Room(thread), Desk::Talk("t".into())] {
+        c.suggestions.desk = Some(desk);
+        c.look_for_people();
+        assert!(named(&c).is_empty());
+    }
+    c.suggestions.desk = Some(Desk::Room(place));
+    c.look_for_people();
+    assert_eq!(named(&c), ["helium"]);
+    // Nor for a message that goes later.
+    c.rooms[0].send_at = Some("2999-01-01T09:00:00Z".parse().unwrap());
+    c.look_for_people();
+    assert!(named(&c).is_empty());
+}
+#[test]
+fn the_reply_bar_says_when_the_answer_calls_a_bot() {
+    let mut c = scene(1280);
+    let mut said = stellarr_client::Message {
+        id: "m".into(),
+        content: "Hej".into(),
+        created_at: "2026-12-19T17:40:00Z".into(),
+        ..Default::default()
+    };
+    said.author.id = "a-helium".into();
+    said.author.display_name = "Helium".into();
+    let said = Arc::new(said);
+    let row = crate::Message {
+        raw: Some(&said),
+        id: &said.id,
+        name: &said.author.display_name,
+        author_id: &said.author.id,
+        created_at: &said.created_at,
+        own: false,
+        edited: false,
+        likes: 0,
+        liked: false,
+        reply: None,
+        content: &said.content,
+    };
+    c.snapshot(0, [row], false);
+    c.rooms[0].mode = Some(Mode::Reply("m".into(), "Helium · Hej".into()));
+    assert_eq!(c.reply_calls(), None, "an older server lists no bots");
+    let mut helium = answers("Helium", "helium", true);
+    answering(&mut c, [helium.clone()].into());
+    assert_eq!(c.reply_calls(), Some("Odpowiedź zawoła bota"));
+    // The field says it to a reader.
+    let tree = Snapshot::new(1., None, Some(&c));
+    let field = tree.items.iter().find(|i| i.focused).unwrap();
+    assert_eq!(field.node.description(), Some("Odpowiedź zawoła bota"));
+    // A message for later calls nobody.
+    c.rooms[0].send_at = Some("2999-01-01T09:00:00Z".parse().unwrap());
+    assert_eq!(c.reply_calls(), None);
+    c.rooms[0].send_at = None;
+    for (key, value) in [("online", false), ("mentions", false)] {
+        let was = helium[key].clone();
+        helium[key] = value.into();
+        answering(&mut c, [helium.clone()].into());
+        assert_eq!(c.reply_calls(), None, "{key}");
+        helium[key] = was;
+    }
+}
