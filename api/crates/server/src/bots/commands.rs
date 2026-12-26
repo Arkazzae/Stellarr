@@ -32,7 +32,7 @@ use std::time::Duration;
 use axum::extract::State;
 use serde::Serialize;
 
-use super::installations;
+use super::{installations, playing};
 use super::manifest::{BotCommand, BotManifest, BotOption, HISTORY, MENTIONS};
 use super::store::{self, App, Held as Installation};
 use crate::auth::Caller;
@@ -89,6 +89,8 @@ pub struct Exposed {
     /// Whether it may read the recent messages of the channel, or of the
     /// conversation, while it answers.
     pub history: bool,
+    /// Whether it may play in the voice channel of a member who calls it.
+    pub plays: bool,
 }
 
 /// The revision an installation is pinned to and the current one, while the
@@ -161,7 +163,7 @@ pub fn exposed(db: &rusqlite::Connection, ground: &Ground, now: Timestamp) -> Re
             .cloned()
             .collect();
         let both = |permission: &str| pinned.may(permission) && current.may(permission);
-        let (mentions, history) = (both(MENTIONS), both(HISTORY));
+        let (mentions, history, plays) = (both(MENTIONS), both(HISTORY), both(playing::PERMISSION));
         if commands.is_empty() && !mentions {
             continue;
         }
@@ -172,6 +174,7 @@ pub fn exposed(db: &rusqlite::Connection, ground: &Ground, now: Timestamp) -> Re
             commands,
             mentions,
             history,
+            plays,
         });
     }
     Ok(found)

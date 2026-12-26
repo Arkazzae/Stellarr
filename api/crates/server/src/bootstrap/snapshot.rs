@@ -3,8 +3,8 @@
 //! Cost: a fixed number of statements however many channels, members or
 //! messages the server has, but for the permissions and the view, which are
 //! the permission model's own (a server where nobody is denied view
-//! evaluates nothing). The test of the statements is in
-//! `tests/api/bootstrap.rs`.
+//! evaluates nothing), and the name of a bot that plays in a voice room. The
+//! test of the statements is in `tests/api/bootstrap.rs`.
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -23,6 +23,8 @@ use crate::realtime::presence::PresenceTracker;
 use crate::permissions::{authorization, privileges, visibility};
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
+use crate::voice::players::Players;
+use crate::voice::rooms::Occupant;
 
 /// How many messages of the first text channel come with the bootstrap.
 const FIRST_PAGE_SIZE: i64 = 100;
@@ -33,6 +35,8 @@ pub struct Context<'a> {
     pub presence: &'a dyn Presence,
     /// Who sits in the voice rooms; none when the server runs without the hub.
     pub seats: Option<&'a PresenceTracker>,
+    /// The bots that play in them.
+    pub players: Option<&'a Players>,
 }
 
 /// The markers of the read channels, as an object in the order they come.
@@ -48,18 +52,9 @@ impl Serialize for Markers {
     }
 }
 
-/// The people sitting in each voice room, by room.
+/// The people sitting in each voice room and the bot that plays there, by
+/// room.
 struct Rooms(Vec<(Id, Vec<Occupant>)>);
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Occupant {
-    user_id: Id,
-    display_name: String,
-    muted: bool,
-    sharing: bool,
-    camera: bool,
-}
 
 impl Serialize for Rooms {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -156,25 +151,22 @@ pub fn read(
         .iter()
         .map(|(id, member)| (*id, member.display_name.as_str()))
         .collect();
-    let rooms = channels
-        .iter()
-        .filter(|channel| !channel.is_text())
-        .map(|channel| {
-            let occupants = voice::seats(context.seats, channel.id)
-                .into_iter()
-                .filter_map(|seat| {
-                    names.get(&seat.user).map(|name| Occupant {
-                        user_id: seat.user,
-                        display_name: (*name).to_string(),
-                        muted: seat.muted,
-                        sharing: seat.sharing,
-                        camera: seat.camera,
-                    })
-                })
-                .collect();
-            (channel.id, occupants)
-        })
-        .collect();
+    let mut rooms = Vec::new();
+    for channel in channels.iter().filter(|channel| !channel.is_text()) {
+        let seats = context.seats.map_or_else(Vec::new, |seats| seats.voice_users(channel.id));
+        let mut occupants: Vec<Occupant> = seats
+            .iter()
+            .filter_map(|seat| {
+                names.get(&seat.user).map(|name| Occupant::person(seat, (*name).to_string()))
+            })
+            .collect();
+        // A bot is no member of the server, so its name is not among theirs.
+        if let Some(bot) = context.players.and_then(|players| players.in_room(channel.id)) {
+            let name = User::display_name(db, bot.author)?;
+            occupants.push(Occupant::bot(bot, name));
+        }
+        rooms.push((channel.id, occupants));
+    }
 
     Ok(Read {
         user,

@@ -210,6 +210,8 @@ pub struct Net {
     /// Every event the core produced, in order, as the API would relay it.
     pub log: Vec<Value>,
     pub outbox: Vec<Vec<(SocketAddr, Vec<u8>)>>,
+    /// Datagrams the media server addressed to nobody the harness knows.
+    pub strays: usize,
     /// Drops every datagram, so nothing ever connects. Negotiation still
     /// works: it only needs the signalling path.
     pub offline: bool,
@@ -242,6 +244,7 @@ impl Net {
             seen: 0,
             log: Vec::new(),
             outbox: Vec::new(),
+            strays: 0,
             offline: false,
         }
     }
@@ -531,6 +534,7 @@ impl Net {
                     .iter()
                     .position(|c| c.seen_at() == out.destination)
                 else {
+                    self.strays += 1;
                     continue;
                 };
                 if self.clients[i].blocked

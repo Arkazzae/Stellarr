@@ -1,5 +1,7 @@
 //! Moderating a live voice session without touching the membership: sending a
-//! member out of a voice channel, or from one voice channel to another.
+//! member out of a voice channel, or from one voice channel to another. The
+//! same requests do it to a bot that plays there, named by its account, and
+//! one more mutes such a bot for everybody.
 //!
 //! Both are the moderator's act and need what the permissions module decides
 //! for it in the room (and in both rooms, for a move). A moderator who does not
@@ -15,8 +17,10 @@ use serde::{Deserialize, Serialize};
 use stellarr_messages::{MessageKey, MissingValue};
 
 use super::hub::send_to_connections;
+use super::players::Moved;
 use super::rooms::broadcast_snapshot;
 use crate::auth::Caller;
+use crate::bots::playing::{self, Installed};
 use crate::database::DbError;
 use crate::http::{ApiError, ApiResult, Json, Path};
 use crate::permissions::audit::{self, AuditChange, AuditEvent};
@@ -49,7 +53,7 @@ struct Kicked {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Moved {
+struct MovedTo {
     from_channel_id: Id,
     to_channel_id: Id,
 }
@@ -65,6 +69,21 @@ fn refusal(decision: &MemberAuthorization) -> Option<Refusal> {
         MemberAuthorization::NotFound => Some(Refusal::NotFound),
         MemberAuthorization::Forbidden => Some(Refusal::Forbidden),
     }
+}
+
+/// What moderating a bot in the channel is refused with, if it is.
+fn refusal_for_bot(
+    db: &Connection,
+    actor: Id,
+    server: Id,
+    channel: Id,
+) -> rusqlite::Result<Option<Refusal>> {
+    let may = authorization::moderates_voice_bots(db, actor, server, channel)?;
+    Ok(match may {
+        Some(true) => None,
+        Some(false) => Some(Refusal::Forbidden),
+        None => Some(Refusal::NotFound),
+    })
 }
 
 fn refuse(refusal: Refusal) -> ApiError {
@@ -89,6 +108,18 @@ fn realtime(state: &AppState) -> ApiResult<std::sync::Arc<Realtime>> {
         .ok_or_else(|| ApiError::internal("there is no hub to hold voice seats"))
 }
 
+/// The line of the audit log for what was done to a bot.
+fn on_bot(action: &str, sentence: String, bot: Installed, change: AuditChange) -> AuditEvent {
+    AuditEvent {
+        action: action.to_string(),
+        sentence,
+        target_type: Some("bot".to_string()),
+        target_id: Some(bot.id),
+        target_name: Some(bot.name),
+        changes: vec![change],
+    }
+}
+
 enum Kick {
     Refused(Refusal),
     Done(Vec<String>),
@@ -106,10 +137,31 @@ pub(super) async fn kick_from_voice(
     let realtime = realtime(&state)?;
     let messages = *state.messages();
     let held = realtime.clone();
+    let shared = state.clone();
     let actor = caller.user;
     let outcome = state
         .database()
         .write(move |tx| -> Result<Kick, Failure> {
+            if let Some(bot) = playing::installed(tx, server, target)? {
+                if let Some(refused) = refusal_for_bot(tx, actor, server, channel)? {
+                    return Ok(Kick::Refused(refused));
+                }
+                // Its session tells the room and the bot's worker itself.
+                if shared.voice().players().kick(channel, target) {
+                    let channel_name = channel_name(tx, channel)?;
+                    let sentence = messages.get(
+                        MessageKey::AuditVoiceDisconnected,
+                        &[("name", &bot.name), ("channel", &channel_name)],
+                    )?;
+                    let change = AuditChange {
+                        field: "channel".to_string(),
+                        from: Some(channel_name),
+                        ..AuditChange::default()
+                    };
+                    audit::record(tx, server, actor, &on_bot("voice.disconnect", sentence, bot, change))?;
+                }
+                return Ok(Kick::Done(Vec::new()));
+            }
             let decision = authorization::kick_voice_member(tx, actor, server, channel, target)?;
             if let Some(refused) = refusal(&decision) {
                 return Ok(Kick::Refused(refused));
@@ -172,8 +224,11 @@ pub(super) async fn kick_from_voice(
 enum Move {
     Refused(Refusal),
     Unchanged,
-    /// Nobody of that account sat in the room.
+    /// Nobody of that account sat in the room, or another bot plays where this
+    /// one was to go.
     Conflict,
+    /// A bot, whose session tells whoever has to know.
+    MovedBot,
     Done(Vec<String>),
 }
 
@@ -190,11 +245,39 @@ pub(super) async fn move_between_voice_channels(
     let realtime = realtime(&state)?;
     let messages = *state.messages();
     let held = realtime.clone();
+    let shared = state.clone();
     let actor = caller.user;
     let destination = request.target_channel_id;
     let outcome = state
         .database()
         .write(move |tx| -> Result<Move, Failure> {
+            if let Some(bot) = playing::installed(tx, server, target)? {
+                // The room it is to go to first, as for a member.
+                for room in [destination, channel] {
+                    if let Some(refused) = refusal_for_bot(tx, actor, server, room)? {
+                        return Ok(Move::Refused(refused));
+                    }
+                }
+                if channel == destination {
+                    return Ok(Move::Unchanged);
+                }
+                if shared.voice().players().relocate(channel, target, destination) != Moved::Done {
+                    return Ok(Move::Conflict);
+                }
+                let (from, to) = (channel_name(tx, channel)?, channel_name(tx, destination)?);
+                let sentence = messages.get(
+                    MessageKey::AuditVoiceMoved,
+                    &[("name", &bot.name), ("from", &from), ("to", &to)],
+                )?;
+                let change = AuditChange {
+                    field: "channel".to_string(),
+                    from: Some(from),
+                    to: Some(to),
+                    ..AuditChange::default()
+                };
+                audit::record(tx, server, actor, &on_bot("voice.move", sentence, bot, change))?;
+                return Ok(Move::MovedBot);
+            }
             let decision =
                 authorization::move_voice_member(tx, actor, server, channel, destination, target)?;
             if let Some(refused) = refusal(&decision) {
@@ -243,14 +326,14 @@ pub(super) async fn move_between_voice_channels(
 
     match outcome {
         Move::Refused(refused) => Err(refuse(refused)),
-        Move::Unchanged => Ok(StatusCode::NO_CONTENT.into_response()),
+        Move::Unchanged | Move::MovedBot => Ok(StatusCode::NO_CONTENT.into_response()),
         Move::Conflict => Err(ApiError::conflict()),
         Move::Done(connections) => {
             send_to_connections(
                 &state,
                 connections,
                 "VoiceChannelMoved",
-                &Moved {
+                &MovedTo {
                     from_channel_id: channel,
                     to_channel_id: destination,
                 },
@@ -263,6 +346,46 @@ pub(super) async fn move_between_voice_channels(
             }
             Ok(StatusCode::NO_CONTENT.into_response())
         }
+    }
+}
+
+/// Mutes a bot that plays in the channel for everybody there, until a moderator
+/// lets it be heard again.
+pub(super) async fn mute_bot(
+    state: State<AppState>,
+    caller: Caller,
+    server: ActiveServer,
+    place: Path<(Id, Id)>,
+) -> ApiResult<StatusCode> {
+    set_bot_muted(state, caller, server, place, true).await
+}
+
+pub(super) async fn unmute_bot(
+    state: State<AppState>,
+    caller: Caller,
+    server: ActiveServer,
+    place: Path<(Id, Id)>,
+) -> ApiResult<StatusCode> {
+    set_bot_muted(state, caller, server, place, false).await
+}
+
+async fn set_bot_muted(
+    State(state): State<AppState>,
+    caller: Caller,
+    ActiveServer(server): ActiveServer,
+    Path((channel, target)): Path<(Id, Id)>,
+    muted: bool,
+) -> ApiResult<StatusCode> {
+    let refused = state
+        .database()
+        .read(move |db| -> Result<Option<Refusal>, DbError> {
+            Ok(refusal_for_bot(db, caller.user, server, channel)?)
+        })
+        .await?;
+    match refused {
+        Some(refused) => Err(refuse(refused)),
+        None if state.voice().players().mute(channel, target, muted) => Ok(StatusCode::NO_CONTENT),
+        None => Err(ApiError::not_found()),
     }
 }
 

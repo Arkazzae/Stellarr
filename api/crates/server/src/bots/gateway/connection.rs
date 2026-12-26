@@ -14,14 +14,14 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::frames::{self, Incoming, Ping, Ready, Revisions, RevisionsChanged, Unreadable};
+use super::frames::{self, Incoming, Ping, Ready, Revisions, RevisionsChanged, Unreadable, Voice};
 use super::lookup::{self, Standing};
 use super::registry::{Admission, Command};
 use super::{
     CLOSE_GRACE, CONVERSATIONS, DISABLED, GOING_AWAY, INTERNAL, MAX_WORKER_FRAME_BYTES, TOO_SOON, UNAUTHORIZED,
     WRITE_TIMEOUT,
 };
-use crate::bots::replies;
+use crate::bots::{playing, replies};
 use crate::bots::sends::{self, Destinations, DestinationsChanged};
 use crate::http::ApiError;
 use crate::state::AppState;
@@ -98,6 +98,7 @@ impl Registration {
             && let Some(epoch) = self.state.bot_gateway().registry().release(self.app, self.id)
         {
             super::start_grace(self.state.clone(), self.app, epoch);
+            self.state.voice().players().worker(self.app, false);
         }
     }
 }
@@ -202,6 +203,19 @@ impl Connection {
             }
             Ok(Incoming::Send(fields)) => {
                 let answer = sends::on_send(&self.state, self.app, &self.hash, &fields).await;
+                return match answer {
+                    Some(answer) if !self.write(&answer).await => Some(Ending::Gone),
+                    _ => None,
+                };
+            }
+            Ok(Incoming::Voice(voice, fields)) => {
+                let (state, app) = (&self.state, self.app);
+                let answer = match voice {
+                    Voice::Join => playing::on_join(state, app, &self.hash, &fields).await,
+                    Voice::Leave => playing::on_leave(state, app, &fields),
+                    Voice::Resume => Some(playing::on_resume(state, app, &fields)),
+                    Voice::Now => playing::on_now(state, app, &fields),
+                };
                 return match answer {
                     Some(answer) if !self.write(&answer).await => Some(Ending::Gone),
                     _ => None,
@@ -315,7 +329,7 @@ pub(super) async fn serve(
         max_frame_bytes: MAX_WORKER_FRAME_BYTES,
         revision_grace_days: grace_days,
         revisions: &told,
-        features: [sends::PERMISSION, CONVERSATIONS],
+        features: [sends::PERMISSION, CONVERSATIONS, playing::PERMISSION],
     };
     let whole = sends::whole(&connection.destinations);
     let greeted = connection.write(&ready).await && connection.write_destinations(&whole).await;
@@ -324,6 +338,9 @@ pub(super) async fn serve(
     } else {
         Some(Ending::Gone)
     };
+    if ending.is_none() {
+        state.voice().players().worker(app, true);
+    }
     if ending.is_none() && returned {
         super::tell_servers(&state, app).await;
     }

@@ -7,6 +7,8 @@
 //!
 //! - [`upgrade`] is the HTTP side: the credential, the failed-authentication
 //!   limit, 401 and 429 before the upgrade, 4401 and 4403 after it.
+//! - [`sound`] is the other WebSocket, `/hubs/bots/voice`, which carries what
+//!   a bot plays in a voice channel (`voice/players`).
 //! - `connection` is one worker's connection: `ready`, the pings, the frames
 //!   in, and how it ends.
 //! - `registry` says which application has a live connection: one each, the
@@ -26,6 +28,7 @@ mod failures;
 mod frames;
 mod lookup;
 mod registry;
+mod sound;
 mod upgrade;
 
 use std::time::Duration;
@@ -151,9 +154,10 @@ impl Gateway {
     }
 }
 
-/// The gateway's endpoint at `/hubs/bots`.
+/// The gateway's endpoint at `/hubs/bots`, and `/hubs/bots/voice` below it.
 pub fn endpoints(state: AppState) -> Endpoints {
-    Endpoints::new().service(PATH, upgrade::router(state))
+    let router = upgrade::router(state.clone()).merge(sound::router(state));
+    Endpoints::new().service(PATH, router)
 }
 
 /// Whether the application has a worker: connected, inside the grace after its

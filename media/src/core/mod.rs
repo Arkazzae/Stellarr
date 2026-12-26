@@ -14,6 +14,7 @@ mod fault;
 mod limits;
 mod red;
 mod session;
+mod source;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
@@ -31,7 +32,7 @@ use str0m::format::PayloadParams;
 use str0m::ice::StunMessage;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
 use str0m::net::{DatagramSend, Protocol, Receive, TcpType, Transmit};
-use str0m::rtp::{ExtensionValues, RtpPacket, RtpWrite};
+use str0m::rtp::{ExtensionValues, RtpPacket, RtpWrite, Ssrc};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tracing::{debug, info, warn};
 
@@ -45,6 +46,11 @@ use limits::TrackLimit;
 use red::Red;
 use session::{
     Counter, Ingress, OutState, PendingOffer, PtCache, Published, RoomKey, Session, TrackKey,
+};
+use source::Source;
+pub use source::{
+    ATTACH_TIMEOUT, CreatedSource, Level, MAX_OPUS_PACKET, MAX_SOURCE_ITEMS, Report, SOURCE_FRAME,
+    SourceInput, SourceStats,
 };
 
 struct ReceiverChoice {
@@ -140,6 +146,7 @@ const STATS_INTERVAL: Duration = Duration::from_millis(200);
 pub enum ApiError {
     InvalidRequest(String),
     UnknownSession,
+    UnknownSource,
     InvalidSdp(String),
     LimitExceeded(String),
     StaleNegotiation,
@@ -151,6 +158,7 @@ impl ApiError {
         match self {
             ApiError::InvalidRequest(_) => "invalid-request",
             ApiError::UnknownSession => "unknown-session",
+            ApiError::UnknownSource => "unknown-source",
             ApiError::InvalidSdp(_) => "invalid-sdp",
             ApiError::LimitExceeded(_) => "limit-exceeded",
             ApiError::StaleNegotiation => "stale-negotiation",
@@ -165,6 +173,7 @@ impl ApiError {
             | ApiError::LimitExceeded(d)
             | ApiError::InvalidCandidate(d) => d.clone(),
             ApiError::UnknownSession => "The media server has no such session.".into(),
+            ApiError::UnknownSource => "The media server has no such source.".into(),
             ApiError::StaleNegotiation => {
                 "The answer is not for the offer the media server is waiting for.".into()
             }
@@ -221,6 +230,8 @@ pub struct Stats {
 pub struct RoomStats {
     pub room_id: String,
     pub sessions: Vec<SessionStats>,
+    /// What is played into the room without a session.
+    pub sources: Vec<SourceStats>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -390,7 +401,31 @@ enum Work {
 struct Room {
     id: String,
     scope: SessionScope,
+    /// Everybody who receives, and may publish.
     sessions: Vec<SessionKey>,
+    /// Those who only publish (`source`). Kept apart, so whatever is sent to
+    /// a room's sessions cannot reach one.
+    sources: Vec<SessionKey>,
+}
+
+/// One packet on its way to the receivers of its track.
+struct Packet<'a> {
+    source: TrackKey,
+    kind: MediaKind,
+    params: PayloadParams,
+    /// The publisher's `Session::generation`, under which `params` hold.
+    generation: u64,
+    /// Where the frames lie when the packet is a voice sent with redundancy.
+    red: Option<Red>,
+    layer: Option<Layer>,
+    keyframe: bool,
+    ssrc: Ssrc,
+    seq: u64,
+    timestamp: u32,
+    marker: bool,
+    ext_vals: &'a ExtensionValues,
+    arrived: Instant,
+    payload: &'a Arc<[u8]>,
 }
 
 /// What the core needs besides its own state.
@@ -418,6 +453,8 @@ pub struct Core {
     tcp: bool,
     crypto: Arc<CryptoProvider>,
     sessions: HashMap<SessionKey, Session>,
+    /// Keyed like the sessions, whose keys these never repeat.
+    sources: HashMap<SessionKey, Source>,
     by_id: HashMap<String, SessionKey>,
     voice_by_user: HashMap<String, SessionKey>,
     by_addr: HashMap<Endpoint, SessionKey>,
@@ -717,6 +754,7 @@ impl Core {
             tcp,
             crypto: Arc::new(str0m::crypto::from_feature_flags()),
             sessions: HashMap::new(),
+            sources: HashMap::new(),
             by_id: HashMap::new(),
             voice_by_user: HashMap::new(),
             by_addr: HashMap::new(),
@@ -837,6 +875,10 @@ impl Core {
         for key in keys {
             self.close(now, key, None, false);
         }
+        let sources: Vec<SessionKey> = self.sources.keys().copied().collect();
+        for key in sources {
+            self.close_source(now, key, false);
+        }
         self.work.clear();
         info!("reset: every session closed");
 
@@ -893,22 +935,7 @@ impl Core {
         self.next_key += 1;
         let id = random_id();
 
-        let room = match self.room_by_id.get(&room_identity) {
-            Some(&room) => room,
-            None => {
-                let room = RoomKey(key.0);
-                self.room_by_id.insert(room_identity, room);
-                self.rooms.insert(
-                    room,
-                    Room {
-                        id: room_id.to_string(),
-                        scope,
-                        sessions: Vec::new(),
-                    },
-                );
-                room
-            }
-        };
+        let room = self.room_named(scope, room_id);
 
         let mut rtc = self.build_rtc(now);
         let ufrag = rtc.direct_api().local_ice_credentials().ufrag;
@@ -923,28 +950,14 @@ impl Core {
         );
 
         // The new session receives everything the room already publishes.
-        let room_sessions = self.rooms[&room].sessions.clone();
-        let kinds = room_sessions
-            .iter()
-            .filter_map(|other| self.sessions.get(other))
-            .flat_map(|publisher| publisher.published.iter().map(|t| t.kind));
-        if !session.fits(kinds) {
+        let published = self.published_in(room);
+        if !session.fits(published.iter().map(|(_, kind)| *kind)) {
             return Err(ApiError::LimitExceeded(
                 "The room has too many published tracks.".into(),
             ));
         }
-        for other in &room_sessions {
-            if let Some(publisher) = self.sessions.get(other) {
-                for track in &publisher.published {
-                    session.add_out(
-                        TrackKey {
-                            session: *other,
-                            mid: track.mid,
-                        },
-                        track.kind,
-                    );
-                }
-            }
+        for (source, kind) in published {
+            session.add_out(source, kind);
         }
 
         let candidates = self.candidates.clone();
@@ -988,6 +1001,77 @@ impl Core {
             session_id: id,
             epoch: self.epoch.clone(),
         })
+    }
+
+    /// The room of `scope` with this id, made if there is none.
+    fn room_named(&mut self, scope: SessionScope, room_id: &str) -> RoomKey {
+        let Core {
+            rooms, next_key, ..
+        } = self;
+        *self
+            .room_by_id
+            .entry((scope, room_id.to_string()))
+            .or_insert_with(|| {
+                let room = RoomKey(*next_key);
+                *next_key += 1;
+                rooms.insert(
+                    room,
+                    Room {
+                        id: room_id.to_string(),
+                        scope,
+                        sessions: Vec::new(),
+                        sources: Vec::new(),
+                    },
+                );
+                room
+            })
+    }
+
+    fn forget_empty_room(&mut self, key: RoomKey) {
+        if let Some(room) = self.rooms.get(&key)
+            && room.sessions.is_empty()
+            && room.sources.is_empty()
+        {
+            self.room_by_id.remove(&(room.scope, room.id.clone()));
+            self.rooms.remove(&key);
+        }
+    }
+
+    /// Whoever publishes under `key`, a session or a source: the person and
+    /// their tracks.
+    fn publisher(&self, key: SessionKey) -> Option<(&str, &[Published])> {
+        if let Some(s) = self.sessions.get(&key) {
+            return Some((&s.user_id, &s.published));
+        }
+        let source = self.sources.get(&key)?;
+        Some((&source.user_id, std::slice::from_ref(&source.track)))
+    }
+
+    /// The track a receiving section carries, and whose it is.
+    fn published(&self, source: TrackKey) -> Option<(&str, &Published)> {
+        let (user_id, tracks) = self.publisher(source.session)?;
+        Some((user_id, tracks.iter().find(|t| t.mid == source.mid)?))
+    }
+
+    /// Every track of a room, in the order the publishers came.
+    fn published_in(&self, room: RoomKey) -> Vec<(TrackKey, MediaKind)> {
+        let room = &self.rooms[&room];
+        room.sessions
+            .iter()
+            .chain(&room.sources)
+            .filter_map(|key| Some((*key, self.publisher(*key)?.1)))
+            .flat_map(|(session, tracks)| {
+                tracks.iter().map(move |t| {
+                    (
+                        TrackKey {
+                            session,
+                            mid: t.mid,
+                        },
+                        t.kind,
+                    )
+                })
+            })
+            .collect()
     }
 
     /// Closes a session through the control API: never with an event.
@@ -1093,12 +1177,7 @@ impl Core {
                 let mid = Mid::from(wanted.as_str());
                 let section = *live.get(&mid)?;
                 let out = &s.outs[section];
-                let track = self
-                    .sessions
-                    .get(&out.source.session)?
-                    .published
-                    .iter()
-                    .find(|t| t.mid == out.source.mid)?;
+                let (_, track) = self.published(out.source)?;
                 let main = track.meter.bps(now);
                 let thumbnail = track.thumbnail_meter.bps(now);
                 let small_tile = s.thumbnail_mids.contains(wanted);
@@ -1394,6 +1473,12 @@ impl Core {
                             .collect(),
                     })
                     .collect(),
+                sources: room
+                    .sources
+                    .iter()
+                    .filter_map(|k| self.sources.get(k))
+                    .map(|s| s.stats(now))
+                    .collect(),
             })
             .collect();
         rooms.sort_by(|a, b| a.room_id.cmp(&b.room_id));
@@ -1412,8 +1497,7 @@ impl Core {
             .iter()
             .filter_map(|o| {
                 let mid = o.directory_mid().filter(|m| d.held.contains(m))?;
-                let publisher = self.sessions.get(&o.source.session)?;
-                let track = publisher.published.iter().find(|t| t.mid == o.source.mid)?;
+                let (user_id, track) = self.published(o.source)?;
                 // What the encoding this receiver was given would cost: the
                 // low one of a picture sent in two, when that is the one.
                 let meter = if track.layered && o.camera.wanted == Layer::Thumbnail {
@@ -1423,7 +1507,7 @@ impl Core {
                 };
                 Some(HeldTrack {
                     mid: mid.to_string(),
-                    user_id: publisher.user_id.clone(),
+                    user_id: user_id.to_string(),
                     cost_bps: meter.bps(now),
                 })
             })
@@ -1461,14 +1545,10 @@ impl Core {
             .iter()
             .filter_map(|out| {
                 let mid = out.directory_mid()?;
-                let publisher = self.sessions.get(&out.source.session)?;
-                let track = publisher
-                    .published
-                    .iter()
-                    .find(|t| t.mid == out.source.mid)?;
+                let (user_id, track) = self.published(out.source)?;
                 Some(Track {
                     mid: mid.to_string(),
-                    user_id: publisher.user_id.clone(),
+                    user_id: user_id.to_string(),
                     kind: kind_name(out.kind),
                     stream_id: track.stream_id.clone(),
                     held_back: s.is_subscribed(mid) && s.downlink.held.contains(&mid),
@@ -1879,22 +1959,8 @@ impl Core {
     /// A retired section can carry a publication this receiver had no room for.
     /// Consult the live room so a withdrawn publication can never be resurrected.
     fn fill_available_sections(&mut self, key: SessionKey) {
-        let mut missing = Vec::new();
-        let receiver = &self.sessions[&key];
-        for source in &self.rooms[&receiver.room].sessions {
-            if *source == key {
-                continue;
-            }
-            for track in &self.sessions[source].published {
-                let source = TrackKey {
-                    session: *source,
-                    mid: track.mid,
-                };
-                if !receiver.out_by_source.contains_key(&source) {
-                    missing.push((source, track.kind));
-                }
-            }
-        }
+        let mut missing = self.published_in(self.sessions[&key].room);
+        missing.retain(|(source, _)| source.session != key);
         let receiver = self.sessions.get_mut(&key).expect("looked up above");
         receiver.waiting_for_space = false;
         for (source, kind) in missing {
@@ -1936,10 +2002,8 @@ impl Core {
             .filter(|(_, o)| o.state == OutState::Want)
             .map(|(i, o)| {
                 let stream = self
-                    .sessions
-                    .get(&o.source.session)
-                    .and_then(|p| p.published.iter().find(|t| t.mid == o.source.mid))
-                    .map(|t| t.stream_id.clone())
+                    .published(o.source)
+                    .map(|(_, t)| t.stream_id.clone())
                     .filter(|id| !id.is_empty())
                     .unwrap_or_else(|| "-".into());
                 let free = idle.iter().position(|(_, kind)| *kind == o.kind);
@@ -2290,17 +2354,25 @@ impl Core {
                 break;
             }
             self.timers.pop();
-            let Some(s) = self.sessions.get_mut(&key) else {
-                continue;
+            let scheduled = match self.sessions.get_mut(&key) {
+                Some(s) => &mut s.scheduled,
+                None => match self.sources.get_mut(&key) {
+                    Some(s) => &mut s.scheduled,
+                    None => continue,
+                },
             };
-            if s.scheduled != Some(t) {
+            if *scheduled != Some(t) {
                 continue;
             }
-            s.scheduled = None;
+            *scheduled = None;
             due.push(key);
         }
         for key in due {
-            self.on_session_timer(now, key);
+            if self.sources.contains_key(&key) {
+                self.on_source_timer(now, key);
+            } else {
+                self.on_session_timer(now, key);
+            }
         }
         self.run_work(now);
     }
@@ -2595,7 +2667,31 @@ impl Core {
 
         let keyframe =
             layer.is_some() && camera::starts_keyframe(params.spec().codec, &packet.payload);
-        let mut starts = false;
+        let packet = Packet {
+            source,
+            kind,
+            params,
+            generation: generation_in,
+            red,
+            layer,
+            keyframe,
+            ssrc: packet.header.ssrc,
+            seq: *packet.seq_no,
+            timestamp: packet.header.timestamp,
+            marker: packet.header.marker,
+            ext_vals: &packet.header.ext_vals,
+            arrived: packet.timestamp,
+            payload: &packet.payload,
+        };
+        if self.fan_out(now, room, &packet) {
+            self.request_keyframe(now, from, mid, KeyframeRequestKind::Pli);
+        }
+    }
+
+    /// Writes one packet to every session of the room but its publisher's.
+    /// Returns whether a picture started for one of them, which then needs a
+    /// keyframe.
+    fn fan_out(&mut self, now: Instant, room: RoomKey, packet: &Packet) -> bool {
         let Core {
             sessions,
             rooms,
@@ -2610,33 +2706,18 @@ impl Core {
             timers,
         };
         let Some(room) = rooms.get(&room) else {
-            return;
+            return false;
         };
+        let mut starts = false;
         for target in &room.sessions {
-            if *target == from {
+            if *target == packet.source.session {
                 continue;
             }
-            let Some(s) = sessions.get_mut(target) else {
-                continue;
-            };
-            starts |= forward_to(
-                &mut ctx,
-                s,
-                source,
-                kind,
-                params,
-                red.as_ref(),
-                generation_in,
-                layer,
-                keyframe,
-                packet,
-                now,
-            );
+            if let Some(s) = sessions.get_mut(target) {
+                starts |= forward_to(&mut ctx, s, packet, now);
+            }
         }
-
-        if starts {
-            self.request_keyframe(now, from, mid, KeyframeRequestKind::Pli);
-        }
+        starts
     }
 
     /// Leaves `packet` of `source` out for every receiver, numbering on past
@@ -2690,12 +2771,8 @@ impl Core {
         if let Some(room) = self.rooms.get_mut(&s.room) {
             room.sessions.retain(|k| *k != key);
             others = room.sessions.clone();
-            if room.sessions.is_empty() {
-                let id = (room.scope, room.id.clone());
-                self.rooms.remove(&s.room);
-                self.room_by_id.remove(&id);
-            }
         }
+        self.forget_empty_room(s.room);
 
         match reason {
             Some(reason) => {
@@ -2774,22 +2851,16 @@ fn mid_for_ssrc(s: &mut Session, packet: &RtpPacket) -> (Option<(Mid, Option<Lay
 
 /// Writes one forwarded packet to one receiving session. Returns whether it
 /// was the first packet of a video section, which then needs a keyframe.
-/// `red` is where the frames lie when the packet is a voice sent with
-/// redundancy.
-#[allow(clippy::too_many_arguments)]
-fn forward_to(
-    ctx: &mut Ctx,
-    s: &mut Session,
-    source: TrackKey,
-    kind: MediaKind,
-    params: PayloadParams,
-    red: Option<&Red>,
-    generation_in: u64,
-    layer: Option<Layer>,
-    keyframe: bool,
-    packet: &RtpPacket,
-    now: Instant,
-) -> bool {
+fn forward_to(ctx: &mut Ctx, s: &mut Session, packet: &Packet, now: Instant) -> bool {
+    let &Packet {
+        source,
+        kind,
+        params,
+        generation: generation_in,
+        layer,
+        keyframe,
+        ..
+    } = packet;
     let Some(&idx) = s.out_by_source.get(&source) else {
         return false;
     };
@@ -2798,7 +2869,7 @@ fn forward_to(
     };
     if !s.forwards(mid) {
         if layer.is_none() || layer == Some(s.outs[idx].camera.wanted) {
-            s.outs[idx].rewrite.skip(packet.header.ssrc, *packet.seq_no);
+            s.outs[idx].rewrite.skip(packet.ssrc, packet.seq);
         }
         return false;
     }
@@ -2857,17 +2928,14 @@ fn forward_to(
     // A voice sent with redundancy goes on as it came to a receiver that
     // has RED and room for it, labelled with the receiver's own number for
     // Opus; any other receiver is given its newest frames as plain Opus.
-    let (pt, payload) = match (red, red_pt.filter(|_| s.downlink.redundancy)) {
+    let (pt, payload) = match (&packet.red, red_pt.filter(|_| s.downlink.redundancy)) {
         (None, _) => (pt, packet.payload.clone()),
         (Some(_), Some(red_pt)) if pt == params.pt() => (red_pt, packet.payload.clone()),
-        (Some(red), Some(red_pt)) => (red_pt, red.relabelled(&packet.payload, *pt).into()),
-        (Some(red), None) => (pt, red.primary(&packet.payload).to_vec().into()),
+        (Some(red), Some(red_pt)) => (red_pt, red.relabelled(packet.payload, *pt).into()),
+        (Some(red), None) => (pt, red.primary(packet.payload).to_vec().into()),
     };
 
-    let Some((seq, ts)) =
-        out.rewrite
-            .map(packet.header.ssrc, *packet.seq_no, packet.header.timestamp)
-    else {
+    let Some((seq, ts)) = out.rewrite.map(packet.ssrc, packet.seq, packet.timestamp) else {
         return false;
     };
     let starts = !out.started;
@@ -2876,7 +2944,7 @@ fn forward_to(
     // Only extensions that describe the media travel on. Ids, mids, rids,
     // send times and transport sequence numbers belong to each connection
     // and str0m writes its own.
-    let incoming = &packet.header.ext_vals;
+    let incoming = packet.ext_vals;
     let ext_vals = ExtensionValues {
         audio_level: incoming.audio_level,
         voice_activity: incoming.voice_activity,
@@ -2884,8 +2952,8 @@ fn forward_to(
         ..Default::default()
     };
     let len = payload.len();
-    let write = RtpWrite::new(pt, seq.into(), ts, packet.timestamp, payload)
-        .marker(packet.header.marker)
+    let write = RtpWrite::new(pt, seq.into(), ts, packet.arrived, payload)
+        .marker(packet.marker)
         .ext_vals(ext_vals)
         .nackable(kind == MediaKind::Video);
 

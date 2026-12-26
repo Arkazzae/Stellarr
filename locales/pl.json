@@ -4584,6 +4584,7 @@
     "AuditBotAccepted": "zaakceptował(a) wersję {version} bota {name}",
     "AuditBotOperatorAccepted": "zaakceptował(a) operatora {operator} bota {name}",
     "AuditBotUninstalled": "odinstalował(a) bota {name}",
+    "AuditBotPlaying": "zawołał(a) bota {name} na #{channel}",
     "BotArgumentRequired": "Ta opcja wymaga wartości.",
     "BotArgumentUnexpected": "To polecenie nie ma opcji o takiej nazwie.",
     "BotArgumentText": "Wartość musi być tekstem o długości od 1 do 512 bajtów, bez znaków sterujących.",

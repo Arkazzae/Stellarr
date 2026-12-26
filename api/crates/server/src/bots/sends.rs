@@ -208,7 +208,7 @@ fn settle(
     let (Some(app), Some(held)) = (app, held) else {
         return Ok(Settled::Refused("unknown_installation"));
     };
-    if !Standing::of(tx, &app, now)?.may_send(tx, &held)? {
+    if !Standing::of(tx, &app, PERMISSION, now)?.may(tx, &held)? {
         return Ok(Settled::Refused("not_permitted"));
     }
     let channel = Id::parse(&wanted.channel);
@@ -277,10 +277,11 @@ fn settle(
     })
 }
 
-/// What of an application decides whether its installations may send, read
-/// once for all of them.
-struct Standing<'a> {
+/// What of an application decides whether its installations may do what
+/// `permission` lets them, read once for all of them.
+pub(super) struct Standing<'a> {
     app: &'a App,
+    permission: &'static str,
     grace: Duration,
     now: Timestamp,
     /// The current revision has the permission.
@@ -288,21 +289,28 @@ struct Standing<'a> {
 }
 
 impl<'a> Standing<'a> {
-    fn of(db: &Connection, app: &'a App, now: Timestamp) -> Result<Standing<'a>, ApiError> {
+    pub(super) fn of(
+        db: &Connection,
+        app: &'a App,
+        permission: &'static str,
+        now: Timestamp,
+    ) -> Result<Standing<'a>, ApiError> {
         Ok(Standing {
             app,
+            permission,
             grace: store::grace(db)?,
             now,
-            current: asks(db, app, &app.current_version)?,
+            current: asks(db, app, &app.current_version, permission)?,
         })
     }
 
-    /// Whether the installation may send at all, wherever that is.
-    fn may_send(&self, db: &Connection, held: &Held) -> Result<bool, ApiError> {
+    /// Whether the installation may do it at all, wherever that is.
+    pub(super) fn may(&self, db: &Connection, held: &Held) -> Result<bool, ApiError> {
         Ok(self.current
             && self.app.enabled
             && !self.suspended(db, held)?
-            && (held.version == self.app.current_version || asks(db, self.app, &held.version)?))
+            && (held.version == self.app.current_version
+                || asks(db, self.app, &held.version, self.permission)?))
     }
 
     /// The installation waits for its owner: for an operator to be accepted, or
@@ -316,11 +324,11 @@ impl<'a> Standing<'a> {
 }
 
 /// Whether the revision's manifest has the permission.
-fn asks(db: &Connection, app: &App, version: &str) -> Result<bool, ApiError> {
+fn asks(db: &Connection, app: &App, version: &str, permission: &str) -> Result<bool, ApiError> {
     let revision = store::revision(db, app.id, version)?.ok_or_else(|| {
         ApiError::internal(format!("bot {} has no revision {version}", app.slug))
     })?;
-    Ok(revision.manifest()?.may(PERMISSION))
+    Ok(revision.manifest()?.may(permission))
 }
 
 /// Where an application's worker may post: the channels of each installation
@@ -334,7 +342,7 @@ pub fn destinations(db: &Connection, app: Id, now: Timestamp) -> Result<Destinat
     let Some(app) = store::find(db, app)? else {
         return Ok(found);
     };
-    let standing = Standing::of(db, &app, now)?;
+    let standing = Standing::of(db, &app, PERMISSION, now)?;
     if !standing.current || !app.enabled {
         return Ok(found);
     }
@@ -343,7 +351,7 @@ pub fn destinations(db: &Connection, app: Id, now: Timestamp) -> Result<Destinat
         let asks = match asked.get(&held.version) {
             Some(asks) => *asks,
             None => {
-                let asks = asks(db, &app, &held.version)?;
+                let asks = asks(db, &app, &held.version, PERMISSION)?;
                 asked.insert(held.version.clone(), asks);
                 asks
             }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile, realpath } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { checkBotManifest, directPermission, historyPermission, mentionPermission, sendPermission } from "./dev/bot-manifest.js";
+import { checkBotManifest, directPermission, historyPermission, mentionPermission, sendPermission, voicePermission } from "./dev/bot-manifest.js";
 import { describeFiles, readRelease } from "./dev/files.js";
 import { warnAboutHtmlPaths } from "./dev/html-paths.js";
 import { packageRelease } from "./dev/release.js";
@@ -34,6 +34,7 @@ async function validateBot(file) {
   if (permissions.includes(mentionPermission)) does.push("answers mentions and replies");
   if (permissions.includes(directPermission)) does.push("answers private messages");
   if (permissions.includes(historyPermission)) does.push("reads recent messages when it is called");
+  if (permissions.includes(voicePermission)) does.push("plays in the voice channel it is called from");
   if (permissions.includes(sendPermission)) does.push("posts messages of its own");
   console.log(manifest.id + " " + manifest.version + " · " + does.join(" · "));
 }

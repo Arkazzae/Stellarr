@@ -58,7 +58,7 @@ impl Connection {
             .map_err(|error| Error::Protocol(describe(&error)))?;
         let driver = tokio::spawn(async move {
             // Hyper reports any exchange failure through the request or body.
-            let _ = connection.await;
+            let _ = connection.with_upgrades().await;
         });
         Ok(Self {
             sender,

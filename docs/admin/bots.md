@@ -1,6 +1,6 @@
 # Bots
 
-A bot is a program that answers slash commands, answers members who write to it, posts messages of its own, or does several of these, in the channels a server owner chooses. A member types `/rzut 2d6`, the bot's program receives the command, and one text reply appears in the channel under the bot's name. A member writes "@helium what is on this picture?", and the bot answers under that message. Or a program that watches a repository posts a line about each push. The program runs outside Stellarr, on a host its operator chooses, and connects to your instance by itself.
+A bot is a program that answers slash commands, answers members who write to it, posts messages of its own, plays sound in a voice channel, or does several of these, in the channels a server owner chooses. A member types `/rzut 2d6`, the bot's program receives the command, and one text reply appears in the channel under the bot's name. A member writes "@helium what is on this picture?", and the bot answers under that message. Or a program that watches a repository posts a line about each push. The program runs outside Stellarr, on a host its operator chooses, and connects to your instance by itself.
 
 This page is for the owner of an instance and for the owners of its servers. To write a bot, see [Writing a bot](../sdk/bots.md).
 
@@ -14,7 +14,7 @@ This page is for the owner of an instance and for the owners of its servers. To 
 
 ## What a bot can and cannot do
 
-A bot does what its manifest asks for, and you see that before you admit or install it. There are four things it can ask for.
+A bot does what its manifest asks for, and you see that before you admit or install it. There are five things it can ask for.
 
 | In the manifest | On the screen |
 | --- | --- |
@@ -22,6 +22,7 @@ A bot does what its manifest asks for, and you see that before you admit or inst
 | `mentions.respond` | **Answer when somebody writes @{id} or replies to it**, with the bot's own identifier in place of `{id}` |
 | `history.read` | **Read the recent messages of the channel when somebody calls it there, with names, times and attachments** |
 | `messages.send` | **Post messages without anyone asking, in the channels a server's owner chooses for that** |
+| `voice.play` | **Join a voice channel when somebody in it calls the bot, and play sound there. It hears nothing.** |
 
 What is true of every bot:
 
@@ -29,6 +30,7 @@ What is true of every bot:
 - **What it receives then** are identifiers for the server, the channel and the member, and for a command its name and the values the member typed into its fields. The member's identifier is different on every server and changes again if the bot is reinstalled, so two bots cannot match their members by it.
 - **It answers** with one text message in the channel where it was called, or declines.
 - **It posts messages of its own** only with `messages.send`, only in the channels the server owner chose for that, and at most 30 a minute on each server. For that it learns the identifiers of those channels, and not their names or anything said in them.
+- **It plays in a voice channel** only with `voice.play`, and only when a member who sits there calls it. It learns which channel that is and how many people are in it, and never who they are or what they say: there is no way for it to be sent their voices. You choose no voice channels for it. A member can bring it to a voice channel they can join themselves.
 - **It never** receives direct messages, voice data, profiles, roles, e-mail addresses or anything from a channel the server owner did not choose, and it cannot edit or delete anything.
 
 What a bot can read, by what it asks for:
@@ -99,7 +101,11 @@ The two lists are separate: a channel where members may call the bot is not one 
 - **While a command runs.** The member who used it sees a line that says Stellarr is waiting for the bot. Nobody else sees it.
 - **When there is no reply.** If the bot declines, the member alone sees a notice with the bot's reason, if it gave one. If the bot does not answer in time, or the server's settings changed while the command ran, the member alone sees a notice and the command goes back into the message field to send again. If the bot is not available, the member is told to try again in a moment. A message that called the bot stays in the channel whatever happens: the member alone is told that the bot is not available, did not answer in time, or declined.
 
+- **A bot that plays.** It is shown in the voice channel below the people, with what it plays. It takes no place of the channel's user limit, and everybody can set its volume or mute it for themselves, as for a person. It leaves when it is told to, after two minutes without a listener, or when its program is gone for 30 seconds. One bot plays in a channel at a time.
+
 **Who is called.** Only a new message of a member calls a bot. An edit, a scheduled message, a poll, a webhook's message and another bot's message do not, so two bots cannot keep each other talking. When a member of the server has the same username as the bot's identifier, `@name` is the member, and the bot is called by a reply. One message calls three bots at most.
+
+**Moderating a bot that plays.** A member with `moderateMembers` can remove it from a voice channel, move it to another one, and mute it for everybody. Muted, it stays muted when it is called again, until a moderator lets it be heard or the instance restarts. Uninstalling or disabling the bot, replacing its credential, or changing its operator takes it out of the channel at once.
 
 What a bot posts is an ordinary message in most respects: members can reply to it, react to it, open a thread on it and pin it under their own permissions. Nobody can edit it. A member with `manageMessages` can delete it, and a reply can also be deleted by the member who called the bot. It is formatted as a [webhook message](webhooks.md#how-a-message-looks-to-members): `@name`, `@everyone`, `@here`, `@wszyscy` and `@obecni` stay plain text, so nobody is notified, and no previews are fetched.
 
@@ -127,7 +133,7 @@ Choose **Approve** with the new version (for example **Approve 1.1.0**) and comp
 
 The owner of a server sees **Revision … is waiting** on the bot's pane, with the differences, and chooses **Accept revision** (a second step). Until then the installation keeps working as before.
 
-A bot that asks in an update to answer mentions or to read messages can do neither on a server until its owner accepts the new revision. From then on it can in every channel chosen for its commands, so look at those channels before you accept. An update that gives one of the two up takes it away at once on every server.
+A bot that asks in an update to answer mentions or to read messages can do neither on a server until its owner accepts the new revision. From then on it can in every channel chosen for its commands, so look at those channels before you accept. An update that gives one of the two up takes it away at once on every server. The same holds for playing in voice channels, which needs no channels to be chosen: once the owner accepts, members can call the bot to any voice channel they can join.
 
 A bot that asks to post messages of its own in an update cannot do it on a server until its owner accepts the new revision, and then still nowhere until the owner chooses channels for it under **Manage**. An update that gives the permission up stops the bot's messages at once on every server. If the owner accepts such a revision, the channels chosen for messages are forgotten, so a later revision cannot bring them back by itself.
 
@@ -169,6 +175,9 @@ Any edit of the recorded name or address counts as a change. Use it only for a r
 | Requests to read | 600 per minute for each bot, over all its servers |
 | Messages of a bot's own | 30 per minute on each server. The SDK sends what is over the limit a little later. |
 | Channels for messages of its own | Up to 100 on each server |
+| Bots playing in a voice channel | One in each channel, and each bot in one channel of a server |
+| Attempts to join a voice channel | 10 per minute for each bot on each server |
+| Sound a bot plays | Up to 256 kbit/s, sent once to the instance and from there to each listener |
 | Text a member types into one field | 1 to 512 bytes, with no control characters |
 | Commands and fields in a manifest | Up to 32 commands, each with up to 8 fields |
 | A bot that went offline | Its commands stay listed for 30 seconds more, and using one answers that the bot is not available. After that they are hidden until it returns. A mention is answered with that at once. |
@@ -178,7 +187,7 @@ A member who uses a command over a limit is told how long to wait, and one whose
 
 ## Audit
 
-The server's audit log records, with the member who acted, when a bot is installed, when its channels are edited (those for commands and those for its own messages, each under its own name), when a revision is accepted, when a new operator is accepted and when it is uninstalled. What the cockpit does to the catalog (admitting, approving an update, changing the operator, replacing the credential, enabling, disabling and removing) is recorded as an `operator` entry in the audit log of the instance server. Command arguments, credentials and the reasons bots give for declining are never recorded. The messages a bot posts have no entries of their own: they are in the channel, under its name. What a bot reads is not recorded one by one. The entries say who let it read, in which channels and since when, and the instance's request log has a line for each request with the time and the identifiers, and with no text, name or file name.
+The server's audit log records, with the member who acted, when a bot is installed, when its channels are edited (those for commands and those for its own messages, each under its own name), when a revision is accepted, when a new operator is accepted and when it is uninstalled. What the cockpit does to the catalog (admitting, approving an update, changing the operator, replacing the credential, enabling, disabling and removing) is recorded as an `operator` entry in the audit log of the instance server. Command arguments, credentials and the reasons bots give for declining are never recorded. The messages a bot posts have no entries of their own: they are in the channel, under its name. What a bot reads is not recorded one by one. That a bot was called to a voice channel is recorded, with the member, the bot and the channel, and so is a moderator removing it or moving it; what it played is not. The entries say who let it read, in which channels and since when, and the instance's request log has a line for each request with the time and the identifiers, and with no text, name or file name.
 
 ## Backups
 
@@ -193,6 +202,8 @@ A restore brings back the catalog and the installations the backup contains, inc
 | The member sees that the bot is not available | The program is offline or has not reconnected, it stopped answering and Stellarr is pausing calls to it (**Not answering**), or the member called bots more than five times in ten seconds. Look at the program's log. |
 | The member sees that the bot did not answer in time | The program was called and neither replied nor declined in the time it has, or it is slow. A command is back in the message field; a message stays in the channel. |
 | A bot cannot be installed | It is not paired yet or it is disabled. |
+| A bot does not come to the voice channel | The member sits in a voice channel of this server and could join it by themselves. No other bot plays there, and this one plays in no other channel of the server. Under **Manage** the accepted revision asks to play: if not, look for **Revision … is waiting**. |
+| A bot is in the voice channel and nobody hears it | It is not muted by a moderator, and not by you or turned down in its menu. Its program may be paused or have nothing to play: the channel shows whether it plays. |
 | A bot does not post its own messages | The bot is **Online**. Under **Manage** at least one channel is ticked in **Channels for messages of its own**. If that list is missing, the revision you accepted does not ask to post: look for **Revision … is waiting**. The installation is not marked **Waiting for a new revision to be accepted** or **Waiting for a new operator to be accepted**. Otherwise the program's log has the code of the refusal ([what each means](../sdk/bots.md#when-a-message-is-not-posted)). |
 | The program cannot connect | See the table below. |
 

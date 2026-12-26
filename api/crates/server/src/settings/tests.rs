@@ -533,6 +533,30 @@ fn the_timings_of_the_bot_gateway_are_the_contracts_outside_the_testing_environm
 }
 
 #[test]
+fn the_timings_of_a_bot_that_plays_are_the_contracts_outside_the_testing_environment() {
+    let timings = [
+        ("Testing__BotVoiceTicketMs", "200"),
+        ("Testing__BotVoiceEmptyMs", "300"),
+        ("Testing__BotVoiceCallMs", "400"),
+        ("Testing__BotOfflineGraceMs", "700"),
+    ];
+
+    let production = production(&timings).unwrap().bot_voice;
+    assert_eq!(production.ticket, Duration::from_secs(30));
+    assert_eq!(production.empty, Duration::from_secs(120));
+    assert_eq!(production.call, Duration::from_secs(60));
+    assert_eq!(production.worker, Duration::from_secs(30));
+
+    let mut variables = vec![("STELLARR_ENVIRONMENT", "Testing")];
+    variables.extend(timings);
+    let testing = Settings::load(&env(&variables)).unwrap().bot_voice;
+    assert_eq!(testing.ticket, Duration::from_millis(200));
+    assert_eq!(testing.empty, Duration::from_millis(300));
+    assert_eq!(testing.call, Duration::from_millis(400));
+    assert_eq!(testing.worker, Duration::from_millis(700));
+}
+
+#[test]
 fn the_limits_on_bot_invocations_are_the_contracts_outside_the_testing_environment() {
     let limits = [
         ("Testing__BotInvocationRate", "40"),

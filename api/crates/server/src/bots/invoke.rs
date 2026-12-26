@@ -51,6 +51,7 @@ use super::arguments::{self, Checked};
 use super::commands::{self, Exposed};
 use super::gateway::{self, Presence};
 use super::interactions::{self, Acceptance, Interaction, State as Phase, Trigger};
+use super::playing::{self, Seat};
 use super::{hooks, store};
 use crate::auth::Caller;
 use crate::encoding::base64_url;
@@ -110,6 +111,9 @@ struct CommandInvoke {
     manifest_version: String,
     name: String,
     args: Map<String, Value>,
+    /// Where the member sits, for a bot that may play there and no other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice: Option<Option<Seat>>,
     expires_at: Timestamp,
     ttl_ms: u64,
 }
@@ -343,6 +347,7 @@ fn decide(
         pinned,
         commands,
         history,
+        plays,
         ..
     }) = commands::exposed(tx, &ground, now)?
         .into_iter()
@@ -443,6 +448,7 @@ fn decide(
     // invocations at once cannot both be.
     hooks::claim_trial(state, app.id, id, window);
 
+    let voice = playing::told(tx, state, plays, request.server, request.user)?;
     let key = store::actor_key(tx, installation.id)?;
     let row = interactions::find(tx, id)?
         .ok_or_else(|| ApiError::internal("an interaction was not found after it was stored"))?;
@@ -458,6 +464,7 @@ fn decide(
             manifest_version: pinned.version,
             name: request.name,
             args,
+            voice,
             expires_at,
             ttl_ms: 0,
         },

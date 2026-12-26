@@ -1,11 +1,11 @@
 //! The real SDK worker against the real instance (`sdk/BOT-CONTRACT.md`,
 //! section 7, first row: admit Dice, install it on a server in `#games`, invoke
-//! `/rzut 2d6`; and the first of its conversations: mention a bot, which reads
-//! the channel and answers).
+//! `/rzut 2d6`; the first of its conversations: mention a bot, which reads the
+//! channel and answers; and of playing: call a bot from a voice channel).
 //!
 //! Every other bot test has a test client on one side. Here the worker is
-//! `node` running a worker of `docs/sdk/bots.md`, Dice or Recap (the page is
-//! the source: the manifest and the worker are cut out of it, so a page that no
+//! `node` running a worker of `docs/sdk/bots.md`, Dice, Recap or Jukebox (the
+//! page is the source: the manifest and the worker are cut out of it, so a page that no
 //! longer works fails here), importing the repository's own `sdk/bots/index.js`
 //! and connecting with `allowPlaintext` to the instance on loopback. The
 //! instance is the real binary, for Dice stopped and started again on the same
@@ -26,7 +26,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-use crate::support::{Client, HubClient, Person, Request, Response, Server, TempDir};
+use crate::support::{Client, Fed, HubClient, Person, Request, Response, Server, TempDir, until};
+use crate::voice::Rig;
 
 const COOKIE: &str = "stellarr-dev-session";
 const SERVER_HEADER: &str = "X-Stellarr-Server";
@@ -79,6 +80,9 @@ struct Example {
 
 const DICE: Example = Example { manifest: "## The manifest", worker: "`worker.mjs`:" };
 const RECAP: Example = Example { manifest: "### A complete bot: Recap", worker: "`recap.mjs`:" };
+const JUKEBOX: Example = Example { manifest: "### A complete bot: Jukebox", worker: "`jukebox.mjs`:" };
+/// One second of sound in 51 packets, as FFmpeg writes it.
+const TONE: &[u8] = include_bytes!("../../../../../sdk/test/fixtures/tone.ogg");
 
 impl Example {
     fn manifest(&self) -> String {
@@ -440,4 +444,62 @@ async fn the_recap_worker_of_the_docs_on_the_real_sdk_reads_the_channel_it_is_ca
     worker.terminate();
     assert_eq!(worker.exit(Duration::from_secs(10)).await, 0, "{:?}", worker.said());
     assert!(stage.server.take().unwrap().stop().await, "the instance left cleanly");
+}
+
+#[tokio::test]
+async fn the_jukebox_worker_of_the_docs_on_the_real_sdk_plays_a_file_in_the_voice_channel_it_is_called_from() {
+    let Some(program) = node_or_skip() else { return };
+    let rig = Rig::start_with(&[]).await;
+    let folder = TempDir::new();
+    std::fs::create_dir(folder.path().join("music")).unwrap();
+    std::fs::write(folder.path().join("music/Low Tide.ogg"), TONE).unwrap();
+
+    let body = json!({ "manifest": JUKEBOX.manifest(), "operator": { "name": "Music Club", "url": "https://music.example" } });
+    let admitted = rig.call(&rig.owner, Method::POST, "/api/cockpit/bots", Some(body)).await;
+    assert_eq!(admitted.status, 201, "{}", admitted.text());
+    let admitted = admitted.json::<Value>();
+    let (app, token) = (admitted["bot"]["id"].as_str().unwrap(), admitted["token"].as_str().unwrap());
+    let mut worker = Worker::start(&program, &JUKEBOX, folder.path(), rig.server.address(), token).await;
+    // Its first connection is what lets it be installed.
+    let installation = eventually("the bot to be paired and installed", 20, || async {
+        let body = json!({ "channelIds": [rig.general] });
+        let installed = rig.call(&rig.owner, Method::POST, &format!("/api/admin/bots/{app}/install"), Some(body)).await;
+        (installed.status == 200).then(|| installed.json::<Value>()["installation"]["id"].as_str().unwrap().to_string())
+    })
+    .await;
+
+    let maja = rig.person("maja").await;
+    let mut peer = rig.connect(&maja).await;
+    let run = async |name: &str, args: Value, request: &str| {
+        let body = json!({ "installationId": installation, "name": name, "args": args, "requestId": request });
+        let accepted = rig.call(&maja, Method::POST, &format!("/api/channels/{}/commands", rig.general), Some(body)).await;
+        assert_eq!(accepted.status, 202, "{}", accepted.text());
+        let id = accepted.json::<Value>()["interactionId"].as_str().unwrap().to_string();
+        eventually("the command to end", 15, || async {
+            let state = rig.call(&maja, Method::GET, &format!("/api/interactions/{id}"), None).await.json::<Value>();
+            (state["outcome"] != "pending").then_some(state)
+        })
+        .await
+    };
+    let refused = run("play", json!({ "song": "low tide" }), "r1").await;
+    assert_eq!((&refused["outcome"], &refused["reason"]), (&json!("declined"), &json!("Join a voice channel first.")), "{refused}");
+
+    // The whole file arrives, in order, and its end after it.
+    peer.join(rig.salon).await;
+    let playing = run("play", json!({ "song": "low tide" }), "r2").await;
+    assert_eq!(playing["outcome"], "answered", "{playing} {:?}", worker.said());
+    let source = rig.media.source().await;
+    let fed = rig.media.fed(&source, 52).await;
+    assert_eq!(fed.len(), 52);
+    assert_eq!(fed.last(), Some(&Fed::End));
+    let of_the_file = |packet: &Fed| matches!(packet, Fed::Packet(bytes) if TONE.windows(bytes.len()).any(|part| part == bytes));
+    assert!(fed[..51].iter().all(of_the_file), "{fed:?}");
+    rig.media.plays(&source, 52, 1);
+
+    let stopped = run("stop", json!({}), "r3").await;
+    assert_eq!(stopped["outcome"], "answered", "{stopped} {:?}", worker.said());
+    until(|| rig.media.sources().is_empty()).await;
+    assert!(worker.said().is_empty(), "a healthy worker is silent: {:?}", worker.said());
+    worker.terminate();
+    assert_eq!(worker.exit(Duration::from_secs(10)).await, 0, "{:?}", worker.said());
 }

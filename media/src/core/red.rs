@@ -57,6 +57,34 @@ impl Red {
         (primary <= payload.len()).then_some(Red { redundant, primary })
     }
 
+    /// Puts `older`, the frame `offset` ticks before it, in front of
+    /// `newest`. `None` when the two make a payload longer than `max`, or the
+    /// header has no room for the older one's length.
+    pub fn join(
+        older: &[u8],
+        newest: &[u8],
+        pt: u8,
+        offset: u32,
+        max: usize,
+    ) -> Option<(Vec<u8>, Red)> {
+        let primary = HEADER + 1 + older.len();
+        if older.len() >= 1 << 10 || primary + newest.len() > max {
+            return None;
+        }
+        let mut out = Vec::with_capacity(primary + newest.len());
+        let word = (offset << 10) | older.len() as u32;
+        out.push(FOLLOWS | pt);
+        out.extend_from_slice(&word.to_be_bytes()[1..]);
+        out.push(pt);
+        out.extend_from_slice(older);
+        out.extend_from_slice(newest);
+        let red = Red {
+            redundant: 1,
+            primary,
+        };
+        Some((out, red))
+    }
+
     /// The newest frame, as plain Opus.
     pub fn primary<'a>(&self, payload: &'a [u8]) -> &'a [u8] {
         &payload[self.primary..]
@@ -135,6 +163,18 @@ mod tests {
             Red::parse(&relabelled, 109).unwrap().primary(&relabelled),
             &[6, 7]
         );
+    }
+
+    #[test]
+    fn a_joined_payload_reads_back_as_its_two_frames() {
+        let older = vec![7u8; 300];
+        let (payload, joined) = Red::join(&older, &[1, 2], OPUS, 960, 1200).unwrap();
+        assert_eq!(payload, red(OPUS, &[&older], &[1, 2]));
+        assert_eq!(Red::parse(&payload, OPUS), Some(joined));
+        assert_eq!(joined.primary(&payload), &[1, 2]);
+        // Too long together, and too long for the header's ten bits.
+        assert_eq!(Red::join(&older, &[0; 896], OPUS, 960, 1200), None);
+        assert_eq!(Red::join(&[0; 1024], &[0; 2], OPUS, 960, 9000), None);
     }
 
     #[test]

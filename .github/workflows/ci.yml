@@ -86,8 +86,8 @@ jobs:
           # Run the native tests when a shared fixture changes, or when anything
           # the bots_sdk test reads does: the bots page and the SDK modules it
           # imports (sdk/bots/ and, through it, sdk/dev/bot-manifest.js,
-          # files.js, room.js and sdk/host/frame.js).
-          check api '^(locales/|api/|sdk/(client|media|dev/(room|bot-manifest|files)|host/frame)\.js$|sdk/bots/|docs/sdk/bots\.md$|sdk/test/fixtures/manifest-parity\.json$|sdk/test/fixtures/bot-manifest-parity\.json$|web/src/stellarr/lib/messages/message-syntax\.json$|\.github/workflows/ci\.yml$)'
+          # files.js, room.js and sdk/host/frame.js), and the sound its bot plays.
+          check api '^(locales/|api/|sdk/(client|media|dev/(room|bot-manifest|files)|host/frame)\.js$|sdk/bots/|docs/sdk/bots\.md$|sdk/test/fixtures/manifest-parity\.json$|sdk/test/fixtures/bot-manifest-parity\.json$|sdk/test/fixtures/tone\.ogg$|web/src/stellarr/lib/messages/message-syntax\.json$|\.github/workflows/ci\.yml$)'
           # web/ holds the web client and Cockpit (web/src/cockpit/). It is a
           # workspace of one npm project with the shared packages, so a change
           # to them or to the root manifest or lockfile runs the web job too.

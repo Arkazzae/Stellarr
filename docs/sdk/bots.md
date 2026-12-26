@@ -1,6 +1,6 @@
 # Writing a bot
 
-A bot is a program that answers slash commands, answers members who write to it, posts messages of its own, or does several of these. A member types `/rzut 2d6` in a channel, Stellarr sends the command to your program, and the text your program returns appears in the channel under the bot's name. A member writes `@recap what did I miss?`, and your program reads what was said before and answers. Or something happens elsewhere, such as a push to a repository, and your program posts it. `@stellarr/sdk/bots` is the server-side half of `@stellarr/sdk`: it keeps the connection to the instance, calls your handlers, and sees that a reply or a message arrives once.
+A bot is a program that answers slash commands, answers members who write to it, posts messages of its own, plays sound in a voice channel, or does several of these. A member types `/rzut 2d6` in a channel, Stellarr sends the command to your program, and the text your program returns appears in the channel under the bot's name. A member writes `@recap what did I miss?`, and your program reads what was said before and answers. Or something happens elsewhere, such as a push to a repository, and your program posts it. `@stellarr/sdk/bots` is the server-side half of `@stellarr/sdk`: it keeps the connection to the instance, calls your handlers, and sees that a reply or a message arrives once.
 
 This page is for the person who writes the bot. The instance owner and the server owners who admit and install it are described in [Bots](../admin/bots.md).
 
@@ -11,6 +11,7 @@ If you only want to post from a script or a CI job, an [incoming webhook](../adm
 - **It answers commands.** A member chooses to run one, and the bot gives one text reply in that channel or declines. It does not choose where a reply goes.
 - **It answers members who write to it,** if its manifest asks for that: `@` and the bot's `id` in a message, or a reply to one of the bot's messages. See [Conversations](#conversations).
 - **It posts messages of its own,** if its manifest asks for that and only in the channels a server's owner chose for it. See [Messages of its own](#messages-of-its-own).
+- **It plays in a voice channel,** if its manifest asks for that and a member calls it from there. It hears nothing of what is said in it. See [Playing in a voice channel](#playing-in-a-voice-channel).
 - **It hears nothing by itself.** A bot is not told what is said in a channel. While it answers somebody who called it, it can read the message that called it and, with one more permission, the messages before that one. Without these permissions no message, name or channel's name ever reaches it.
 - **Your program connects out.** The instance never connects to your program or to an address in your manifest. Your program opens one WebSocket to `/hubs/bots` and keeps it open, so it can run behind NAT.
 - **One program, many installations.** A single connection serves every server that installed the bot. A program that serves several instances opens a separate connection to each, with the credential of each.
@@ -24,6 +25,7 @@ flowchart LR
     Worker -->|"GET messages and files, while it answers"| Instance
     Worker -->|"reply or decline"| Instance
     Worker -->|"message.send"| Instance
+    Worker -->|"wss://.../hubs/bots/voice: sound"| Instance
 ```
 
 ## Prerequisites
@@ -31,7 +33,7 @@ flowchart LR
 - **Node.js `22+`.** The SDK uses the runtime's own `WebSocket` and has no dependencies.
 - `npm install @stellarr/sdk`, `0.6.1` or later: the first release with the `@stellarr/sdk/bots` entry point. What is marked **new** on this page needs `0.6.4` or later.
 - For messages of its own, an instance that takes them: `bot.features` then has `messages.send`. An older one refuses a manifest that asks for the permission.
-- For [conversations](#conversations), `@stellarr/sdk` `0.7.0` or later and an instance of version `0.8.1` or later: `bot.features` then has `conversations`. An older one refuses a manifest that asks for these permissions too.
+- For [conversations](#conversations) and for [playing in a voice channel](#playing-in-a-voice-channel), `@stellarr/sdk` `0.7.0` or later and an instance of version `0.8.1` or later: `bot.features` then has `conversations` and `voice.play`. An older one refuses a manifest that asks for these permissions too.
 - A credential, which the instance owner generates in **Cockpit → Bots** and shows once.
 
 ## The manifest
@@ -70,7 +72,7 @@ Every field shown is required. A command with no fields uses `"options": []`.
 | `description` | Not blank, up to 240 bytes. |
 | `author.name` | Not blank, up to 64 bytes. |
 | `author.url` | An `https://` link with a lowercase DNS host and no port, printable ASCII after it, at most 2,048 bytes. Informational: it carries no credentials. |
-| `permissions` | At least one of the four [below](#permissions), each once. |
+| `permissions` | At least one of the five [below](#permissions), each once. |
 | `commands` | 1 to 32 commands with `commands.respond`. Without it an empty list, `[]`. |
 | `commands[].name` | Matches the same pattern as `id`. Unique among the commands. |
 | `commands[].description` | Not blank, up to 240 bytes. |
@@ -87,6 +89,7 @@ Every field shown is required. A command with no fields uses `"options": []`.
 | `mentions.respond` | To answer a member who writes `@` and the bot's `id`, or replies to one of its messages, and to read that message and the one it replies to. |
 | `history.read` | To read the recent messages of the channel, with names, times and attachments, while it answers. Only beside `commands.respond` or `mentions.respond`. |
 | `messages.send` | To post messages of its own (**new**). |
+| `voice.play` | To join the voice channel of the member who calls it and play sound there. Only beside `commands.respond` or `mentions.respond`. |
 
 A server's owner reads each of them in plain words before they install the bot, so ask for what the bot uses. `history.read` shows the bot what people said who did not call it: leave it out when the question and the message it replies to are enough.
 
@@ -110,7 +113,7 @@ npx stellarr bot validate stellarr.bot.json
 dice 1.0.0 · 1 command
 ```
 
-After its commands, if it has any, the line says what else the bot asks for: `answers mentions and replies`, `reads recent messages when it is called`, `posts messages of its own`.
+After its commands, if it has any, the line says what else the bot asks for: `answers mentions and replies`, `reads recent messages when it is called`, `plays in the voice channel it is called from`, `posts messages of its own`.
 
 ```text
 stellarr.bot.json: extra: unknown field.
@@ -240,7 +243,7 @@ The address must be `https://` or `wss://`. The SDK accepts `http://` or `ws://`
 
 Two things to know before you use it:
 
-- The container Nginx that ships with Stellarr serves `/hubs/bots`, and the two addresses under `/api/bot/` that a bot [reads](#reading) from, over plain HTTP on its own port 80 to a peer on a private address that is not listed in `STELLARR_TRUSTED_PROXIES`. Every other path, and every other peer, still gets a redirect to HTTPS, which the SDK refuses. A worker in a container on the same Docker network as the instance can therefore use the instance's container name. With the default Compose file the container is `stellarr` and the network is `stellarr_default`:
+- The container Nginx that ships with Stellarr serves `/hubs/bots`, `/hubs/bots/voice` and the two addresses under `/api/bot/` that a bot [reads](#reading) from, over plain HTTP on its own port 80 to a peer on a private address that is not listed in `STELLARR_TRUSTED_PROXIES`. Every other path, and every other peer, still gets a redirect to HTTPS, which the SDK refuses. A worker in a container on the same Docker network as the instance can therefore use the instance's container name. With the default Compose file the container is `stellarr` and the network is `stellarr_default`:
 
   ```yaml
   services:
@@ -313,6 +316,7 @@ A handler is `(context) => string | Decline | Promise<string | Decline>`. The co
 | `args` | An object with one value per option the member filled in: a trimmed string, a safe integer or a boolean. An optional option that was left empty is absent. |
 | `expiresAt`, `ttlMs` | When the window ends (UTC, RFC 3339), and how many milliseconds were left when the instance wrote the frame, for a worker whose clock differs from the instance's. It is 15 seconds, or 5 minutes for a bot with `history.read`. |
 | `history`, `attachment`, `signal` | What the bot may read while it answers, and an `AbortSignal` that aborts when it no longer can. A command needs the permission `history.read` for the first two. See [Reading](#reading). |
+| `voice`, `joinVoice` | The voice channel the member sits in, and the way into it. See [Playing in a voice channel](#playing-in-a-voice-channel). |
 
 The instance has already checked the arguments against the manifest: a missing required value, an unexpected argument or a wrong type never reaches your handler. A `string` is trimmed, has 1 to 512 bytes and no control characters; an empty one counts as omitted.
 
@@ -582,6 +586,162 @@ A handler that lets it through declines without a reason, as for any error, and 
 
 An instance from before `0.8.1` refuses a manifest with these permissions, so a bot that has to run on both needs a manifest for each. A worker with `onCall` that connects to such an instance logs one line about it, `bot.features` has no `conversations`, and its commands and messages work.
 
+## Playing in a voice channel
+
+With `voice.play` a bot joins the voice channel of the member who calls it and plays sound there. It hears nothing: your program is told how many people listen, never who they are or what they say. It needs SDK `0.7.0` and an instance of version `0.8.1`, and `bot.features` then has `voice.play`.
+
+### A complete bot: Jukebox
+
+Jukebox plays the files of a folder. Its `stellarr.bot.json`:
+
+```json
+{
+  "protocol": 1,
+  "id": "jukebox",
+  "version": "1.0.0",
+  "name": "Jukebox",
+  "description": "Plays the songs of a folder in your voice channel.",
+  "author": { "name": "Example", "url": "https://example.com" },
+  "permissions": ["commands.respond", "voice.play"],
+  "commands": [
+    {
+      "name": "play",
+      "description": "Play a song in your voice channel.",
+      "options": [
+        { "name": "song", "description": "The name of the song.", "type": "string", "required": true }
+      ]
+    },
+    { "name": "stop", "description": "Stop the music.", "options": [] }
+  ]
+}
+```
+
+`jukebox.mjs`:
+
+```js
+import { createReadStream } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { connectBot, decline, escapeText } from "@stellarr/sdk/bots";
+
+const manifest = JSON.parse(await readFile(new URL("./stellarr.bot.json", import.meta.url), "utf8"));
+const music = new URL("./music/", import.meta.url);
+const sessions = new Map(); // installationId -> where the bot plays on that server
+
+const refusals = {
+  not_in_voice: "Join a voice channel first.",
+  busy: "A bot plays there already, or I play in another channel of this server.",
+};
+
+/** "/play tone" -> music/tone.ogg, in the voice channel of whoever asked. */
+async function play({ args, installationId, joinVoice }) {
+  const file = (await readdir(music)).find(name => name.toLowerCase() === `${args.song.toLowerCase()}.ogg`);
+  if (!file) return decline("There is no song of that name.");
+  let session;
+  try {
+    session = await joinVoice(); // the same session when the bot is there already
+  } catch (error) {
+    return decline(refusals[error.code] ?? "I cannot play there now.");
+  }
+  sessions.set(installationId, session);
+  // Not waited for: the answer is due in 15 seconds, and a song is longer.
+  session.play(createReadStream(new URL(encodeURIComponent(file), music)), { nowPlaying: args.song });
+  return `Playing **${escapeText(args.song)}**.`;
+}
+
+async function stop({ installationId, voice }) {
+  const session = sessions.get(installationId);
+  if (!session?.active) return decline("Nothing is playing.");
+  if (voice?.channelId !== session.channelId) return decline("Join the channel I play in first.");
+  await session.leave();
+  return "Stopped.";
+}
+
+const bot = await connectBot({
+  instance: process.env.STELLARR_URL,
+  token: process.env.STELLARR_BOT_TOKEN,
+  allowPlaintext: process.env.ALLOW_PLAINTEXT === "true",
+  manifests: [manifest],
+  commands: { play, stop },
+  stopOnSignals: true,
+});
+await bot.closed;
+```
+
+Put songs into the folder `music`, prepared as [below](#what-can-be-played), and run it as [Dice](#run-it) is run.
+
+### Joining
+
+The context of a command and of a call has two members for it:
+
+| Member | Meaning |
+| --- | --- |
+| `voice` | `{ channelId }`, the voice channel of this server the member sat in when they called, or `null`. Absent for a bot without the permission. |
+| `joinVoice()` | Joins the voice channel they sit in now and resolves with the session. It works until a minute after you answered. |
+
+A bot cannot choose a channel, and it cannot come back by itself: somebody has to call it from there. One bot plays in a channel at a time, and one installation plays in one channel. `joinVoice()` rejects with a `VoiceError`:
+
+| `code` | Meaning |
+| --- | --- |
+| `not_in_voice` | The member sits in no voice channel of this server. |
+| `busy` | Another bot plays there, or yours plays in another channel of the server. |
+| `not_permitted` | The server's owner has not accepted a revision with `voice.play`, or the member could not join that channel themselves. |
+| `unknown_interaction` | The interaction was answered more than a minute ago, or ended without an answer. |
+| `rate_limited` | More than 10 attempts in a minute. `retryAfterMs` says how long to wait. |
+| `unavailable` | The instance has no voice at the moment. |
+| `unsupported`, `timeout`, `closed` | From the SDK: the instance is older than this, it did not answer in 10 seconds, or the bot was closed. |
+
+### What can be played
+
+`session.play(source, { nowPlaying, signal })` takes the bytes of an Ogg Opus file or stream in pieces of any size, as an async iterable (a Node stream is one), a `ReadableStream` or one `Uint8Array`. It also takes Opus packets without a container, one in each piece. The sound is
+
+- Opus in packets of one frame of 20 ms, which is what FFmpeg writes unless it is told otherwise;
+- mono or stereo;
+- at most 256 kbit/s. 96 to 128 kbit/s is plenty for music.
+
+FFmpeg makes such a file of anything it can read:
+
+```sh
+ffmpeg -i song.mp3 -vn -ac 2 -c:a libopus -b:a 128k music/song.ogg
+```
+
+It can also do it while the bot plays. `-page_duration 20000` lets the first sound out at once instead of after a second:
+
+```js
+const encoder = spawn("ffmpeg", ["-v", "error", "-i", address, "-vn", "-ac", "2", "-c:a", "libopus", "-b:a", "128k",
+  "-page_duration", "20000", "-f", "ogg", "pipe:1"], { stdio: ["ignore", "pipe", "inherit"] });
+await session.play(encoder.stdout, { nowPlaying: title });
+```
+
+The promise of `play` resolves with `true` when all of the source has been played, and with `false` when it was cut short: by `stop()`, the `signal`, another `play()` or the end of the session. That is all a queue needs:
+
+```js
+for (let song; session.active && (song = queue.shift()); )
+  await session.play(open(song), { nowPlaying: song.title });
+```
+
+It rejects when the source breaks, with the source's own error, or with a `VoiceError` of code `invalid_sound` when it is not such sound. What came before the fault has been played by then. The SDK logs a rejection too, so a bot that does not wait for the promise is not stopped by it.
+
+### The session
+
+| Member | Meaning |
+| --- | --- |
+| `pause()`, `resume()` | Stops the clock and starts it again. |
+| `stop()` | Drops what is played. The bot stays in the channel. |
+| `setNowPlaying(text)` | Shows the channel one line of text, cut to 128 characters, or nothing for `null`. `play` does it with `nowPlaying`, and takes it away at the end. |
+| `leave()` | Leaves the channel. |
+| `position` | How much of the source has been played, in milliseconds. |
+| `listeners` | How many people are in the channel. |
+| `muted` | Whether a moderator has muted the bot for everybody. What it plays goes on in silence. |
+| `active`, `paused`, `channelId`, `installationId` | Whether the bot is still there, whether it is paused, and where it is. A moderator can move it. |
+| `on(event, listener)` | `"left"` with a reason, `"listeners"` with the number, `"drained"` when a source has been played to its end. Returns a function that takes the listener away. |
+
+A session ends with one of these reasons: `left`, `kicked` (a moderator removed the bot), `empty` (nobody was in the channel for 2 minutes), `revoked` (the installation, its permission or the channel is gone) and `error` (a part of the instance failed, or your program was away for more than 30 seconds). A bot that is closed leaves its channels.
+
+**The instance keeps the time.** The SDK reads your source about 8 seconds ahead and hands it over, and the instance plays a packet every 20 ms by its own clock. A pause in your program, or a connection that breaks and comes back within that time, is not heard. Do not slow a source down yourself.
+
+> [!IMPORTANT]
+> What you play in somebody's server is your responsibility and that of the people who use the bot: play what you may, and follow the terms of the service it comes from.
+
 ## Messages of its own
 
 **New.** A bot whose manifest has the permission `messages.send` can post without a command. The owner of each server chooses the channels for it, apart from the channels its commands work in, and none is chosen to begin with.
@@ -788,6 +948,26 @@ test("counts who wrote", async t => {
 
 `answer.messageId` is what `replyTo` takes, to go on with the conversation, and `instance.transcript` is everything said in the channel.
 
+For a bot that plays, `{ voice: true }` lets the member sit in the instance's voice channel when they call. Nothing is played there until the test says that time has passed, so a test of an hour of music takes no hour. Here `play` is the function of [Jukebox](#a-complete-bot-jukebox), with `music/tone.ogg` of one second:
+
+```js
+test("plays a song to its end", async t => {
+  const instance = await startTestInstance({ manifest });
+  t.after(() => instance.close());
+  const bot = await connectBot({ ...instance.connection, manifests: [manifest], commands: { play, stop } });
+  t.after(() => bot.close());
+
+  assert.deepEqual(await instance.invoke("play", { song: "tone" }), { declined: true, reason: "Join a voice channel first." });
+  assert.deepEqual(await instance.invoke("play", { song: "tone" }, { voice: true }), { text: "Playing **tone**." });
+  assert.equal(await instance.voice.advance(400), 400);
+  assert.equal(instance.voice.nowPlaying, "tone");
+  await instance.voice.advance(60_000); // stops at the end of the song
+  assert.equal(instance.voice.packets.length, 51); // of 20 ms each
+});
+```
+
+`instance.voice` also makes a moderator's moves (`mute(true)`, `remove()`), changes how many listen (`listen(3)`), refuses the next attempt to join (`refuse("busy")`) and cuts the connection of the sound (`disconnect()`).
+
 ## Without the SDK
 
 The SDK is optional. A program in any language can speak the protocol directly:
@@ -795,7 +975,8 @@ The SDK is optional. A program in any language can speak the protocol directly:
 - Open `wss://<instance>/hubs/bots` with the WebSocket subprotocol `stellarr.bot.v1` and the header `Authorization: Bearer <credential>`. A browser cannot set that header, and no `Origin` or cookie is used.
 - Each frame is one UTF-8 JSON object in a text message with a `type`: `ready`, `revisions.changed`, `destinations.changed`, `ping`, `command.invoke` and `message.invoke` from the instance, each up to 32 KiB; `pong`, `interaction.reply`, `interaction.decline` and `message.send` from you; and `interaction.result`, `interaction.error`, `message.result` and `message.error` back from the instance. What you send may be up to `maxFrameBytes` of `ready`: 640 KiB, and 32 KiB before `0.8.1`.
 - While you answer, `GET https://<instance>/api/bot/interactions/<interactionId>/messages` and `.../attachments/<attachmentId>` read the channel, with the same `Authorization` header. Do not follow a redirect with it.
-- Ignore frame types and fields you do not know. Send a frame or field added later only when `ready.features` names it. `message.send` is one: it needs `messages.send` there.
+- To play in a voice channel, send `voice.join` with the `interactionId` and open `wss://<instance>/hubs/bots/voice` with the subprotocol `stellarr.bot.voice.v1` and the `ticket` of the answer as `Authorization: Bearer`. The [contract](../../sdk/BOT-CONTRACT.md#playing-in-a-voice-channel) has the frames of both connections.
+- Ignore frame types and fields you do not know. Send a frame or field added later only when `ready.features` names it. `message.send` is one: it needs `messages.send` there, and the frames that begin with `voice.` need `voice.play`.
 - Treat a connection on which nothing has arrived for twice `pingIntervalMs` as lost.
 
 The [bot contract](../../sdk/BOT-CONTRACT.md) has the exact frames, the error codes, the receipt rules for retried replies and the close codes.

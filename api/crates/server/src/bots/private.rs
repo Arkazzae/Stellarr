@@ -72,6 +72,7 @@ pub(super) fn open_to(
             commands: Vec::new(),
             mentions: false,
             history: true,
+            plays: false,
         }))
 }
 

@@ -42,6 +42,7 @@ use super::endings::{self, Finished, Place};
 use super::gateway::{self, Presence};
 use super::interactions::{self, Acceptance, Interaction, Named, Trigger};
 use super::invoke::{actor_id, limited};
+use super::playing::{self, Seat};
 use super::{hooks, store};
 use crate::http::ApiError;
 use crate::integrations::Kind;
@@ -72,6 +73,9 @@ struct MessageInvoke {
     trigger: &'static str,
     actor_id: String,
     manifest_version: String,
+    /// Where the author sits, for a bot that may play there and no other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice: Option<Option<Seat>>,
     expires_at: Timestamp,
     ttl_ms: u64,
 }
@@ -363,6 +367,7 @@ pub(super) fn take(
             trigger: call.trigger.word(),
             actor_id: actor_id(&store::actor_key(tx, installation)?, call.author),
             manifest_version: bot.pinned.version.clone(),
+            voice: playing::told(tx, state, bot.plays, server, call.author)?,
             expires_at,
             ttl_ms: 0,
         },

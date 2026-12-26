@@ -93,7 +93,7 @@ async fn connect(state: AppState, request: Request) -> Response {
     };
 
     // 4. The subprotocol.
-    if !offers_bot_protocol(&parts.headers) {
+    if !offers(&parts.headers, SUBPROTOCOL) {
         return refuse(
             http_response(StatusCode::BAD_REQUEST),
             "Expected WebSocket subprotocol stellarr.bot.v1",
@@ -203,7 +203,7 @@ pub(in crate::bots) async fn application(
     Ok(Err(refused))
 }
 
-fn unauthorized() -> Response {
+pub(super) fn unauthorized() -> Response {
     let mut response = ApiError::unauthorized().into_response();
     response
         .headers_mut()
@@ -211,14 +211,14 @@ fn unauthorized() -> Response {
     response
 }
 
-struct Presented<'a> {
+pub(super) struct Presented<'a> {
     /// The whole `Authorization` value, for telling one attempt from another.
-    header: Option<&'a str>,
+    pub(super) header: Option<&'a str>,
     /// The token, when the header is one well-formed bearer.
-    token: Option<&'a str>,
+    pub(super) token: Option<&'a str>,
 }
 
-fn presented(headers: &HeaderMap) -> Presented<'_> {
+pub(super) fn presented(headers: &HeaderMap) -> Presented<'_> {
     let mut values = headers.get_all(AUTHORIZATION).iter();
     let header = values.next().and_then(|value| value.to_str().ok());
     let token = match values.next() {
@@ -239,23 +239,23 @@ fn well_formed(value: &str) -> Option<&str> {
     usable.then_some(token)
 }
 
-/// Whether the client offers `stellarr.bot.v1`.
-fn offers_bot_protocol(headers: &HeaderMap) -> bool {
+/// Whether the client offers the subprotocol.
+pub(super) fn offers(headers: &HeaderMap, wanted: &str) -> bool {
     headers
         .get_all(SEC_WEBSOCKET_PROTOCOL)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
-        .any(|protocol| protocol.trim() == SUBPROTOCOL)
+        .any(|protocol| protocol.trim() == wanted)
 }
 
-fn http_response(status: StatusCode) -> axum::http::Response<()> {
+pub(super) fn http_response(status: StatusCode) -> axum::http::Response<()> {
     let mut response = axum::http::Response::new(());
     *response.status_mut() = status;
     response
 }
 
-fn refuse(response: axum::http::Response<()>, message: &'static str) -> Response {
+pub(super) fn refuse(response: axum::http::Response<()>, message: &'static str) -> Response {
     let mut response = response.map(|()| Body::from(message));
     response
         .headers_mut()

@@ -35,6 +35,7 @@ pub enum Scope {
 /// different.
 pub fn installations_changed(state: &AppState, app: Id) {
     super::gateway::look_again(state, app);
+    super::playing::recheck(state, Some(app));
 }
 
 /// A channel or a server is gone, and with it whatever bots had there. Every
@@ -42,13 +43,16 @@ pub fn installations_changed(state: &AppState, app: Id) {
 /// it was went with it. Called after the commit.
 pub fn places_gone(state: &AppState) {
     super::gateway::look_again_all(state);
+    super::playing::recheck(state, None);
 }
 
 /// Closes the connection of the application's worker with `code`: 4401 after a
-/// rotation, a change of operator and a removal, 4403 after a disable. Called
-/// after the change has committed. Filled by the gateway package (B5).
+/// rotation, a change of operator and a removal, 4403 after a disable. Its bot
+/// leaves the voice channels it plays in. Called after the change has
+/// committed. Filled by the gateway package (B5).
 pub fn close_connection(state: &AppState, app: Id, code: u16) {
     super::gateway::close(state, app, code);
+    super::playing::end_all(state, app);
 }
 
 /// Marks the pending interactions of `scope` invalid, in the transaction of the

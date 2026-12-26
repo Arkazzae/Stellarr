@@ -43,7 +43,7 @@ The author supplies a UTF-8 JSON manifest named `stellarr.bot.json`. The instanc
 }
 ```
 
-- All fields shown are required. An argument-free command uses `"options": []`. The file is limited to 64 KiB. Reject duplicate JSON keys, unknown fields, unsupported protocol versions, permissions and option types before admission. `permissions` names at least one permission and nothing twice: `commands.respond`, `messages.send` (*Proposed*, *Messages of its own* below), `mentions.respond` and `history.read` (*Proposed*, *Conversations* below). `history.read` stands only beside `commands.respond` or `mentions.respond`, since it says what a bot may read while it answers. Until 2026-12-25 it held `commands.respond` and nothing else (*Implemented*). The file limit binds before the other bounds do: 32 commands of 8 options, every description at its bound, come to about 95 KiB.
+- All fields shown are required. An argument-free command uses `"options": []`. The file is limited to 64 KiB. Reject duplicate JSON keys, unknown fields, unsupported protocol versions, permissions and option types before admission. `permissions` names at least one permission and nothing twice: `commands.respond`, `messages.send` (*Proposed*, *Messages of its own* below), `mentions.respond` and `history.read` (*Proposed*, *Conversations* below), and `voice.play` (*Proposed*, *Playing in a voice channel* below). `history.read` and `voice.play` stand only beside `commands.respond` or `mentions.respond`, since they say what a bot may do while it answers. Until 2026-12-25 it held `commands.respond` and nothing else (*Implemented*). The file limit binds before the other bounds do: 32 commands of 8 options, every description at its bound, come to about 95 KiB.
 - `id` is a stable slug unique in the instance bot catalog. Slugs and command/option names match `^[a-z][a-z0-9-]{0,31}$`. Names are unique inside their containing command list or option list. `version` uses SemVer. Cockpit binds each approved version to the SHA-256 digest of the submitted bytes. Resubmitting identical bytes is idempotent. That holds for the current revision (*Implemented*): its bytes sent again change nothing, and the bytes of an older revision are refused as a version that is not higher. Reusing a version with a different digest is rejected. **A new version has higher SemVer precedence than the approved one (*Decided*),** as an activity update does. A faulty release is replaced by a higher version, never by going back to a lower one.
 - Bot and author names are nonblank, up to 64 UTF-8 bytes. Descriptions are nonblank, up to 240 UTF-8 bytes. The author URL is an HTTPS link shown to both owners. It is informational and carries no credentials. It follows the rule of the activity manifest's `author.url` (`activities/mod.rs`, `author_url`): `https://`, a lowercase DNS host without a port, printable ASCII after it, at most 2,048 bytes. The operator's URL recorded in Cockpit follows the same rule.
 - **Text in a manifest (*Decided*).** No name or description holds a control character (U+0000–U+001F, U+007F–U+009F). The client draws each one, and a decline's reason, in a run isolated for direction, so directional characters in it cannot reorder the text beside it.
@@ -57,6 +57,7 @@ The author supplies a UTF-8 JSON manifest named `stellarr.bot.json`. The instanc
   - `history.read`: while it answers a member's mention, reply or command, the bot may read the recent messages of that channel with the names of their authors, their times and their attachments.
   - Both use the channels chosen for commands, `channelIds`, which for such a bot are the channels where members can call it. There is no third selection. *Alternative:* one, which an owner would have to fill with the same channels again.
   - Cockpit's review and the owner's install screen say the two in these words: "Answer when somebody writes @{id} or replies to it" and "Read the recent messages of the channel when somebody calls it there, with names, times and attachments".
+- **Playing in a voice channel (*Proposed*).** The capability `voice.play` lets a bot join the voice channel of the member who calls it and play sound there. **It hears nothing**: no voice, no names of who sits there, no way to receive media. It never comes by itself. Nobody chooses voice channels for it: the caller has to sit in the channel and to have what it takes to join it. Cockpit's review and the owner's install screen say it in these words: "Join a voice channel when somebody in it calls the bot, and play sound there. It hears nothing."
 - **Localization (*Decided*).** The manifest carries one name and one description per item, and command names are ASCII. The language is the author's choice: the instance ships English, Polish and German language packs (`locales/*.json`), and v1 translates nothing a manifest says.
 - **Bounds (*Decided*).** The bounds above stand: an `id` of 32 characters, a name of 64 UTF-8 bytes (80 until 2026-12-03), a description of 240. They are tighter than the activity manifest's (100, 240 and 4,000), because a command list shows each in one line. The bot's name becomes the `DisplayName` of its author row. An account's display name holds at most 64 UTF-16 units (`accounts/register.rs`), and 64 UTF-8 bytes never come to more units than that, so an author row's name is no longer than a person's can be. The author's name has the bound of the activity manifest's `author.name`.
 - **Import (*Decided*).** In v1 the instance owner imports a manifest file in *Cockpit → Bots*. Discovery from a GitHub repository is deferred to [Appendix A](#appendix-a-publishing-bots-in-stellarractivities-deferred).
@@ -76,6 +77,7 @@ The author supplies a UTF-8 JSON manifest named `stellarr.bot.json`. The instanc
 - **Pinned revisions (*Decided*).** An installation records the manifest version its owner accepted. The instance validates and dispatches against that version and sends it as `manifestVersion`, so the worker keeps handlers for every version still installed. The differences in the update row are computed per installation, between the revision it is pinned to and the newly approved one, so an installation several versions behind is asked once for everything that changed. The instance keeps a superseded revision while an installation is pinned to it. **A superseded revision stays supported for a number of days that the instance owner sets in Cockpit, 30 by default (*Decided*).** The setting takes 1 to 365 days (*Implemented*). The count starts when the newer revision is approved. When it runs out, the installation exposes no command and is shown to its owner as waiting for the newer revision; accepting it restores the commands. The `ready` frame carries the limit as `revisionGraceDays` (*Decided*), so an author knows how long this instance needs the old handlers. A change of the setting applies at once to counts already running, and a worker reads the new value in its next `ready`. With several revisions in between, a superseded revision's count starts when the first newer one was approved: 1.0.0 runs out 30 days after 1.1.0 was approved, whatever was approved later. When a limit runs out the instance sends `ChannelCommandsChanged` (C.1). **Options are pinned without exception (*Decided*, revised 2026-12-02):** an installation pinned to a revision that has an option keeps sending it after a newer revision drops it, so `manifestVersion` always names the exact shape of the arguments. The previous revision let a removed option stop at once, which gave an installation that had not accepted the rest of the update arguments no revision describes. **The worker is told which revisions to serve (*Decided*):** `ready` lists them and `revisions.changed` follows when the list changes (section 5). **Order of release (*Decided*):** the operator deploys a worker that handles the new revision before the instance owner approves it, because from the approval on an installation that accepts is dispatched in the new shape. Cockpit's approval screen says so. *Alternative (the first draft):* suspend every installation until its owner accepts, which turns an added optional argument into an outage on every server, and makes `manifestVersion` on the wire redundant.
 - **The permission to post, over revisions (*Proposed*).** An installation may post while the revision its owner accepted **and** the current one both have `messages.send`. An update that adds it is a change that needs consent, so an installation on the older revision cannot post until its owner accepts the new one, and then still nowhere until that owner chooses channels. An update that withdraws it stops every installation at once, as a removed command does, whichever revision each is on; the update as a whole still waits for consent, as any change of the permissions does. An installation that accepts a revision without the permission loses the channels chosen for it, so that a later revision cannot bring them back unseen. A suspended installation posts nothing: one that waits for an operator, or for a revision whose limit ran out.
 - **The permissions to be called and to read, over revisions (*Proposed*).** `mentions.respond` and `history.read` follow the same rule: an installation has one while the revision its owner accepted **and** the current one both ask for it. An update that adds either needs consent, and one that withdraws either stops it at once everywhere, a read by a call that is still waiting included. The channels stay while the accepted revision asks for `commands.respond` or `mentions.respond`, and go when it asks for neither.
+- **The permission to play, over revisions (*Proposed*).** `voice.play` follows the same rule, and a bot that plays loses the channel at once when it no longer has it: when a revision that withdraws it is approved, when the owner accepts another revision or another operator, when the bot is disabled, removed, uninstalled or suspended, when its credential is replaced, and when the channel is deleted.
 - **A changed operator (*Decided*).** A change of the recorded operator suspends every installation of the bot at once. It is not pinned: one connection serves every installation, so a pinned installation would send its arguments to a worker whose operator its owner never approved. A suspended installation exposes no command and dispatches nothing, its pending interactions are invalid from that commit on, and it is shown to its owner as waiting for the new operator. Accepting the operator restores what the installation's pinned revision still exposes. The suspension takes effect with no period of grace, and the day count under *Pinned revisions* keeps running through it, so a revision whose limit ran out meanwhile still has to be accepted. **What counts as a change (*Decided*):** an installation records the operator its owner accepted, as it records the manifest version. Any edit of the recorded name or URL counts as a change, and Cockpit states how many installations the edit suspends before it saves. An edit back to the operator an installation accepted resumes that installation without a new acceptance. *Alternative:* a separate correction edit that suspends nothing, which lets a real hand-over be recorded as a correction. **The change also rotates the credential (*Decided*):** saving it invalidates the old token and closes its connection, as a rotation does (section 5), and Cockpit shows the new credential once for the instance owner to hand to the new operator. Otherwise the previous operator's token would still open the gateway after owners had accepted the new one. An edit back to an earlier operator rotates as well.
 - **Empty channel selection (*Decided*).** When the last selected channel is deleted or deselected the installation stays, exposes no command and is shown to the owner as needing a channel. It is not uninstalled, so its author row and accepted revision survive.
 - **Who may manage (*Decided*).** The current server owner only. Holding `manageServer` does not grant it. The same holds for webhooks.
@@ -83,7 +85,7 @@ The author supplies a UTF-8 JSON manifest named `stellarr.bot.json`. The instanc
 
 Server deletion has the effect of uninstalling every bot there. Ownership transfer gives the new server owner management of existing grants. A channel has no foreign key to its server and deletes cascade through triggers in `database/schema.sql`; the installation, channel-grant and interaction tables need the same triggers. `schema.sql` is the baseline of a new database and is no longer added to: the tables and their triggers are a new entry in `MIGRATIONS` (`database/schema.rs`), applied once per database under `user_version`.
 
-Audit records identify the actor, application, installation where applicable, revision, action and changed channel or permission grants. Cockpit actions are recorded as the panel's other changes are: `panel::record` writes a line with the action `operator` to the audit of the instance's own server (`ServerAuditEntries`). `OperatorAuditEntries` is written by the CLI alone and is not used here. Installing, editing channels, accepting a revision or a new operator and uninstalling go to the audit of the server concerned, with the acting member. Command arguments and credentials are excluded from these records. The channels a bot may post in are recorded beside the channels of its commands, under a field of their own (*Proposed*). What it posts is not: the message is in the channel, under the bot's name, and a line for each would bury the others. What a bot reads is not recorded either (*Proposed*): the audit has the grant, which is the revision and its channels, and no line for a read.
+Audit records identify the actor, application, installation where applicable, revision, action and changed channel or permission grants. Cockpit actions are recorded as the panel's other changes are: `panel::record` writes a line with the action `operator` to the audit of the instance's own server (`ServerAuditEntries`). `OperatorAuditEntries` is written by the CLI alone and is not used here. Installing, editing channels, accepting a revision or a new operator and uninstalling go to the audit of the server concerned, with the acting member. Command arguments and credentials are excluded from these records. The channels a bot may post in are recorded beside the channels of its commands, under a field of their own (*Proposed*). What it posts is not: the message is in the channel, under the bot's name, and a line for each would bury the others. What a bot reads is not recorded either (*Proposed*): the audit has the grant, which is the revision and its channels, and no line for a read. That a bot was called to a voice channel is recorded, with the member who called it, the bot and the channel, and so are a moderator's removal and move of it; what it plays is not, and neither is a mute (*Proposed*).
 
 Restoring a backup restores the catalog and the installations it contains, including ones revoked since. **The restore revokes every bot credential in the copy (*Decided*).** The step that already ends sessions after a restore (`auth/restore.rs`) clears each verifier and deletes every interaction row, so no bot connects until the instance owner generates a new credential in Cockpit and hands it over. Disabling the bots would not be enough: re-enabling would bring back a token rotated since the backup, a hand-over to a new operator included. Accepted revisions and accepted operators come back as the copy has them. So do the channels a bot may post in, as those of its commands do (*Proposed*): no bot connects before the instance owner generates its credential, which is when to look at them. The keys of what it posted are deleted with the interaction rows, because the messages they stand for may not be in the copy. A mention or a reply that waited for a bot is such a row, so nothing can be read through a call that the copy still holds (*Proposed*).
 
@@ -120,7 +122,7 @@ The bot opens `wss://<instance>/hubs/bots` with WebSocket subprotocol `stellarr.
 - **Path (*Decided*).** The bundled Nginx forwards WebSocket upgrades only under `/hubs/`; its `/api/` location is plain HTTP and clears `Connection`. The first draft's `/api/bots/gateway` would need a new proxy location in Nginx and in every operator's own reverse proxy. *Alternative:* keep that path and add the location.
 - **No Origin (*Decided*).** The member hub at `/hubs/app` refuses an upgrade without an allowed `Origin`. The bot endpoint is a separate mount: it authenticates by the bearer credential alone, takes no cookies and ignores `Origin`. A browser page cannot set `Authorization` on a WebSocket upgrade, so the credential requirement already keeps pages out.
 - **Liveness (*Decided*, revised 2026-12-02).** The instance sends `{"type":"ping"}` when it has sent nothing for 20 seconds, and the bot answers each with `{"type":"pong"}`. The instance closes a connection from which no frame has arrived for 45 seconds, with 1001. The bot treats a connection on which nothing has arrived for twice `pingIntervalMs` as lost and reconnects. The times are the member hub's and fit the proxy's 75-second read timeout. The exchange is in frames because a WebSocket client built on the browser's interface answers a protocol Ping by itself and shows it to no code (measured with Node 24.17's own `WebSocket`), so a worker on such a client could not tell a dead connection. The member hub sends a JSON keep-alive beside its protocol Ping (`hub/config.rs`). Protocol Pings may still be sent and count for nothing. *Alternative:* protocol Ping and Pong only, the previous revision, which needs a WebSocket library that exposes them.
-- **Scheme (*Decided* on 2026-12-03).** The address is `wss://`. The SDK also accepts `ws://` when the worker sets `allowPlaintext: true`, and then only for a loopback address, a private address or a host name of one label: the sibling container of section 1 reaches the instance's own port inside the VPS, where no certificate matches the name. For an instance whose certificate no public authority signed, the SDK takes that certificate or its authority (`ca`). It has no switch that turns verification off. The gateway does not look at the scheme, since TLS ends at the proxy. `wss://` alone would send a sibling container out through the public address and leave an instance on a bare address or a self-signed certificate without bots. **The bundled Nginx (*Implemented*)** redirects plain HTTP to HTTPS and makes one exception for bots: a request for exactly `/hubs/bots`, or for one of the two routes a bot reads through (*Proposed*, *Conversations* below), from a peer on a private address that is not listed in `STELLARR_TRUSTED_PROXIES`, is served as it came. A listed proxy is a proxy and not a worker, and the container's own loopback counts as one, so both get the redirect unless they say the request was HTTPS. The peer's address is no hard boundary: where Docker puts its own proxy in between, an outside client of a published port can look private, which is why the default Compose file publishes the plain port on the host's loopback only. The SDK takes the instance as `http://` under the same rule as `ws://`.
+- **Scheme (*Decided* on 2026-12-03).** The address is `wss://`. The SDK also accepts `ws://` when the worker sets `allowPlaintext: true`, and then only for a loopback address, a private address or a host name of one label: the sibling container of section 1 reaches the instance's own port inside the VPS, where no certificate matches the name. For an instance whose certificate no public authority signed, the SDK takes that certificate or its authority (`ca`). It has no switch that turns verification off. The gateway does not look at the scheme, since TLS ends at the proxy. `wss://` alone would send a sibling container out through the public address and leave an instance on a bare address or a self-signed certificate without bots. **The bundled Nginx (*Implemented*)** redirects plain HTTP to HTTPS and makes one exception for bots: a request for exactly `/hubs/bots`, or for one of the two routes a bot reads through (*Proposed*, *Conversations* below), from a peer on a private address that is not listed in `STELLARR_TRUSTED_PROXIES`, is served as it came. So is one for exactly `/hubs/bots/voice` (*Proposed*, *Playing in a voice channel* below). A listed proxy is a proxy and not a worker, and the container's own loopback counts as one, so both get the redirect unless they say the request was HTTPS. The peer's address is no hard boundary: where Docker puts its own proxy in between, an outside client of a published port can look private, which is why the default Compose file publishes the plain port on the host's loopback only. The SDK takes the instance as `http://` under the same rule as `ws://`.
 - **Mount.** The member hub's crate fixes its subprotocol (`stellarr.v1`, `hub/native.rs`), speaks the hub's own invocation protocol and writes an empty close reason. The gateway is therefore a mount of its own on the WebSocket crate, or the hub with the subprotocol made a parameter. It is the first route on the instance that reads an incoming `Authorization` header.
 
 The instance generates an opaque high-entropy credential, shows it to the instance owner once and stores only its verifier. The owner provisions the bot operator through a private channel. The SDK verifies the instance's TLS identity, sends the credential only to the configured origin and rejects redirects. The credential is valid on the bot gateway and on the two routes under `/api/bot/` that a bot reads through while it answers (*Proposed*, *Conversations* below), and nowhere else. Rotation immediately invalidates the old token, its connection and outstanding interactions. A change of the recorded operator is a rotation too (section 3). The ordinary chat client and server installation flow never receive this credential.
@@ -159,7 +161,7 @@ Each frame is a UTF-8 JSON object in a WebSocket text message. The instance send
   "maxFrameBytes": 655360,
   "revisionGraceDays": 30,
   "revisions": { "current": "1.1.0", "pinned": ["1.0.0", "1.1.0"] },
-  "features": ["messages.send", "conversations"]
+  "features": ["messages.send", "conversations", "voice.play"]
 }
 ```
 
@@ -207,7 +209,7 @@ Each frame is a UTF-8 JSON object in a WebSocket text message. The instance send
 { "type": "interaction.result", "interactionId": "q9", "declined": true }
 ```
 
-- **Forward compatibility (*Decided*).** A bot ignores frame types and fields it does not know; the instance may add either within `stellarr.bot.v1`. The instance is strict towards the bot: unreadable envelopes and unknown frame types close the socket with 1002, oversized messages with 1009. An instance in the field is often older than the SDK a worker was built with, so that strictness needs a way to grow: `ready` carries `features`, the names of what this instance accepts beyond the frames of the first version of this document. It was empty until 2026-12-25 and has held `messages.send` (*Messages of its own* below) and `conversations` (*Conversations* below) since. A bot sends a frame or a field added later only when `ready` names it. `ttlMs` is the time left when the frame was written, for a worker whose clock differs from the instance's; `expiresAt` is authoritative on the instance.
+- **Forward compatibility (*Decided*).** A bot ignores frame types and fields it does not know; the instance may add either within `stellarr.bot.v1`. The instance is strict towards the bot: unreadable envelopes and unknown frame types close the socket with 1002, oversized messages with 1009. An instance in the field is often older than the SDK a worker was built with, so that strictness needs a way to grow: `ready` carries `features`, the names of what this instance accepts beyond the frames of the first version of this document. It was empty until 2026-12-25 and has held `messages.send` (*Messages of its own* below) `conversations` (*Conversations* below) and `voice.play` (*Playing in a voice channel* below) since. A bot sends a frame or a field added later only when `ready` names it. `ttlMs` is the time left when the frame was written, for a worker whose clock differs from the instance's; `expiresAt` is authoritative on the instance.
 - **Revisions (*Decided*).** `revisions.pinned` lists every manifest version at least one installation is pinned to, and `current` is the approved one. `revisions.changed` follows whenever the list changes: an approval, an acceptance, an uninstall, a limit that ran out. A worker checks its handlers against the list when it connects, instead of learning from a caller's timeout that one is missing. *Alternative:* no list, and the worker meets versions one invocation at a time.
 - A reply to a command contains 1–2,000 UTF-16 units of text that is nonblank after trimming, and an answer to a mention or a reply as many as an ordinary message (*Proposed*) (*Decided*; the first draft said UTF-8 bytes, which is not the measure ordinary messages use). The cap is this contract's own: an ordinary message holds up to 20,000 units, and up to 100,000 when the excess is fenced code (`messages/mod.rs`). The instance binds each interaction to the authenticated application, installation, channel and invoker. A bot-supplied destination or author is an invalid frame.
 - **Decline (*Decided*).** A decline ends the interaction without a message. The caller sees a private notice at once, instead of waiting out the window or reading an error the whole channel sees. `reason` is optional, up to 200 UTF-16 units without control characters, shown only to the caller as literal text attributed to the bot. It is kept on the interaction row and nowhere else: no message, audit record or log has it, and it goes when housekeeping deletes the row. Until then C.3's route can give it to a caller who was disconnected. A bot can use a decline to tell the caller something nobody else sees. That use is accepted: v1 has no other private answer. *Alternative:* no decline frame.
@@ -322,6 +324,113 @@ The bot answers with the `interaction.reply` or the `interaction.decline` of a c
 - **While it is pending** the channel sees that the bot is writing: the instance sends the typing notice of a member (`TypingChanged`) for the installation's author row every 4 seconds until the interaction ends, and not while the bot is offline. A client shows a notice for 6 seconds, or until a message of that author arrives. The bot sends nothing for it.
 - **The calling message deleted** while the bot answers ends the interaction `invalid`. Edited, it is read as it then stands, with `editedAt`.
 
+### Playing in a voice channel
+
+*Proposed on 2026-12-25 and implemented as written.* An instance that has it, from version 0.8.1 on, lists `voice.play` in `ready.features`.
+
+**A bot in a voice channel plays and hears nothing.** No frame tells it who sits there, and there is no way for it to be sent media: its sound goes one way, over a connection that carries nothing back but how much of it was played.
+
+*Instance → bot*: `command.invoke` and `message.invoke` to an installation with the permission say where the caller sits, a voice channel of that server or `null`. One without the permission gets no such field.
+
+```json
+{ "type": "command.invoke", "interactionId": "q9", "voice": { "channelId": "v3" } }
+```
+
+*Bot → instance*, then *instance → bot*
+
+```json
+{ "type": "voice.join", "interactionId": "q9" }
+```
+
+```json
+{
+  "type": "voice.joined",
+  "interactionId": "q9",
+  "sessionId": "p1",
+  "installationId": "n4",
+  "channelId": "v3",
+  "ticket": "single-use",
+  "listeners": 3
+}
+```
+
+```json
+{ "type": "voice.error", "interactionId": "q9", "code": "rate_limited", "retryAfterMs": 12000 }
+```
+
+*Instance → bot*, when it changes and after the worker has connected again, and once when the session ends
+
+```json
+{ "type": "voice.state", "sessionId": "p1", "installationId": "n4", "channelId": "v3", "listeners": 2, "muted": false }
+```
+
+```json
+{ "type": "voice.left", "sessionId": "p1", "reason": "kicked" }
+```
+
+*Bot → instance*
+
+```json
+{ "type": "voice.now", "sessionId": "p1", "text": "Artist - Title" }
+```
+
+```json
+{ "type": "voice.leave", "sessionId": "p1" }
+```
+
+```json
+{ "type": "voice.resume", "sessionId": "p1" }
+```
+
+*Instance → bot*, after `voice.resume`
+
+```json
+{ "type": "voice.ticket", "sessionId": "p1", "ticket": "single-use" }
+```
+
+- **When a bot may come.** While an interaction of its own is pending, or within 60 seconds after it was answered. It goes to the voice channel of that server in which the member who called sits when `voice.join` arrives, and the frame names no channel. The instance checks again what the call was checked for, that both revisions have the permission, and that the member may see and join that channel; somebody a moderator moved to where they could not go themselves calls nobody there.
+- **Codes of `voice.error`:** `not_in_voice` (the caller sits in no voice channel of that server), `not_permitted`, `busy` (another bot plays there, or this installation plays in another channel of the server, where its listeners would lose it), `unknown_interaction`, `unavailable` (the media server does not answer), `rate_limited` with `retryAfterMs` (over 10 attempts in 60 seconds of one installation) and `invalid_frame`. An unusable `voice.now`, `voice.leave` or `voice.resume` gets `invalid_frame` with `"interactionId": null` and its `sessionId`.
+- **One session per installation, one bot per channel.** Joining the channel it is already in gives the same `sessionId` and a new ticket.
+- **`voice.state`** has the number of people in the channel, never who they are, whether a moderator has muted the bot, and the channel, which is another one after a moderator moved the bot.
+- **Reasons of `voice.left`:** `left`, `kicked` (a moderator removed it), `empty` (nobody was there for 2 minutes), `revoked` (what it rests on is gone, section 3) and `error` (the media server or the worker was gone). `voice.leave` for a session that is over answers `voice.left` again.
+- **`voice.now`** is one line the channel is shown: 1–128 UTF-16 units after trimming, no control characters, or `null` for nothing. It is shown as plain text, at most once a second.
+- **A worker that loses its connection** keeps its sessions for 30 seconds. What was handed over plays on, and a worker that connects in that time is sent a `voice.state` for each session. One that does not know a session, because it was started again, leaves it.
+
+**The sound** has a WebSocket of its own, so that it never waits behind a frame: `wss://<instance>/hubs/bots/voice` with the subprotocol `stellarr.bot.voice.v1` and `Authorization: Bearer <ticket>`. A ticket opens one connection, within 30 seconds, and a wrong one is answered with 401 and counted as a failed authentication with the gateway's 30 a minute. A second connection of a session takes the place of the first.
+
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| Bot → instance | binary | Opus packets, each after its length in two bytes, big-endian; up to 64 KiB in a message. |
+| | `{"type":"end"}` | What was sent so far is a whole. The instance says `drained` when it has been played. |
+| | `{"type":"flush"}` | Drops what waits to be played, ends included. |
+| | `{"type":"pause"}`, `{"type":"resume"}` | Stops the clock and starts it again. What waits stays. |
+| Instance → bot | `{"type":"buffer","ms":4200,"received":310,"ended":1}` | How much sound waits, how many packets and commands of the session were taken in all, and how many ends were passed, played or dropped. Sent when the connection opens, once a second, and when less than 2 seconds are left. |
+| | `{"type":"drained","ended":2}` | An end was passed. |
+
+- **The instance keeps the time.** It takes the packets as fast as they come, holds up to 10 seconds of them and sends one every 20 ms by its own clock, so nobody hears a pause in the worker or on the way from it. When it holds 10 seconds it reads no further, and the connection does the rest: nothing is refused or lost for being early. A proxy may cut a connection that is not read for a minute, so a worker that pauses should not have more than 10 seconds under way.
+- **A packet** is one Opus frame of 20 ms at 48 kHz, mono or stereo, 1–1,275 bytes. The sound has at most 256 kbit/s, measured over the sound and not over the clock, with 2 seconds of it as leeway. Anything else closes the connection with 1002 and a reason in words, and a message over 64 KiB with 1009. The session stays, and nothing of that message was taken.
+- **Going on after a break.** `voice.resume` gives a ticket for another connection. `received` in its first `buffer` says where to go on: whatever was sent after that many packets and commands was lost and is sent again. What the instance holds plays on meanwhile, so a break shorter than the buffer is not heard.
+- **Close codes of the instance:** 4000 with the reason word of `voice.left` when the session is over, 4001 when another connection took its place, 1002 and 1009 as above.
+
+**In the channel** the bot is shown among the participants, after the people. `VoiceParticipantChanged.participants[]` and the `voice` map of the bootstrap get
+
+```json
+{
+  "userId": "author row",
+  "displayName": "Helium",
+  "muted": false,
+  "sharing": false,
+  "camera": false,
+  "bot": true,
+  "playing": true,
+  "nowPlaying": "Artist - Title"
+}
+```
+
+- `muted` is a moderator's mute. `playing` is whether there is sound now, and `nowPlaying` is the text or `null`. The entries of people have none of the last three fields. A client from before this shows the bot as a person who is not muted, and plays it as one.
+- The bot takes no place of the channel's user limit and is no participant for anything that counts people: the hub refuses every method of a person for it, and it has no signals, no call and no notice of joining.
+- **Moderation.** Whoever holds `moderateMembers` in the channel removes a bot and moves it with the routes for people, and mutes it for everybody with a route of its own (Appendix D.2). Muted, its sound goes on in silence. The mute belongs to the installation and outlives the session: a bot that is called again is still muted, until somebody lifts it or the instance restarts. Every listener has the volume and the mute they have for a person.
+
 ## 6. Author SDK
 
 The server-side entry point is `@stellarr/sdk/bots`. It maps typed command arguments to an author handler, submits its returned text, and resolves `close()` when the connection is closed. The transport owns reconnection and reply retries. A retry reuses the handler's computed reply. For dice, this preserves the original roll.
@@ -363,6 +472,19 @@ const bot = await connectBot({
 ```
 
 `call` has the fields of `message.invoke`. `call.history({ limit, before })` resolves with the page of section 5, its messages turned round: oldest first, so the calling message is the last of the first page. `call.message` and `call.repliedTo` are filled by the first page and are `null` before it. `call.attachment(file, { preview })` takes an attachment or its id and resolves with `{ bytes, type }`. `call.signal` aborts when the interaction can no longer be answered: its window ended, a read was answered with 410, or the bot was closed. A handler of a command has `history`, `attachment` and `signal` on its context too; without `history.read` the instance refuses the reads. A read that fails rejects with a `ReadError` that carries the instance's `code`, or one of the SDK's own: `invalid_request` (400, or an option the SDK refuses), `unauthorized` (401), `not_found` (404), `unsupported` on an instance that does not list the feature, `closed`, and `failed` for anything else. The SDK waits for a rate limit by itself while the window lasts, and sends the credential to the instance's own origin only. On an instance without the feature it logs that nobody can call the bot there, once for each connection, and the bot's commands and messages work. An answer the instance refuses as `invalid_reply` is followed by a decline, so the member does not wait for the end of the window. With `manifests` that ask for `mentions.respond` and no `onCall`, `connectBot` rejects before it connects.
+
+**Playing (*Proposed*).** The context of a command and of a call has `voice` and `joinVoice()`.
+
+```js
+play: async ({ args, voice, joinVoice }) => {
+  if (!voice) return decline("Join a voice channel first.");
+  const session = await joinVoice(); // the same session when it is there already
+  session.play(createReadStream(fileOf(args.song)), { nowPlaying: args.song });
+  return `Playing ${args.song}.`;
+}
+```
+
+`play` takes an async iterable or a `ReadableStream` of the bytes of an Ogg Opus file or stream, or of Opus packets, and resolves with `true` when all of it was played and with `false` when it was cut short. Another `play` takes the place of the first. The reader of Ogg is the SDK's own, checks every page and refuses what is broken with a `VoiceError` of code `invalid_sound`, after what came before the fault has been played. The SDK reads a source 8 seconds ahead of what is heard and keeps what it sent until `received` covers it, so a connection that breaks and is opened again within that time loses nothing. The session also has `pause()`, `resume()`, `stop()`, `setNowPlaying()`, `leave()`, `listeners`, `muted`, `paused`, `active`, `channelId`, `position` in milliseconds, and `on()` for `left`, `listeners` and `drained`. `joinVoice()` rejects with a `VoiceError` that carries a code of section 5 or one of the SDK's: `unsupported`, `timeout` and `closed`. A bot that is closed leaves its channels. `startTestInstance` has a voice channel whose clock the test moves: `invoke(name, args, { voice: true })`, `say({ voice: true })`, `instance.voice.advance(ms)` and `instance.voice.packets`.
 
 **What an author meets first (*Proposed*).** `bot.state` is `connecting`, `ready`, `disabled` or `closed`, and `onState` is called at each change, before `connectBot` has resolved too, since it resolves alike for a bot that is connected, disabled or refused. `bot.features` is `ready.features`. `commands` may be left out. `stopOnSignals` closes the bot on SIGTERM and SIGINT. When a connection cannot be opened, the SDK asks the same address once with an ordinary request, without the credential, and logs what it finds: a name that does not resolve, nothing listening, a certificate, a proxy that forwards no upgrades, a redirect. The runtime's `WebSocket` tells none of these apart. `@stellarr/sdk/bots/testing` has `startTestInstance`, an instance for a bot's own tests that speaks section 5 on a loopback port.
 
@@ -461,7 +583,24 @@ For conversations (*Proposed*):
 | Withdraw `history.read` in a newer revision while a call waits | The next read shows the calling message and the one it replies to only. |
 | Connect a newer SDK to an instance from before this | It logs that nobody can call the bot there. Commands and messages work. |
 
-Further contracts can add passive events, moderation, private responses and voice/music, as messages of its own and conversations were added here. Each needs an explicit capability, its own data disclosure and revocation rules. The grants above authorize none of those operations: a bot with all four permissions is still told nothing of a channel in which nobody called it.
+For playing in a voice channel (*Proposed*):
+
+| Exercise | Observable result |
+| --- | --- |
+| Call a bot with `voice.play` from a voice channel | The frame names the channel. The bot joins it, is shown after the people, and everybody there hears it, on clients from before this too. |
+| Call it from no voice channel, or from one of another server | `"voice": null`, and `voice.join` answers `not_in_voice`. |
+| Sit in the channel as the only place left of its limit | The bot comes. The next person is refused, as without it. |
+| Look for what the bot learns of the people there | The number of listeners, and nothing else on either connection. |
+| Send a packet of 10 ms, half a packet, 300 kbit/s, or an unknown command | The connection of the sound closes with 1002 and says why. The channel and its people notice silence. |
+| Send a whole track at once | The instance takes 10 seconds of it and reads on as they are played. |
+| Break the connection of the sound for 5 seconds | Nobody hears it, and no packet is played twice or left out. |
+| Stop the worker | What was handed over plays out. After 30 seconds the bot is gone from the channel, with `error`. |
+| Remove, mute and move the bot as a moderator, and call it again while it is muted | `kicked`; silence and `"muted": true`; `voice.state` with the other channel; it comes muted. |
+| Uninstall it, disable it, replace its credential, change its operator, approve a revision without `voice.play`, delete the channel | It is out of the channel at once, with `revoked`. |
+| Leave it alone for 2 minutes | `empty`. |
+| Stop the media server | `error`, and `unavailable` for whoever calls it meanwhile. |
+
+Further contracts can add passive events, moderation, private responses and a bot that listens, as messages of its own, conversations and playing were added here. Each needs an explicit capability, its own data disclosure and revocation rules. The grants above authorize none of those operations: a bot with all five permissions is still told nothing of a channel in which nobody called it, and nothing of what is said in a voice channel.
 
 ## 8. Channel webhooks
 
@@ -660,6 +799,25 @@ A bot that answers in ordinary words needs to be called in them, and to see what
 | When the bot cannot be called | 5, C.3 | The message stands and the caller is told in private. | Refusing the message. |
 | The answer | 5 | Replies to the message, as long as an ordinary one, and notifies the caller alone. | As a command's: 2,000 units, no `replyTo`, nobody notified. |
 | Reads in the audit | 3 | None; the grant is recorded. | A line for each read. |
+
+### Proposed on 2026-12-25: playing in a voice channel
+
+A bot that plays music needs a place in the call and a way to hand over sound. What it must not get is what a person in the call has: the voices and the names. Each row is implemented as written and awaits the owner's confirmation.
+
+| Question | Section | Proposal | Alternative |
+| --- | --- | --- | --- |
+| How a bot is allowed to | 2 | A permission of its own, `voice.play`, beside one that lets members call it. | A part of `commands.respond`. |
+| Where it may play | 2, 5 | Where the member who calls it sits. | A selection of voice channels by the owner. |
+| What it learns | 5 | The channel, how many listen, and whether it is muted. | Who listens. |
+| How the sound travels | 5 | Opus packets over a second WebSocket, timed by the instance. | WebRTC, which every bot would need a library for, and which could be sent media. |
+| How far ahead | 5 | 10 seconds, then the connection waits. | Refusing what is early. |
+| After a break | 5 | A new ticket, and `received` says where to go on. | Starting the track again. |
+| Two bots in a channel | 5 | One, the other is `busy`. | Both at once. |
+| A place in the user limit | 5 | None. | One, which would keep a person out. |
+| A moderator's mute | 5 | Stays with the installation until it is lifted or the instance restarts. | Ends with the session, so that calling the bot again undoes it. |
+| Nobody listens | 5 | It leaves after 2 minutes. | It plays on. |
+| Audit | 3 | Who called it where, its removal and its move. Not what it played. | Titles as well. |
+| In the SDK | 6 | `joinVoice()`, a session with `play`, an Ogg Opus reader without a dependency, a test instance with a clock. | A library for each format. |
 
 ## 10. Where this meets the current code
 
@@ -889,5 +1047,15 @@ For the current server owner, on the server named by `X-Stellarr-Server`, as the
 | `bot-installed` | Installing again with other channels: changing them is an edit. |
 | `bot-version-changed` | Accepting a version that is no longer the current one. |
 | `bot-operator-changed` | Accepting an operator that is no longer the recorded one. |
+
+For whoever holds `moderateMembers` in the voice channels concerned (*Proposed*, section 5, *Playing in a voice channel*). `{userId}` is the account the bot is shown as in the channel, and the first two routes are those for people.
+
+| Route | Does | Answer |
+| --- | --- | --- |
+| `DELETE /api/admin/channels/{channelId}/members/{userId}` | Removes the bot from the channel. | 204, also when it was not there |
+| `PATCH /api/admin/channels/{channelId}/members/{userId}` | Moves it to `targetChannelId`. | 204; 409 when it is not there, or another bot plays in the other channel |
+| `PUT` and `DELETE /api/admin/channels/{channelId}/bots/{userId}/mute` | Mutes it for everybody, and lets it be heard again. | 204, also when it was so already |
+
+A channel the moderator cannot see is a 404, and so is muting a bot that does not play there. A missing permission is a 403.
 
 These codes are written with hyphens, as the instance's problem codes are. The codes of an invocation (C.2) are written with underscores. A channel that is no text channel of the server, a channel for something the bot has no permission for, and more than 100 channels to post in are a 400 that names the field. The install refusal is `bot-not-ready` so that it cannot be taken for the invocation's `bot_unavailable` (it was `bot-unavailable` until 2026-12-03).

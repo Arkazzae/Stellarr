@@ -6,10 +6,12 @@ import { Outbox, sendFeature } from "./outbox.js";
 import { conversationFeature, Reader, ReadError } from "./reading.js";
 import { answerUnits, messageUnits, trimmed } from "./text.js";
 import { createDialer } from "./transport.js";
+import { voiceFeature, voicePath, voiceProtocol, Voices } from "./voice.js";
 
 export { SendError } from "./outbox.js";
 export { ReadError } from "./reading.js";
 export { escapeText, splitText } from "./text.js";
+export { VoiceError } from "./voice.js";
 
 const defaultFrameBytes = 32 * 1024;
 const defaultPingIntervalMs = 20000;
@@ -61,6 +63,7 @@ class Worker {
     this.onCall = onCall;
     this.versions = manifests ? new Set(manifests.map(manifest => manifest.version)) : null;
     this.posts = manifests?.some(manifest => manifest.permissions.includes(sendFeature)) ?? false;
+    this.plays = manifests?.some(manifest => manifest.permissions.includes(voiceFeature)) ?? false;
     this.dialer = dialer;
     this.log = log;
     this.timing = timing;
@@ -79,6 +82,11 @@ class Worker {
       write: text => (this.link?.ready ? this.sendText(this.link, text, [sendFeature]) : false),
       changed: () => this.tell(),
       receiptMs: timing.receiptMs
+    });
+    this.voices = new Voices({
+      send: frame => (this.link?.ready ? this.send(this.link, frame, [voiceFeature]) : false),
+      dial: ticket => dialer.open(new URL(voicePath, address.url), { Authorization: `Bearer ${ticket}` }, [voiceProtocol]),
+      log, timing
     });
     // interactionId -> { deadline, frame: JSON text of the answer once computed, retry: timer,
     // lapsed: set when prune() removed the entry before any answer was computed,
@@ -222,6 +230,7 @@ class Worker {
     this.stopped = true;
     this.become("closed");
     clearTimeout(this.timer);
+    this.voices.stop();
     const ws = this.link?.ws;
     if (this.link) this.end(this.link);
     for (const entry of this.interactions.values()) {
@@ -266,6 +275,11 @@ class Worker {
       case "destinations.changed":
         if (link.features.has(sendFeature) && this.outbox.listed(frame)) this.finishOpened();
         break;
+      case "voice.joined":
+      case "voice.error":
+      case "voice.ticket":
+      case "voice.state":
+      case "voice.left": this.voices.receive(frame); break;
       default: break; // a frame type this version does not know: ignored, as section 5 says
     }
   }
@@ -291,7 +305,10 @@ class Worker {
       this.log.warn("this instance is older than messages a bot sends on its own: bot.send() is refused with \"unsupported\" until it is updated.");
     if (this.onCall && !link.features.has(conversationFeature))
       this.log.warn("this instance is older than bots people can talk to: a message calls nobody there until it is updated.");
+    if (this.plays && !link.features.has(voiceFeature))
+      this.log.warn("this instance is older than bots that play in voice channels: joinVoice() is refused with \"unsupported\" until it is updated.");
     this.outbox.up(sends);
+    if (link.features.has(voiceFeature)) this.voices.up();
     // Where the bot may post follows at once, and the worker counts as connected when it knows.
     if (!sends) this.finishOpened();
     // A reply computed before the connection dropped goes out again, with the same text.
@@ -417,7 +434,8 @@ class Worker {
       ...fields,
       signal: entry.ended.signal,
       history: options => reader.history(options),
-      attachment: (file, options) => reader.attachment(file, options)
+      attachment: (file, options) => reader.attachment(file, options),
+      joinVoice: () => this.voices.join(fields, this.features.includes(voiceFeature))
     };
     if (entry.call) Object.defineProperties(context, {
       message: { enumerable: true, get: () => reader.message },
@@ -497,6 +515,8 @@ const timingOf = internal => ({
   closeWaitMs: 1000,
   receiptMs: 15000,
   explainEveryMs: 60000,
+  voiceAnswerMs: 10000,
+  voiceSilenceMs: 5000,
   baseMs: 500,
   maxMs: 30000,
   random: Math.random,

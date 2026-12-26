@@ -10,7 +10,9 @@ import { sendFeature } from "./outbox.js";
 import { conversationFeature } from "./reading.js";
 import { answerFits, Chat, names, People, readPath } from "./testing-chat.js";
 import { accept, offered } from "./testing-socket.js";
+import { VoiceRoom } from "./testing-voice.js";
 import { messageUnits, trimmed } from "./text.js";
+import { voiceFeature, voicePath, voiceProtocol } from "./voice.js";
 
 const invocationMs = 15000;
 const conversationMs = 300000; // for a message that calls the bot, and for a command of a bot that reads
@@ -58,6 +60,7 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
   let arrived = [];
 
   const say = frame => live?.send(frame);
+  const voice = new VoiceRoom({ installationId, say, plays: manifest.permissions.includes(voiceFeature) });
   const destinations = () => ({ type: "destinations.changed", installations: [{ installationId, channelIds }], more: false });
 
   function settle(frame) {
@@ -99,12 +102,16 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
         answer.settle(text === undefined ? { declined: true, ...(frame.reason === undefined ? {} : { reason: frame.reason }) } : { text, messageId });
         break;
       }
+      case "voice.join":
+      case "voice.leave":
+      case "voice.resume":
+      case "voice.now": voice.receive(frame); break;
       default: connection.close(1002, "unknown frame type");
     }
   }
 
   /** Asks the bot, and resolves with what `settle` is given. `source` is the message of `at` that called it. */
-  function ask(frame, what, { ms, fits, source, at = chat }) {
+  function ask(frame, what, { ms, fits, source, seated, at = chat }) {
     const interactionId = randomUUID();
     at.begin(interactionId, source);
     return new Promise((resolve, reject) => {
@@ -115,7 +122,7 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
       }, ms);
       invocations.set(interactionId, { fits, source, chat: at, settle: answer => { clearTimeout(timer); resolve(answer); } });
       say({
-        ...frame, interactionId, installationId, serverId, ...(at.direct ? { channelId: null, conversationId: at.id } : { channelId: room }), manifestVersion: manifest.version,
+        ...frame, ...(at.direct ? {} : voice.call(interactionId, seated)), interactionId, installationId, serverId, ...(at.direct ? { channelId: null, conversationId: at.id } : { channelId: room }), manifestVersion: manifest.version,
         expiresAt: new Date(Date.now() + ms).toISOString(), ttlMs: ms
       });
     });
@@ -167,6 +174,11 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
   server.on("connection", socket => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
   server.on("upgrade", (request, socket) => {
     socket.on("error", () => {});
+    if (request.url === voicePath && offered(request).includes(voiceProtocol)) {
+      if (voice.admits(request.headers.authorization)) voice.connect(accept(request, socket, voiceProtocol));
+      else socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      return;
+    }
     if (request.url !== gatewayPath || !offered(request).includes(subprotocol)) { socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
     const connection = accept(request, socket, subprotocol);
     if (request.headers.authorization !== `Bearer ${token}`) { connection.close(4401, "unauthorized"); return; }
@@ -176,9 +188,10 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
     socket.on("close", () => { if (live === connection) live = null; });
     say({
       type: "ready", instanceId: randomUUID(), appId: randomUUID(), serverTime: new Date().toISOString(), pingIntervalMs, maxFrameBytes,
-      revisionGraceDays: 30, revisions: { current: manifest.version, pinned: [manifest.version] }, features: [sendFeature, conversationFeature]
+      revisionGraceDays: 30, revisions: { current: manifest.version, pinned: [manifest.version] }, features: [sendFeature, conversationFeature, voiceFeature]
     });
     say(destinations());
+    if (voice.session) voice.state();
     for (const worker of arrived.splice(0)) worker();
   });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
@@ -198,13 +211,15 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
     get channelIds() { return [...channelIds]; },
     get messages() { return [...messages]; },
 
-    async invoke(name, args = {}) {
+    voice: voice.face(),
+
+    async invoke(name, args = {}, { voice: seated = false } = {}) {
       const command = manifest.commands.find(item => item.name === name);
       if (!command) throw new Error(`invoke: the manifest declares no command "${name}".`);
       const passed = argumentsOf(command, args);
       await worker();
       const { messageId, ...answer } = await ask({ type: "command.invoke", actorId: randomUUID(), name, args: passed }, `invoke: /${name}`, {
-        ms: reads ? conversationMs : invocationMs, fits: text => text.length >= 1 && text.length <= messageUnits
+        ms: reads ? conversationMs : invocationMs, fits: text => text.length >= 1 && text.length <= messageUnits, seated
       });
       return answer;
     },
@@ -213,7 +228,7 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
       return chat.messages.map(({ shown: { id, author, text, replyTo } }) => Object.freeze({ messageId: id, author: author.name, text, replyTo }));
     },
 
-    async say({ text = "", author = "Ada", attachments, replyTo, direct = false } = {}) {
+    async say({ text = "", author = "Ada", attachments, replyTo, direct = false, voice: seated = false } = {}) {
       if (typeof text !== "string" || (trimmed(text) === "" && !attachments?.length)) throw new Error("say: a message has a `text` or `attachments`.");
       if (direct) {
         if (!manifest.permissions.includes(directPermission)) throw new Error(`say: nobody can write to the bot in private, since the manifest does not ask for "${directPermission}".`);
@@ -226,7 +241,7 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
       if (!manifest.permissions.includes(mentionPermission) || !(mentioned || replied)) return null;
       await worker();
       return ask({ type: "message.invoke", actorId: said.author.id, messageId: said.id, trigger: mentioned ? "mention" : "reply" }, "say: the message", {
-        ms: conversationMs, fits: answerFits, source: said.id
+        ms: conversationMs, fits: answerFits, source: said.id, seated
       });
     },
 

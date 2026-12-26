@@ -12,6 +12,7 @@ mod bots_messages;
 mod bots_private;
 mod bots_replies;
 mod bots_sdk;
+mod bots_voice;
 mod bots_installations;
 mod bots_gateway;
 mod channels;

@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { createWriteStream, existsSync } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
 
 /** A UDP port on 127.0.0.1 that nothing is bound to right now. */
@@ -127,6 +128,70 @@ export class Control {
     });
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
+  }
+}
+
+/** Sound played into a room without a session, as the API plays a bot's: the same packets over and over. */
+export class Source {
+  static async open(control, { roomId, userId, streamId, packets }) {
+    const source = new Source();
+    Object.assign(source, { control, userId, streamId, packets, sent: 0, gone: 0 });
+    const reply = await control.request("POST", "/v1/sources", { roomId, userId, streamId });
+    if (reply.status !== 201) {
+      throw new Error(`POST /v1/sources answered ${reply.status} ${JSON.stringify(reply.body)}`);
+    }
+    source.path = `/v1/sources/${reply.body.sourceId}`;
+    source.socket = await new Promise((resolve, reject) => {
+      const headers = {
+        authorization: `Bearer ${control.secret}`,
+        connection: "upgrade",
+        upgrade: "stellarr-source",
+      };
+      request(`${control.base}${source.path}/audio`, { headers })
+        .once("upgrade", (_, socket) => resolve(socket))
+        .once("response", ({ statusCode }) => reject(new Error(`the source's connection answered ${statusCode}`)))
+        .once("error", reject)
+        .end();
+    });
+    source.socket.on("error", () => {});
+    let told = Buffer.alloc(0);
+    source.socket.on("data", (bytes) => {
+      told = Buffer.concat([told, bytes]);
+      for (; told.length >= 16; told = told.subarray(16)) source.gone = Number(told.readBigUInt64BE());
+    });
+    source.play();
+    return source;
+  }
+
+  /** Keeps five seconds under way until `silence`. */
+  play() {
+    const fill = () => {
+      while (this.sent - this.gone < 250) {
+        const packet = this.packets[this.sent % this.packets.length];
+        const length = Buffer.alloc(2);
+        length.writeUInt16BE(packet.length);
+        this.socket.write(Buffer.concat([length, packet]));
+        this.sent += 1;
+      }
+    };
+    fill();
+    this.filling = setInterval(fill, 200);
+  }
+
+  /** Drops what is under way and plays nothing more. */
+  silence() {
+    clearInterval(this.filling);
+    this.socket.write(Buffer.from([0xff, 0x02]));
+  }
+
+  change(body) {
+    return this.control.request("PATCH", this.path, body);
+  }
+
+  async close() {
+    clearInterval(this.filling);
+    this.socket.destroy();
+    await this.control.request("DELETE", this.path);
   }
 }
 
