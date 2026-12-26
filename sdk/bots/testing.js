@@ -122,7 +122,7 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
       }, ms);
       invocations.set(interactionId, { fits, source, chat: at, settle: answer => { clearTimeout(timer); resolve(answer); } });
       say({
-        ...frame, ...(at.direct ? {} : voice.call(interactionId, seated)), interactionId, installationId, serverId, ...(at.direct ? { channelId: null, conversationId: at.id } : { channelId: room }), manifestVersion: manifest.version,
+        ...frame, ...voice.call(interactionId, seated, at.direct), interactionId, installationId, serverId, ...(at.direct ? { channelId: null, conversationId: at.id } : { channelId: room }), manifestVersion: manifest.version,
         expiresAt: new Date(Date.now() + ms).toISOString(), ttlMs: ms
       });
     });

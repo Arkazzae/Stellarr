@@ -1,6 +1,6 @@
 # API and CLI reference
 
-Complete technical reference for `@stellarr/sdk` (`0.6.4`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
+Complete technical reference for `@stellarr/sdk` (`0.7.1`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
 
 ---
 
@@ -223,7 +223,9 @@ import type {
 } from "@stellarr/sdk/bots";
 ```
 
-What is marked **new** in this section needs `0.6.4` or later. What belongs to conversations (`onCall`, `Call`, `Reading`, `ReadError`, `say`) and to playing in a voice channel (`Joining`, `VoiceSession`, `VoiceError`, `instance.voice`) needs `0.7.0`, and an instance of version `0.8.1` or later.
+For private messages with `direct.respond`, [see the bot guide](./bots#private-messages). The call has `trigger: "direct"`, a `conversationId` and a null `channelId`.
+
+What is marked **new** in this section needs `0.6.4` or later. What belongs to conversations (`onCall`, `Call`, `Reading`, `ReadError`, `say`) and to playing in a voice channel (`Joining`, `VoiceSession`, `VoiceError`, `instance.voice`) needs `0.7.1`, and an instance of version `0.8.1` or later.
 
 | Function | Signature | Description |
 | --- | --- | --- |

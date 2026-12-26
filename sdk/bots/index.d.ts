@@ -8,8 +8,8 @@ export interface BotManifest {
   author: { name: string; url: string };
   /**
    * At least one of: `commands.respond` to answer commands, `mentions.respond` to answer members who write `@<id>` or
-   * reply to the bot, `messages.send` to post messages of its own, or `direct.respond` to answer private messages. `history.read`, beside one of the first two, lets
-   * it read the channel's recent messages while it answers, and `voice.play` lets it play in the voice channel of
+   * reply to the bot, `messages.send` to post messages of its own, or `direct.respond` to answer private messages.
+   * `history.read`, beside one of the first two, lets it read the channel's recent messages while it answers, and `voice.play` lets it play in the voice channel of
    * whoever calls it.
    */
   permissions: string[];

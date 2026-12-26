@@ -15,10 +15,12 @@ export class VoiceRoom {
     this.refusals = [];
     this.session = null;
     this.waiters = new Set();
+    this.privateCalls = new Set();
   }
 
   /** What an invocation says of where the member sits. */
-  call(interactionId, seated) {
+  call(interactionId, seated, direct) {
+    if (direct) { this.privateCalls.add(interactionId); return {}; }
     if (!this.plays) return {};
     if (seated) this.calls.add(interactionId);
     return { voice: seated ? { channelId: this.channelId } : null };
@@ -30,7 +32,7 @@ export class VoiceRoom {
 
   receive({ type, interactionId, sessionId, text }) {
     if (type === "voice.join") {
-      const code = this.refusals.shift() ?? (!this.plays ? "not_permitted" : this.calls.has(interactionId) ? undefined : "not_in_voice");
+      const code = this.refusals.shift() ?? (!this.plays || this.privateCalls.has(interactionId) ? "not_permitted" : this.calls.has(interactionId) ? undefined : "not_in_voice");
       if (code) { this.say({ type: "voice.error", interactionId, code }); return; }
       this.session ??= { id: randomUUID(), nowPlaying: null, held: [], paused: false, received: 0, ended: 0, connection: null };
       this.session.ticket = randomBytes(24).toString("base64url");

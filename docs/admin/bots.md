@@ -22,6 +22,7 @@ A bot does what its manifest asks for, and you see that before you admit or inst
 | `mentions.respond` | **Answer when somebody writes @{id} or replies to it**, with the bot's own identifier in place of `{id}` |
 | `history.read` | **Read the recent messages of the channel when somebody calls it there, with names, times and attachments** |
 | `messages.send` | **Post messages without anyone asking, in the channels a server's owner chooses for that** |
+| `direct.respond` | **Answer members who write to the bot in private** |
 | `voice.play` | **Join a voice channel when somebody in it calls the bot, and play sound there. It hears nothing.** |
 
 What is true of every bot:
@@ -31,9 +32,10 @@ What is true of every bot:
 - **It answers** with one text message in the channel where it was called, or declines.
 - **It posts messages of its own** only with `messages.send`, only in the channels the server owner chose for that, and at most 30 a minute on each server. For that it learns the identifiers of those channels, and not their names or anything said in them.
 - **It plays in a voice channel** only with `voice.play`, and only when a member who sits there calls it. It learns which channel that is and how many people are in it, and never who they are or what they say: there is no way for it to be sent their voices. You choose no voice channels for it. A member can bring it to a voice channel they can join themselves.
-- **It never** receives direct messages, voice data, profiles, roles, e-mail addresses or anything from a channel the server owner did not choose, and it cannot edit or delete anything.
+- **Private messages** require `direct.respond`. A member starts the conversation from the bot's card. The bot can read messages and attachments in that conversation while it answers. The operator receives them, and the conversation has no end-to-end encryption. Blocking the bot stops the exchange. No channel selection is required for private messages.
+- **It never** receives private messages between other people, voice data, profiles, roles, e-mail addresses or anything from a channel the server owner did not choose, and it cannot edit or delete anything.
 
-What a bot can read, by what it asks for:
+What a bot can read in a server text channel depends on its permissions.
 
 | Permission | What the bot can read |
 | --- | --- |

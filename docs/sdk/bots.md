@@ -33,7 +33,7 @@ flowchart LR
 - **Node.js `22+`.** The SDK uses the runtime's own `WebSocket` and has no dependencies.
 - `npm install @stellarr/sdk`, `0.6.1` or later: the first release with the `@stellarr/sdk/bots` entry point. What is marked **new** on this page needs `0.6.4` or later.
 - For messages of its own, an instance that takes them: `bot.features` then has `messages.send`. An older one refuses a manifest that asks for the permission.
-- For [conversations](#conversations) and for [playing in a voice channel](#playing-in-a-voice-channel), `@stellarr/sdk` `0.7.0` or later and an instance of version `0.8.1` or later: `bot.features` then has `conversations` and `voice.play`. An older one refuses a manifest that asks for these permissions too.
+- For [conversations](#conversations) and for [playing in a voice channel](#playing-in-a-voice-channel), `@stellarr/sdk` `0.7.1` or later and an instance of version `0.8.1` or later: `bot.features` then has `conversations` and `voice.play`. An older one refuses a manifest that asks for these permissions too.
 - A credential, which the instance owner generates in **Cockpit → Bots** and shows once.
 
 ## The manifest
@@ -433,7 +433,7 @@ With `ca` the instance is verified against it **alone**, in place of the public 
 
 ## Conversations
 
-With `mentions.respond` a member calls the bot by writing to it, as they would write to a person: `@recap what did I miss?`, or a reply to something the bot said. Your `onCall` returns the answer. It needs SDK `0.7.0` and an instance of version `0.8.1`.
+With `mentions.respond` a member calls the bot by writing to it, as they would write to a person: `@recap what did I miss?`, or a reply to something the bot said. Your `onCall` returns the answer. It needs SDK `0.7.1` and an instance of version `0.8.1`.
 
 ### A complete bot: Recap
 
@@ -586,9 +586,15 @@ A handler that lets it through declines without a reason, as for any error, and 
 
 An instance from before `0.8.1` refuses a manifest with these permissions, so a bot that has to run on both needs a manifest for each. A worker with `onCall` that connects to such an instance logs one line about it, `bot.features` has no `conversations`, and its commands and messages work.
 
+## Private messages
+
+Add `direct.respond` to let a server member open the bot's card and write to it in private. The bot can have just that permission, an empty `commands` array and no channels. Tell members who runs the bot and where it sends their messages. The operator can read the conversation and its files. End-to-end encryption is unavailable here.
+
+`onCall` receives `trigger === "direct"`, a `conversationId` and a null `channelId`. Use the conversation ID for any state you keep, so two members never share a history. While answering, `await call.history({ limit: 20 })` reads this conversation alone, even without `history.read`. Return one answer from the handler. Neither `bot.send` nor `joinVoice` can act on a private conversation. Test this path with `instance.say({ direct: true, author: "Ada", text: "Hello" })`.
+
 ## Playing in a voice channel
 
-With `voice.play` a bot joins the voice channel of the member who calls it and plays sound there. It hears nothing: your program is told how many people listen, never who they are or what they say. It needs SDK `0.7.0` and an instance of version `0.8.1`, and `bot.features` then has `voice.play`.
+With `voice.play` a bot joins the voice channel of the member who calls it and plays sound there. It hears nothing: your program is told how many people listen, never who they are or what they say. It needs SDK `0.7.1` and an instance of version `0.8.1`, and `bot.features` then has `voice.play`.
 
 ### A complete bot: Jukebox
 

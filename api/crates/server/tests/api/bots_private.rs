@@ -212,6 +212,18 @@ async fn a_member_writes_to_a_bot_in_private_and_it_reads_the_conversation_and_a
 }
 
 #[tokio::test]
+async fn writing_in_private_never_invites_a_bot_to_voice() {
+    let s = Scene::new().await;
+    let mut bot = s.talker_in("helium", &["direct.respond", "mentions.respond", "voice.play"], &[]).await;
+    let conversation = s.open(&s.ada, &bot.author).await;
+    s.tell(&s.ada, &conversation, "hello").await;
+    let frame = bot.bot.frame_of("message.invoke").await;
+    assert!(frame.get("voice").is_none());
+    bot.bot.send(&json!({ "type": "voice.join", "interactionId": interaction(&frame) })).await;
+    assert_eq!(bot.bot.frame_of("voice.error").await["code"], "not_permitted");
+}
+
+#[tokio::test]
 async fn what_is_written_while_the_bot_is_at_one_call_waits_for_the_next() {
     let s = Scene::new().await;
     let mut helium = s.private("helium").await;

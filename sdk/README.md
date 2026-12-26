@@ -370,7 +370,7 @@ const bot = await connectBot({
 
 `rollDice` is your own function that returns text, or nothing for an expression it cannot read. A bot with the permission `messages.send` posts with `await bot.send({ channelId, text, key })` (from `0.6.4` on).
 
-With `mentions.respond` and `history.read` a bot answers whoever writes `@` and its `id` or replies to it, and reads the messages and files before that one while it does (from `0.7.0` on, with an instance of version `0.8.1` or later):
+With `mentions.respond` and `history.read` a bot answers whoever writes `@` and its `id` or replies to it, and reads the messages and files before that one while it does (from `0.7.1` on, with an instance of version `0.8.1` or later):
 
 ```js
 onCall: async call => {
