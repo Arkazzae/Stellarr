@@ -362,31 +362,31 @@ pub(super) async fn update(State(state): State<AppState>, request: Request) -> A
     };
     let messages = *state.messages();
     let update = change.update();
-    let mut problems = operations::validate(&update, &messages)?;
-    if change
-        .upload_user_limit_bytes
-        .is_some_and(|bytes| !(0..=9_007_199_254_740_991).contains(&bytes))
-    {
-        problems.push((
-            "uploadUserLimitBytes",
-            vec![messages.get(MessageKey::CockpitUploadQuotaRange, &[])?],
-        ));
-    }
-    if !problems.is_empty() {
-        return Err(Problem::validation(
-            problems
-                .into_iter()
-                .map(|(field, texts)| (field.to_string(), texts))
-                .collect(),
-        )
-        .into());
-    }
     let grace_changed = change.bot_revision_grace_days.is_some();
     let writing = state.clone();
     let answer = state
         .database()
         .write(move |tx| -> Result<SettingsDto, ApiError> {
             let Loaded { mut settings, stored } = load(tx, &writing, server)?;
+            let mut problems = operations::validate_change(&update, &messages, Some(&settings))?;
+            if change
+                .upload_user_limit_bytes
+                .is_some_and(|bytes| !(0..=9_007_199_254_740_991).contains(&bytes))
+            {
+                problems.push((
+                    "uploadUserLimitBytes",
+                    vec![messages.get(MessageKey::CockpitUploadQuotaRange, &[])?],
+                ));
+            }
+            if !problems.is_empty() {
+                return Err(Problem::validation(
+                    problems
+                        .into_iter()
+                        .map(|(field, texts)| (field.to_string(), texts))
+                        .collect(),
+                )
+                .into());
+            }
             // Who may skip a second step, and where the mail with codes and
             // reset links goes, need a fresh one; the rest of the page does not.
             if (change.changes_account_security()

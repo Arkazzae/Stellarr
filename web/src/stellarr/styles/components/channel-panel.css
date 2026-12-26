@@ -687,8 +687,8 @@
       /* The room ends at the safe content edge. Move the closed drawer past
          the remaining physical inset as well, or its first strip stays visible. */
       transform: translateX(calc(100% + env(safe-area-inset-right)));
-      transition: transform var(--dur-base) var(--ease-standard);
-      box-shadow: var(--elev-drawer);
+      transition: transform var(--dur-base) var(--ease-standard), box-shadow var(--dur-base) var(--ease-standard);
+      box-shadow: none;
       border-left: none;
       z-index: 16;
     }
@@ -696,6 +696,7 @@
     .thread-panel.open {
       width: min(var(--thread-w), 100%);
       border-left: none;
+      box-shadow: var(--elev-drawer);
       transform: translateX(0);
     }
 
@@ -716,8 +717,8 @@
       bottom: 0;
       width: min(var(--cp-w), 100%);
       transform: translateX(calc(100% + env(safe-area-inset-right)));
-      transition: transform var(--dur-base) var(--ease-standard);
-      box-shadow: var(--elev-drawer);
+      transition: transform var(--dur-base) var(--ease-standard), box-shadow var(--dur-base) var(--ease-standard);
+      box-shadow: none;
       border-left: none;
       z-index: 15;
     }
@@ -725,6 +726,7 @@
     .channel-panel.open {
       width: min(var(--cp-w), 100%);
       border-left: none;
+      box-shadow: var(--elev-drawer);
       transform: translateX(0);
     }
 

@@ -212,7 +212,7 @@ pub fn set(runtime: &mut Runtime, key: &str, raw_value: &str) -> CliOutcome {
     let previous = (definition.configured)(&state.loaded.settings, &state.server, &state);
     let mut update = operations::snapshot(&state.server.name, &state.loaded.settings);
     (definition.apply)(&mut update, &value)?;
-    let problems = operations::validate(&update, &messages())
+    let problems = operations::validate_change(&update, &messages(), Some(&state.loaded.settings))
         .map_err(|_| CliError::unexpected("MissingValue"))?;
     if !problems.is_empty() {
         return Err(invalid_settings(&problems));
@@ -232,7 +232,7 @@ pub fn set(runtime: &mut Runtime, key: &str, raw_value: &str) -> CliOutcome {
     let mut settings = loaded.settings;
     let mut update = operations::snapshot(&server.name, &settings);
     (definition.apply)(&mut update, &value)?;
-    let problems = operations::validate(&update, &messages())
+    let problems = operations::validate_change(&update, &messages(), Some(&settings))
         .map_err(|_| CliError::unexpected("MissingValue"))?;
     if !problems.is_empty() {
         return Err(invalid_settings(&problems));
