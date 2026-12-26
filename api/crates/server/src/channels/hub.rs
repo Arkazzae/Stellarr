@@ -63,11 +63,23 @@ async fn join_channel(cx: Context, arguments: Vec<Value>) -> Result<Value, HubEr
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Typing {
+pub struct Typing {
     channel_id: Id,
     user_id: Id,
     display_name: String,
     expires_at: Timestamp,
+}
+
+impl Typing {
+    /// The notice that `user` types in the channel now.
+    pub fn now(channel: Id, user: Id, display_name: String) -> Typing {
+        Typing {
+            channel_id: channel,
+            user_id: user,
+            display_name,
+            expires_at: Timestamp::now().plus(TYPING_LIFETIME),
+        }
+    }
 }
 
 /// What one typing notice is addressed to.
@@ -120,12 +132,7 @@ async fn send_typing(cx: Context, arguments: Vec<Value>) -> Result<Value, HubErr
             });
             Ok(Ok(Notice {
                 server: place.server,
-                typing: Typing {
-                    channel_id: channel,
-                    user_id: user,
-                    display_name,
-                    expires_at: Timestamp::now().plus(TYPING_LIFETIME),
-                },
+                typing: Typing::now(channel, user, display_name),
                 viewers,
             }))
         })

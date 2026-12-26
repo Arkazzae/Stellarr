@@ -206,9 +206,16 @@ fn set(headers: &mut HeaderMap, name: header::HeaderName, value: &str) {
 /// Hands the object to the client as it takes it: a few pieces wait for a
 /// slow reader, and a client that goes stops the reading.
 pub(crate) fn stream(stored: StoredObject) -> Body {
+    stream_until(stored, std::future::pending())
+}
+
+/// [`stream`], cut off when `over` ends before the object does: the client then
+/// sees the connection close and not a body that is whole.
+pub(crate) fn stream_until(stored: StoredObject, over: impl Future<Output = ()> + Send + 'static) -> Body {
     let (sender, body) = crate::http::stream::channel(2);
     let mut object: ObjectBody = stored.body;
-    tokio::spawn(async move {
+    let cut = sender.clone();
+    let sending = async move {
         loop {
             match object.chunk().await {
                 Ok(Some(piece)) => {
@@ -221,6 +228,14 @@ pub(crate) fn stream(stored: StoredObject) -> Body {
                     let _ = sender.send(Err(io::Error::other(error.to_string()))).await;
                     return;
                 }
+            }
+        }
+    };
+    tokio::spawn(async move {
+        tokio::select! {
+            () = sending => {}
+            () = over => {
+                let _ = cut.send(Err(io::Error::other("the reader may no longer have it"))).await;
             }
         }
     });

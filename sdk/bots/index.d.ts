@@ -6,7 +6,11 @@ export interface BotManifest {
   name: string;
   description: string;
   author: { name: string; url: string };
-  /** `commands.respond` to answer commands, `messages.send` to post messages of its own, or both. */
+  /**
+   * At least one of: `commands.respond` to answer commands, `mentions.respond` to answer members who write `@<id>` or
+   * reply to the bot, `messages.send` to post messages of its own. `history.read`, beside one of the first two, lets
+   * it read the channel's recent messages while it answers.
+   */
   permissions: string[];
   commands: {
     name: string;
@@ -18,8 +22,101 @@ export interface BotManifest {
 /** An argument value as the instance has validated it: a trimmed string, a safe integer or a boolean. */
 export type BotArgument = string | number | boolean;
 
-/** The fields of the `command.invoke` frame, which is all a handler is given. */
-export interface CommandContext {
+/** Who wrote a message the bot reads. */
+export interface MessageAuthor {
+  /** Opaque, stable within one installation; the same as `actorId` for the one who called the bot. */
+  readonly id: string;
+  /** `self` is this bot, `bot` another one. */
+  readonly kind: "member" | "bot" | "self" | "webhook";
+  /** The display name. */
+  readonly name: string;
+  /** What `@` calls: a member's username or a bot's `id`. Null for a webhook. */
+  readonly handle: string | null;
+}
+
+export interface MessageAttachment {
+  readonly id: string;
+  readonly name: string;
+  /** The media type, such as `image/png`. */
+  readonly type: string;
+  /** In bytes. */
+  readonly size: number;
+  readonly width: number | null;
+  readonly height: number | null;
+}
+
+/** A message as a bot reads it. */
+export interface ChannelMessage {
+  readonly id: string;
+  readonly author: MessageAuthor;
+  /** As it was typed, with its formatting. */
+  readonly text: string;
+  /** UTC, RFC 3339. */
+  readonly createdAt: string;
+  readonly editedAt: string | null;
+  /** The id of the message this one replies to. */
+  readonly replyTo: string | null;
+  readonly attachments: readonly MessageAttachment[];
+}
+
+export interface HistoryPage {
+  /** Oldest first: the last one of the first page is the message that called the bot. */
+  readonly messages: readonly ChannelMessage[];
+  /** Whether there is something to read before the first of them. */
+  readonly more: boolean;
+  /** On the first page after a mention or a reply: the message the calling one replies to. */
+  readonly repliedTo: ChannelMessage | null;
+  readonly channel: { readonly name: string };
+  readonly server: { readonly name: string };
+}
+
+/** What a handler can do while the interaction it answers lasts. After that the instance refuses every read. */
+export interface Reading {
+  /** Aborts when the interaction can no longer be answered: its window ended, the instance ended it, or the bot was closed. */
+  readonly signal: AbortSignal;
+  /**
+   * The messages of the channel, back from the one that called the bot. `limit` is 1 to 100, 50 by default; `before`
+   * is the id of the oldest message read so far, for the page before it. One interaction is shown 200 messages at
+   * most. Without `history.read` there are the calling message and the one it replies to, and a command has neither.
+   * Rejects with a `ReadError`.
+   */
+  history(options?: { limit?: number; before?: string }): Promise<HistoryPage>;
+  /**
+   * The bytes of a file (a Node `Buffer`) of a message that `history` has shown. `preview: true` gives the smaller
+   * picture the instance keeps of an image, or a video's still, and the file itself when there is none. One
+   * interaction is sent 100 MiB at most. Rejects with a `ReadError`.
+   */
+  attachment(file: MessageAttachment | string, options?: { preview?: boolean }): Promise<{ bytes: Uint8Array; type: string }>;
+}
+
+/**
+ * - `interaction_ended`: it can no longer be answered: the window ended, the message was deleted, access was taken back.
+ * - `not_permitted`: a command of a bot whose server did not accept `history.read`.
+ * - `not_found`: no such file in the messages this interaction was shown.
+ * - `attachment_limit`: the files asked for are over 100 MiB together.
+ * - `rate_limited`: the wait would go past the window; see `retryAfterMs`.
+ * - `invalid_request`: an option breaks a rule; the message says which.
+ * - `unauthorized`, `bot_disabled`: the instance no longer takes this token, or its owner disabled the bot.
+ * - `unsupported`: the instance is older than bots that read.
+ * - `failed`: the instance could not be reached or answered something else; `cause` says what.
+ * - `closed`: the bot was closed.
+ */
+export type ReadErrorCode =
+  | "interaction_ended" | "not_permitted" | "not_found" | "attachment_limit" | "rate_limited" | "invalid_request"
+  | "unauthorized" | "bot_disabled" | "unsupported" | "failed" | "closed"
+  /** A code from a later instance. */
+  | (string & {});
+
+/** What `history` and `attachment` reject with, always. */
+export class ReadError extends Error {
+  constructor(code: ReadErrorCode, details?: { detail?: string; retryAfterMs?: number; cause?: unknown });
+  readonly name: "ReadError";
+  readonly code: ReadErrorCode;
+  readonly retryAfterMs?: number;
+}
+
+/** The fields of the `command.invoke` frame, and what the handler can read. */
+export interface CommandContext extends Reading {
   interactionId: string;
   installationId: string;
   serverId: string;
@@ -52,6 +149,37 @@ export function decline(reason?: string): Decline;
  * A thrown error or a rejection declines with no reason and is logged. Any other value declines and is logged.
  */
 export type CommandHandler = (context: CommandContext) => string | Decline | Promise<string | Decline>;
+
+/** A message that called the bot: the fields of the `message.invoke` frame, and what the handler can read. */
+export interface Call extends Reading {
+  interactionId: string;
+  installationId: string;
+  serverId: string;
+  channelId: string;
+  /** The message that called the bot. The answer replies to it. */
+  messageId: string;
+  /** `mention` when the message names the bot, `reply` when it only replies to one of its messages. */
+  trigger: "mention" | "reply" | (string & {});
+  /** Opaque, stable within one installation; never an account id. */
+  actorId: string;
+  manifestVersion: string;
+  /** UTC, RFC 3339. */
+  expiresAt: string;
+  /** Milliseconds left when the instance wrote the frame: 5 minutes. */
+  ttlMs: number;
+  /** The message that called the bot, once `history` has read the first page; null before. */
+  readonly message: ChannelMessage | null;
+  /** The message that one replies to, once `history` has read the first page. */
+  readonly repliedTo: ChannelMessage | null;
+  /** A field a later version of the instance adds appears here too. */
+  [field: string]: unknown;
+}
+
+/**
+ * Returns the answer, a `decline(...)`, or a promise of either, as a command's handler does. The answer may be as long
+ * as a member's message: 20,000 UTF-16 units, and up to 100,000 when what is over that is fenced code.
+ */
+export type CallHandler = (call: Call) => string | Decline | Promise<string | Decline>;
 
 /** A channel the bot may post in, for one of the servers it is installed on. */
 export interface Destination {
@@ -154,9 +282,11 @@ export interface ConnectBotOptions {
    * A bot that only posts messages of its own needs none.
    */
   commands?: Record<string, CommandHandler>;
+  /** Answers a member who mentioned the bot or replied to it. Needs the permission `mentions.respond` in the manifest. */
+  onCall?: CallHandler;
   /**
-   * The parsed manifests this worker serves. `connectBot` rejects before connecting when one is invalid or
-   * declares a command with no handler, and logs each revision in `ready.revisions.pinned` it has no manifest for.
+   * The parsed manifests this worker serves. `connectBot` rejects before connecting when one is invalid,
+   * declares a command with no handler or asks for `mentions.respond` with no `onCall`, and logs each revision in `ready.revisions.pinned` it has no manifest for.
    */
   manifests?: (BotManifest | string | Uint8Array)[];
   /** Allow `ws://` and `http://` for a loopback or private address or a name of one label. Default false. */
@@ -197,7 +327,7 @@ export interface Bot {
   readonly state: BotState;
   /**
    * What the instance of the last connection takes beyond the first version of the protocol. `messages.send` is
-   * among them when `send` works there. Empty before the first connection is ready.
+   * among them when `send` works there, and `conversations` when people can call the bot there and it can read. Empty before the first connection is ready.
    */
   readonly features: readonly string[];
   /** Where the bot may post now: a new list each time it changes. Empty on an instance that is older than this. */
@@ -219,7 +349,7 @@ export interface Bot {
 }
 
 /**
- * Connects a worker to the instance's bot gateway and serves `commands`. Resolves once the first connection
+ * Connects a worker to the instance's bot gateway and serves `commands` and `onCall`. Resolves once the first connection
  * has settled: when it is ready and the bot knows its destinations, or when the instance has refused the credential (4401, `closed` already resolved)
  * or reported the bot disabled (4403, retried once a minute); `state` says which. Rejects, before any request, for an address
  * or option the SDK refuses.

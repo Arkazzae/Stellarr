@@ -18,7 +18,7 @@ use super::frames::{self, Incoming, Ping, Ready, Revisions, RevisionsChanged, Un
 use super::lookup::{self, Standing};
 use super::registry::{Admission, Command};
 use super::{
-    CLOSE_GRACE, DISABLED, GOING_AWAY, INTERNAL, MAX_FRAME_BYTES, TOO_SOON, UNAUTHORIZED,
+    CLOSE_GRACE, CONVERSATIONS, DISABLED, GOING_AWAY, INTERNAL, MAX_WORKER_FRAME_BYTES, TOO_SOON, UNAUTHORIZED,
     WRITE_TIMEOUT,
 };
 use crate::bots::replies;
@@ -312,10 +312,10 @@ pub(super) async fn serve(
         app_id: app,
         server_time: Timestamp::now(),
         ping_interval_ms: u64::try_from(timing.ping.as_millis()).unwrap_or(u64::MAX),
-        max_frame_bytes: MAX_FRAME_BYTES,
+        max_frame_bytes: MAX_WORKER_FRAME_BYTES,
         revision_grace_days: grace_days,
         revisions: &told,
-        features: [sends::PERMISSION],
+        features: [sends::PERMISSION, CONVERSATIONS],
     };
     let whole = sends::whole(&connection.destinations);
     let greeted = connection.write(&ready).await && connection.write_destinations(&whole).await;

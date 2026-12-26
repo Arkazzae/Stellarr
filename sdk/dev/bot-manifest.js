@@ -14,7 +14,9 @@ export const botManifestLimit = 64 * 1024;
 /** `PERMISSIONS` in manifest.rs. */
 const respond = "commands.respond";
 export const sendPermission = "messages.send";
-const permissionNames = [respond, sendPermission];
+export const mentionPermission = "mentions.respond";
+export const historyPermission = "history.read";
+const permissionNames = [respond, sendPermission, mentionPermission, historyPermission];
 /** `OptionKind` in manifest.rs. */
 const optionTypes = ["string", "integer", "boolean"];
 /** `MAX_COMMANDS` and `MAX_OPTIONS` in manifest.rs. */
@@ -215,6 +217,9 @@ export function checkBotManifest(bytes) {
       });
       if (!permissions.items.length) problems.push(`permissions: must list at least one of ${permissionNames.join(", ")}.`);
       else answers = seen.has(respond);
+      // What may be read is read while answering, so a bot nobody can call has no use for it.
+      if (seen.has(historyPermission) && !seen.has(respond) && !seen.has(mentionPermission))
+        problems.push(`permissions: must contain ${respond} or ${mentionPermission} beside ${historyPermission}.`);
     }
   }
 

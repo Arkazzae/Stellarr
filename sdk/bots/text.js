@@ -1,8 +1,10 @@
 // The text of a message as the instance measures it, how to cut a long one into messages, and how to show a text
 // somebody else wrote as they wrote it.
 
-/** The most UTF-16 units of a message, once it is trimmed. */
+/** The most UTF-16 units of a message, once it is trimmed: of a command's reply, and of one the bot sends on its own. */
 export const messageUnits = 2000;
+/** The most of an answer to somebody who called the bot. What is over 20,000 has to be fenced code, which the instance checks. */
+export const answerUnits = 100000;
 
 // Mirrors `trimmed` in api/crates/server/src/messages/mod.rs, `trim_matches(char::is_whitespace)`: the Unicode
 // White_Space set. It is not what JavaScript's `trim()` strips (that has U+0085 missing and U+FEFF extra).

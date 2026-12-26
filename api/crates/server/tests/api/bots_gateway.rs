@@ -312,7 +312,7 @@ async fn restart_the_instance_with_a_worker_connected_the_workers_socket_closes_
 }
 
 #[tokio::test]
-async fn send_a_frame_of_an_unknown_type_then_one_over_32_kib_1002_then_1009() {
+async fn send_a_frame_of_an_unknown_type_then_one_over_the_limit_1002_then_1009() {
     let scene = Scene::new().await;
     let (_, token) = scene.admitted(&dice("1.0.0", false)).await;
 
@@ -327,9 +327,9 @@ async fn send_a_frame_of_an_unknown_type_then_one_over_32_kib_1002_then_1009() {
         let tail = r#""}"#;
         format!("{head}{}{tail}", "x".repeat(size - head.len() - tail.len()))
     };
-    bot.send_text(&frame(32 * 1024)).await;
-    assert!(bot.frames_for(Duration::from_millis(300)).await.is_empty(), "32 KiB is let through");
-    bot.send_text(&frame(32 * 1024 + 1)).await;
+    bot.send_text(&frame(640 * 1024)).await;
+    assert!(bot.frames_for(Duration::from_millis(300)).await.is_empty(), "640 KiB is let through");
+    bot.send_text(&frame(640 * 1024 + 1)).await;
     assert_eq!(bot.close().await.0, 1009);
 }
 
@@ -385,10 +385,10 @@ async fn ready_carries_the_instance_the_limits_and_the_revisions_in_use() {
     assert_eq!(ready["appId"], id);
     assert!(ready["serverTime"].as_str().unwrap().ends_with('Z'));
     assert_eq!(ready["pingIntervalMs"], 20000);
-    assert_eq!(ready["maxFrameBytes"], 32768);
+    assert_eq!(ready["maxFrameBytes"], 655_360);
     assert_eq!(ready["revisionGraceDays"], 30);
     assert_eq!(ready["revisions"], json!({ "current": "1.1.0", "pinned": ["1.0.0", "1.1.0"] }));
-    assert_eq!(ready["features"], json!(["messages.send"]));
+    assert_eq!(ready["features"], json!(["messages.send", "conversations"]));
     assert!(bot.destinations().is_empty(), "a bot that only answers commands may post nowhere");
     let mut members: Vec<&str> = ready.as_object().unwrap().keys().map(String::as_str).collect();
     members.sort_unstable();

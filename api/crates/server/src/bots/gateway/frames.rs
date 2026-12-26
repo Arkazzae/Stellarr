@@ -31,7 +31,7 @@ pub(super) struct Ready<'a> {
     pub revisions: &'a Revisions,
     /// What this instance accepts and sends beyond the first frames of the
     /// contract, by name.
-    pub features: [&'static str; 1],
+    pub features: [&'static str; 2],
 }
 
 #[derive(Serialize)]

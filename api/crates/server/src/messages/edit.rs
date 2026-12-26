@@ -10,6 +10,7 @@ use stellarr_messages::MessageKey;
 use super::dto::{self, MessageDeletedDto};
 use super::{content_limit, field_problem, trimmed, units};
 use crate::auth::Caller;
+use crate::bots::hooks;
 use crate::events::{Audience, Event};
 use crate::http::{ApiError, ApiResult, Json, Path, Problem, json_response};
 use crate::link_previews::{self, PreviewRequest};
@@ -181,7 +182,7 @@ pub async fn delete(
     Path(message): Path<Id>,
 ) -> ApiResult<Response> {
     let user = caller.user;
-    let (channel, thumbnails) = state
+    let (channel, thumbnails, ended) = state
         .database()
         .write(move |tx| -> Result<_, ApiError> {
             let Some(Found {
@@ -209,9 +210,12 @@ pub async fn delete(
             // to the message's embeds alone, so they are removed with it.
             let thumbnails = link_previews::clear_embeds(tx, message)?;
             tx.execute("DELETE FROM \"Messages\" WHERE \"Id\" = ?1", [message])?;
-            Ok((channel, thumbnails))
+            // A bot that this message called has nothing left to answer.
+            let ended = hooks::invalidate_pending(tx, hooks::Scope::Message(message))?;
+            Ok((channel, thumbnails, ended))
         })
         .await?;
+    hooks::tell_invokers(&state, &ended);
     link_previews::discard_thumbnails(&state, thumbnails).await;
 
     let audience = state

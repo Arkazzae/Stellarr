@@ -1,18 +1,19 @@
 //! The real SDK worker against the real instance (`sdk/BOT-CONTRACT.md`,
 //! section 7, first row: admit Dice, install it on a server in `#games`, invoke
-//! `/rzut 2d6`).
+//! `/rzut 2d6`; and the first of its conversations: mention a bot, which reads
+//! the channel and answers).
 //!
 //! Every other bot test has a test client on one side. Here the worker is
-//! `node` running the Dice worker of `docs/sdk/bots.md` (the page is the
-//! source: the manifest and the worker are cut out of it, so a page that no
+//! `node` running a worker of `docs/sdk/bots.md`, Dice or Recap (the page is
+//! the source: the manifest and the worker are cut out of it, so a page that no
 //! longer works fails here), importing the repository's own `sdk/bots/index.js`
 //! and connecting with `allowPlaintext` to the instance on loopback. The
-//! instance is the real binary, stopped and started again on the same data
-//! and port.
+//! instance is the real binary, for Dice stopped and started again on the same
+//! data and port.
 //!
-//! The test needs `node` 22 or newer on the PATH (or in `STELLARR_NODE`). When
-//! there is none it says so and passes without running, so a machine that has
-//! only the Rust toolchain is not failed by it. CI that has both runs it.
+//! The tests need `node` 22 or newer on the PATH (or in `STELLARR_NODE`). When
+//! there is none they say so and pass without running, so a machine that has
+//! only the Rust toolchain is not failed by them. CI that has both runs them.
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -42,7 +43,16 @@ fn block_after(anchor: &str, language: &str) -> String {
     text[start..end].to_string()
 }
 
-/// The major version of the `node` that would run, or why there is none.
+/// The `node` that would run, or nothing, said aloud, when there is none.
+fn node_or_skip() -> Option<String> {
+    node()
+        .inspect_err(|why| {
+            eprintln!("SKIPPED the real-SDK end-to-end test: {why}. Put node 22 or newer on the PATH, or name it in STELLARR_NODE.");
+        })
+        .ok()
+}
+
+/// The `node` that would run, or why there is none.
 fn node() -> Result<String, String> {
     let program = std::env::var("STELLARR_NODE").unwrap_or_else(|_| "node".to_string());
     let asked = std::process::Command::new(&program)
@@ -61,20 +71,35 @@ fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
-/// A `node` process running the Dice worker, with what it wrote.
+/// A bot of the page: the words before its manifest and before its worker.
+struct Example {
+    manifest: &'static str,
+    worker: &'static str,
+}
+
+const DICE: Example = Example { manifest: "## The manifest", worker: "`worker.mjs`:" };
+const RECAP: Example = Example { manifest: "### A complete bot: Recap", worker: "`recap.mjs`:" };
+
+impl Example {
+    fn manifest(&self) -> String {
+        block_after(self.manifest, "json")
+    }
+}
+
+/// A `node` process running the worker of an example, with what it wrote.
 struct Worker {
     child: Child,
     lines: Arc<Mutex<Vec<String>>>,
 }
 
 impl Worker {
-    async fn start(program: &str, folder: &Path, address: SocketAddr, token: &str) -> Worker {
+    async fn start(program: &str, example: &Example, folder: &Path, address: SocketAddr, token: &str) -> Worker {
         let sdk = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/bots/index.js");
         let sdk = sdk.canonicalize().expect("sdk/bots/index.js is in the checkout");
-        let source = block_after("`worker.mjs`:", "js").replace("\"@stellarr/sdk/bots\"", &format!("\"file://{}\"", sdk.display()));
+        let source = block_after(example.worker, "js").replace("\"@stellarr/sdk/bots\"", &format!("\"file://{}\"", sdk.display()));
         assert!(source.contains("file://"), "the worker of the page imports @stellarr/sdk/bots");
         std::fs::write(folder.join("worker.mjs"), source).unwrap();
-        std::fs::write(folder.join("stellarr.bot.json"), manifest()).unwrap();
+        std::fs::write(folder.join("stellarr.bot.json"), example.manifest()).unwrap();
         let mut child = Command::new(program)
             .arg("worker.mjs")
             .current_dir(folder)
@@ -123,10 +148,6 @@ impl Worker {
         let sent = std::process::Command::new("kill").arg("-TERM").arg(pid.to_string()).status();
         assert!(sent.is_ok_and(|status| status.success()), "the worker was signalled");
     }
-}
-
-fn manifest() -> String {
-    block_after("## The manifest", "json")
 }
 
 fn cookie(person: &Person) -> String {
@@ -205,6 +226,30 @@ impl Stage {
         Stage { folder, address, server: Some(server), owner, maya, ada, ben, orbit, games }
     }
 
+    /// Admits the bot of an example in Cockpit: its id and its credential.
+    async fn admit(&self, example: &Example) -> (String, String) {
+        let admitted = self
+            .owner
+            .client
+            .send(Request::new(Method::POST, "/api/cockpit/bots").json(&json!({
+                "manifest": example.manifest(),
+                "operator": { "name": "Dice Club", "url": "https://dice.example" }
+            })))
+            .await;
+        assert_eq!(admitted.status, 201, "{}", admitted.text());
+        let admitted = admitted.json::<Value>();
+        (admitted["bot"]["id"].as_str().unwrap().to_string(), admitted["token"].as_str().unwrap().to_string())
+    }
+
+    /// The owner of the server installs it in #games: the installation's id.
+    async fn install(&self, app: &str) -> String {
+        let installed =
+            call(&self.maya.client, Method::POST, &format!("/api/admin/bots/{app}/install"), &self.orbit, Some(json!({ "channelIds": [self.games] })))
+                .await;
+        assert_eq!(installed.status, 200, "{}", installed.text());
+        installed.json::<Value>()["installation"]["id"].as_str().unwrap().to_string()
+    }
+
     /// The Cockpit's entry for a bot.
     async fn bot(&self, app: &str) -> Value {
         let listing = self.owner.client.get("/api/cockpit/bots").await;
@@ -274,43 +319,24 @@ fn assert_a_roll(text: &str) {
 
 #[tokio::test]
 async fn the_dice_worker_of_the_docs_on_the_real_sdk_answers_and_declines_commands_survives_a_restart_and_stops_for_good_when_its_token_is_rotated() {
-    let program = match node() {
-        Ok(program) => program,
-        Err(why) => {
-            eprintln!("SKIPPED the real-SDK end-to-end test: {why}. Put node 22 or newer on the PATH, or name it in STELLARR_NODE.");
-            return;
-        }
-    };
+    let Some(program) = node_or_skip() else { return };
     let mut stage = Stage::new().await;
     let workers = TempDir::new();
 
     // Admit Dice in Cockpit, from the manifest of the docs.
-    let admitted = stage
-        .owner
-        .client
-        .send(Request::new(Method::POST, "/api/cockpit/bots").json(&json!({
-            "manifest": manifest(),
-            "operator": { "name": "Dice Club", "url": "https://dice.example" }
-        })))
-        .await;
-    assert_eq!(admitted.status, 201, "{}", admitted.text());
-    let admitted = admitted.json::<Value>();
-    let app = admitted["bot"]["id"].as_str().unwrap().to_string();
-    let token = admitted["token"].as_str().unwrap().to_string();
+    let (app, token) = stage.admit(&DICE).await;
     let before = stage.bot(&app).await;
     assert_eq!((&before["paired"], &before["online"]), (&json!(false), &json!(false)));
 
     // The worker connects: `ready`, paired, online.
-    let mut worker = Worker::start(&program, workers.path(), stage.address, &token).await;
+    let mut worker = Worker::start(&program, &DICE, workers.path(), stage.address, &token).await;
     stage.online(&app, true, "the bot shown online").await;
     let shown = stage.bot(&app).await;
     assert_eq!(shown["paired"], true, "{shown}");
     assert!(worker.said().is_empty(), "a healthy worker is silent: {:?}", worker.said());
 
     // The server's owner installs it in #games.
-    let installed = call(&stage.maya.client, Method::POST, &format!("/api/admin/bots/{app}/install"), &stage.orbit, Some(json!({ "channelIds": [stage.games] }))).await;
-    assert_eq!(installed.status, 200, "{}", installed.text());
-    let installation = installed.json::<Value>()["installation"]["id"].as_str().unwrap().to_string();
+    let installation = stage.install(&app).await;
 
     // Ada is told what happens to her command; Ben, who sees the channel, is not.
     let mut ada_hub = stage.hub(&stage.ada).await;
@@ -368,7 +394,7 @@ async fn the_dice_worker_of_the_docs_on_the_real_sdk_answers_and_declines_comman
     stage.online(&app, false, "the bot shown offline").await;
 
     // A worker with the new token connects, answers, and stops cleanly on SIGTERM.
-    let mut next = Worker::start(&program, workers.path(), stage.address, &fresh).await;
+    let mut next = Worker::start(&program, &DICE, workers.path(), stage.address, &fresh).await;
     stage.online(&app, true, "the bot online with the new token").await;
     let fourth = stage.invoke(&installation, &stage.ada, json!({ "dice": "1d20" }), "r4").await;
     assert_eq!(stage.ended(&fourth, &stage.ada).await["outcome"], "answered");
@@ -380,5 +406,38 @@ async fn the_dice_worker_of_the_docs_on_the_real_sdk_answers_and_declines_comman
     // What the SDK told its operator, for whoever reads the run.
     eprintln!("first worker said: {:#?}", worker.said());
     eprintln!("second worker said: {:#?}", next.said());
+    assert!(stage.server.take().unwrap().stop().await, "the instance left cleanly");
+}
+
+#[tokio::test]
+async fn the_recap_worker_of_the_docs_on_the_real_sdk_reads_the_channel_it_is_called_in_and_answers_there() {
+    let Some(program) = node_or_skip() else { return };
+    let mut stage = Stage::new().await;
+    let workers = TempDir::new();
+    let (app, token) = stage.admit(&RECAP).await;
+    let mut worker = Worker::start(&program, &RECAP, workers.path(), stage.address, &token).await;
+    stage.online(&app, true, "the bot shown online").await;
+    stage.install(&app).await;
+
+    let say = async |who: &Person, text: &str| {
+        let posted = call(&who.client, Method::POST, &format!("/api/channels/{}/messages", stage.games), &stage.orbit, Some(json!({ "content": text }))).await;
+        assert_eq!(posted.status, 201, "{}", posted.text());
+        posted.json::<Value>()["id"].clone()
+    };
+    say(&stage.ada, "The build is green.").await;
+    say(&stage.ben, "Shall we play?").await;
+    say(&stage.ada, "In ten minutes.").await;
+    let asked = say(&stage.ben, "@recap what did I miss?").await;
+
+    let answer = eventually("the bot to answer", 15, || async { stage.replies().await.pop() }).await;
+    let text = answer["content"].as_str().unwrap();
+    let (heading, people) = text.split_once('\n').unwrap_or_else(|| panic!("one line only: {text:?}"));
+    assert!(heading.starts_with("#games since 20") && heading.ends_with(" UTC"), "{heading:?}");
+    assert_eq!(people, "**Ada**: 2 messages, 0 files\n**Ben**: 1 messages, 0 files");
+    assert_eq!((&answer["replyTo"]["id"], &answer["author"]["displayName"]), (&asked, &json!("Recap")), "{answer}");
+    assert!(worker.said().is_empty(), "a healthy worker is silent: {:?}", worker.said());
+
+    worker.terminate();
+    assert_eq!(worker.exit(Duration::from_secs(10)).await, 0, "{:?}", worker.said());
     assert!(stage.server.take().unwrap().stop().await, "the instance left cleanly");
 }

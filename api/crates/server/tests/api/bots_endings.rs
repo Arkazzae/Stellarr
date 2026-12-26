@@ -460,7 +460,7 @@ async fn settled_outcome(client: &Client, interaction: &str) -> Value {
         assert_eq!(response.status, 200, "{}", response.text());
         let body = response.json::<Value>();
         if body["outcome"] != "pending" || Instant::now() > ceiling {
-            return body;
+            return of_a_command(body);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -471,13 +471,26 @@ async fn invokes(bot: &mut BotClient, wait: u64) -> Vec<Value> {
     bot.frames_for(Duration::from_millis(wait)).await.into_iter().filter(|frame| frame["type"] == "command.invoke").collect()
 }
 
+/// What the instance says of a command's end, without the fields that are the
+/// same of each: that it was a command, of which installation and bot.
+fn of_a_command(mut body: Value) -> Value {
+    let fields = body.as_object_mut().expect("an object");
+    assert_eq!(fields.remove("kind"), Some(json!("command")));
+    assert_eq!(fields.remove("sourceMessageId"), Some(Value::Null));
+    assert!(fields.remove("installationId").is_some_and(|installation| installation.is_string()));
+    // Null once the installation is gone.
+    let bot = fields.remove("bot").expect("the bot is named");
+    assert!(bot.is_null() || bot["slug"].is_string() && bot["name"].is_string() && bot["authorId"].is_string(), "{bot}");
+    body
+}
+
 /// The `CommandFinished` events among what a connection is told within `wait`.
 async fn finished(hub: &mut HubClient, wait: u64) -> Vec<Value> {
     hub.quiet_for(Duration::from_millis(wait))
         .await
         .into_iter()
         .filter(|record| record["name"] == "CommandFinished")
-        .map(|record| record["data"].clone())
+        .map(|record| of_a_command(record["data"].clone()))
         .collect()
 }
 
@@ -912,7 +925,7 @@ async fn the_route_answers_pending_each_outcome_and_404_to_another_member() {
     let pending = s.roll(&p, &s.ada, &s.games, "r1").await;
     let seen = s.outcome(&s.ada, &pending).await;
     assert_eq!(seen.status, 200, "{}", seen.text());
-    assert_eq!(seen.json::<Value>(), told(&pending, &s.games, "pending"));
+    assert_eq!(of_a_command(seen.json()), told(&pending, &s.games, "pending"));
     // Nobody else reads it, and an id that names nothing is the same 404.
     assert_eq!(s.outcome(&s.ben, &pending).await.status, 404);
     assert_eq!(s.outcome(&s.maya, &pending).await.status, 404);
@@ -921,25 +934,25 @@ async fn the_route_answers_pending_each_outcome_and_404_to_another_member() {
 
     let message = message_of(&reply(&mut p.bot, &pending, "2d6 → 8").await);
     assert_eq!(
-        s.outcome(&s.ada, &pending).await.json::<Value>(),
+        of_a_command(s.outcome(&s.ada, &pending).await.json()),
         json!({ "interactionId": pending, "channelId": s.games, "outcome": "answered", "messageId": message, "reason": null })
     );
 
     let declined = s.roll(&p, &s.ada, &s.games, "r2").await;
     decline(&mut p.bot, &declined, Some("Use 2d6.")).await;
     assert_eq!(
-        s.outcome(&s.ada, &declined).await.json::<Value>(),
+        of_a_command(s.outcome(&s.ada, &declined).await.json()),
         json!({ "interactionId": declined, "channelId": s.games, "outcome": "declined", "messageId": null, "reason": "Use 2d6." })
     );
 
     let timed_out = s.roll(&p, &s.ada, &s.games, "r3").await;
     assert_eq!(s.ended(&timed_out).await, 3);
-    assert_eq!(s.outcome(&s.ada, &timed_out).await.json::<Value>(), told(&timed_out, &s.games, "timeout"));
+    assert_eq!(of_a_command(s.outcome(&s.ada, &timed_out).await.json()), told(&timed_out, &s.games, "timeout"));
 
     let invalid = s.roll(&p, &s.ada, &s.games, "r4").await;
     make_role(&s.server, &s.orbit, 0);
     assert_eq!(s.ended(&invalid).await, 4);
-    assert_eq!(s.outcome(&s.ada, &invalid).await.json::<Value>(), told(&invalid, &s.games, "invalid"));
+    assert_eq!(of_a_command(s.outcome(&s.ada, &invalid).await.json()), told(&invalid, &s.games, "invalid"));
 }
 
 #[tokio::test]

@@ -5,6 +5,7 @@ mod assets;
 mod backups;
 mod bootstrap;
 mod bots_cockpit;
+mod bots_conversations;
 mod bots_dispatch;
 mod bots_endings;
 mod bots_messages;

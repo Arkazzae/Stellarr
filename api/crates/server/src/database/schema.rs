@@ -194,6 +194,20 @@ const MIGRATIONS: &[Step] = &[
     // The channels a bot may post in on its own, and the keys of what it
     // posted.
     Step::Sql(include_str!("../bots/sends.sql")),
+    // What called a bot: a command (0), a mention (1) or a reply (2), and the
+    // message of the last two.
+    Step::Column {
+        table: "BotInteractions",
+        column: "Kind",
+        definition: "INTEGER NOT NULL DEFAULT 0",
+        then: "",
+    },
+    Step::Column {
+        table: "BotInteractions",
+        column: "SourceMessageId",
+        definition: "TEXT NULL",
+        then: include_str!("../bots/conversations.sql"),
+    },
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an

@@ -26,6 +26,7 @@ pub const MARK: &str = "***";
 pub const OPEN: &[&str] = &[
     "answerId",
     "architecture",
+    "attachmentId",
     "backup_id",
     "bundle",
     "channel",

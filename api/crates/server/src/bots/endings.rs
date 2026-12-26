@@ -19,7 +19,7 @@ use serde::Serialize;
 use tokio::time::Instant;
 
 use super::gateway;
-use super::interactions::{self, Interaction, State};
+use super::interactions::{self, Interaction, Named, State};
 use super::journal;
 use crate::database::DbError;
 use crate::events::{Audience, Event};
@@ -120,9 +120,15 @@ pub fn give_back(tx: &Connection, row: &Interaction) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// The outcome of a message that called a bot which could not be called: it was
+/// offline, had stopped answering, or a limit was reached. No row has it.
+pub const UNAVAILABLE: &str = "unavailable";
+
 /// The body of `CommandFinished` (Appendix C.3), which is also what
 /// `GET /api/interactions/{interactionId}` answers. `messageId` and `reason`
-/// are `null` when the outcome has none.
+/// are `null` when the outcome has none, and `sourceMessageId` for a command.
+/// The caller of a mention started nothing that could tell them which bot it
+/// was, so the body names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Finished {
@@ -131,6 +137,10 @@ pub struct Finished {
     pub outcome: &'static str,
     pub message_id: Option<Id>,
     pub reason: Option<String>,
+    pub kind: &'static str,
+    pub source_message_id: Option<Id>,
+    pub installation_id: Id,
+    pub bot: Option<Named>,
 }
 
 impl Finished {
@@ -142,20 +152,30 @@ impl Finished {
             outcome: row.state.word(),
             message_id: row.message_id,
             reason: row.decline_reason.clone(),
+            kind: row.trigger.word(),
+            source_message_id: row.source_message,
+            installation_id: row.installation,
+            bot: row.bot.clone(),
         }
     }
 }
 
+/// Tells one member's connections, and nobody else's, what came of what they
+/// asked a bot.
+pub(super) fn tell(state: &AppState, invoker: Id, body: &Finished) {
+    state
+        .events()
+        .publish(Event::new(Audience::Users(vec![invoker]), "CommandFinished", body));
+}
+
 /// Tells the invoker's own connections, and nobody else's, that the
 /// interaction ended, and tells the breaker (`breaker`), which counts the
-/// timeouts and answers of an application. Call it after the transaction of the
+/// timeouts and answers of an application, and the reads (`reading`), which cut
+/// off what the bot is still being sent. Call it after the transaction of the
 /// end has committed, once for each row an end changed.
 pub fn finished(state: &AppState, row: &Interaction) {
-    state.events().publish(Event::new(
-        Audience::Users(vec![row.invoker]),
-        "CommandFinished",
-        &Finished::of(row),
-    ));
+    tell(state, row.invoker, &Finished::of(row));
+    state.bot_reads().ended(row.id);
     state.bot_gateway().breaker().ended(
         row.app,
         row.id,
@@ -214,7 +234,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::bots::interactions::Acceptance;
+    use crate::bots::interactions::{Acceptance, Trigger};
     use crate::permissions::fixture::World;
 
     fn at(seconds: u64) -> Timestamp {
@@ -242,13 +262,15 @@ mod tests {
                 app: Id::random(),
                 channel: world.general,
                 invoker: world.ada,
+                trigger: Trigger::Command,
+                source_message: None,
                 request_id: "r1",
                 command: "rzut",
                 arguments_digest: "D",
                 accepted_at: at(0),
                 expires_at: at(15),
                 journal_seq: interactions::journal_mark(&world.db).unwrap(),
-                wrote_post_time: at(0),
+                wrote_post_time: Some(at(0)),
                 replaced_post_time: replaced,
             },
         )
@@ -350,5 +372,7 @@ mod tests {
         assert!(body["messageId"].is_null() && body["reason"].is_null());
         assert_eq!(body["interactionId"], id.to_string());
         assert_eq!(body["channelId"], world.general.to_string());
+        assert_eq!((&body["kind"], &body["sourceMessageId"]), (&"command".into(), &serde_json::Value::Null));
+        assert!(body["bot"].is_null(), "the installation is not there");
     }
 }

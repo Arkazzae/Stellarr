@@ -286,7 +286,8 @@ fn describing_a_bot_records_its_slug_and_operator_for_the_card() {
         card,
         json!({
             "id": bot.to_string(), "kind": "bot", "name": "Dice", "slug": "dice",
-            "operator": { "name": "Dice Club", "url": "https://dice.example" }, "active": false
+            "operator": { "name": "Dice Club", "url": "https://dice.example" }, "active": false,
+            "mentions": false, "readsHistory": false
         })
     );
 }

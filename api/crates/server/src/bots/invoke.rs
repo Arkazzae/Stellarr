@@ -24,7 +24,8 @@
 //!    `bot_saturated` (256 per application), then slow mode (`slow_mode`,
 //!    the answer of a message, `manageChannels` exempt).
 //! 6. Acceptance: the invoker's post time, the interaction row (pending,
-//!    expiring 15 seconds on, the journal's highest sequence number).
+//!    expiring 15 seconds on, or 5 minutes for a bot that may read the channel
+//!    while it answers, the journal's highest sequence number).
 //!
 //! After the commit the frame `command.invoke` goes to the worker, once. A
 //! worker that left between the check and the send misses it; nothing is
@@ -49,8 +50,8 @@ use stellarr_messages::{MessageKey, Messages};
 use super::arguments::{self, Checked};
 use super::commands::{self, Exposed};
 use super::gateway::{self, Presence};
-use super::interactions::{self, Acceptance, Interaction, State as Phase};
-use super::hooks;
+use super::interactions::{self, Acceptance, Interaction, State as Phase, Trigger};
+use super::{hooks, store};
 use crate::auth::Caller;
 use crate::encoding::base64_url;
 use crate::http::{ApiError, ApiResult, Json, Path, Problem, json_response};
@@ -115,7 +116,7 @@ struct CommandInvoke {
 
 /// Which limit refused an invocation.
 #[derive(Debug, Clone, Copy)]
-enum Limit {
+pub(super) enum Limit {
     Rate,
     Pending,
     Saturated,
@@ -292,6 +293,33 @@ fn with_retry_after(problem: Problem, seconds: u64) -> ApiResult<Response> {
     Ok(response)
 }
 
+/// The limit that keeps the member from calling the bot now and how long it
+/// does, the member's rate first; none when there is room. It counts nothing:
+/// the caller records the member's rate once it has accepted.
+pub(super) fn limited(
+    tx: &rusqlite::Connection,
+    state: &AppState,
+    user: Id,
+    installation: Id,
+    app: Id,
+    now: Timestamp,
+) -> rusqlite::Result<Option<(Limit, Duration)>> {
+    let limits = &state.settings().bot_dispatch;
+    if let Some(wait) = state.bot_invocations().waiting(&user) {
+        return Ok(Some((Limit::Rate, wait)));
+    }
+    let until = |first: Option<Timestamp>| now.until(first.unwrap_or(now));
+    let installation_waiting = interactions::waiting_on_installation(tx, installation, now)?;
+    if installation_waiting.count >= limits.pending_per_installation {
+        return Ok(Some((Limit::Pending, until(installation_waiting.first_expiry))));
+    }
+    let app_waiting = interactions::waiting_on_application(tx, app, now)?;
+    if app_waiting.count >= limits.pending_per_application {
+        return Ok(Some((Limit::Saturated, until(app_waiting.first_expiry))));
+    }
+    Ok(None)
+}
+
 /// The decisions of the module's text, in the caller's write transaction.
 fn decide(
     tx: &rusqlite::Connection,
@@ -314,6 +342,8 @@ fn decide(
         app,
         pinned,
         commands,
+        history,
+        ..
     }) = commands::exposed(tx, &ground, now)?
         .into_iter()
         .find(|bot| bot.installation.id == request.installation)
@@ -340,8 +370,7 @@ fn decide(
         // may still be after. Past that, a row that has ended makes way for
         // the id (the unique key holds until housekeeping sweeps it), and one
         // that is still pending is never removed.
-        let stale = row.state != Phase::Pending
-            && row.created_at.plus(limits.receipt + limits.window) <= now;
+        let stale = row.state != Phase::Pending && row.expires_at.plus(limits.receipt) <= now;
         if stale {
             interactions::remove(tx, row.id)?;
         } else if row.command == request.name && row.arguments_digest == digest {
@@ -358,17 +387,8 @@ fn decide(
 
     // 5. The limits. The member's rate counts accepted invocations, and only
     // once everything has passed.
-    if let Some(wait) = state.bot_invocations().waiting(&request.user) {
-        return Ok(Outcome::Limited(Limit::Rate, wait));
-    }
-    let until = |first: Option<Timestamp>| now.until(first.unwrap_or(now));
-    let installation_waiting = interactions::waiting_on_installation(tx, installation.id, now)?;
-    if installation_waiting.count >= limits.pending_per_installation {
-        return Ok(Outcome::Limited(Limit::Pending, until(installation_waiting.first_expiry)));
-    }
-    let app_waiting = interactions::waiting_on_application(tx, app.id, now)?;
-    if app_waiting.count >= limits.pending_per_application {
-        return Ok(Outcome::Limited(Limit::Saturated, until(app_waiting.first_expiry)));
+    if let Some((limit, wait)) = limited(tx, state, request.user, installation.id, app.id, now)? {
+        return Ok(Outcome::Limited(limit, wait));
     }
     let last: Option<Timestamp> = tx
         .query_row(
@@ -394,7 +414,8 @@ fn decide(
         params![request.channel, request.user, now],
     )?;
     let id = Id::random();
-    let expires_at = now.plus(limits.window);
+    let window = if history { limits.call_window } else { limits.window };
+    let expires_at = now.plus(window);
     interactions::insert(
         tx,
         &Acceptance {
@@ -404,13 +425,15 @@ fn decide(
             app: app.id,
             channel: request.channel,
             invoker: request.user,
+            trigger: Trigger::Command,
+            source_message: None,
             request_id: &request.request_id,
             command: &request.name,
             arguments_digest: &digest,
             accepted_at: now,
             expires_at,
             journal_seq: interactions::journal_mark(tx)?,
-            wrote_post_time: now,
+            wrote_post_time: Some(now),
             replaced_post_time: last,
         },
     )?;
@@ -418,13 +441,9 @@ fn decide(
     // When the breaker is open and its pause is over, this invocation is the
     // trial. Claimed here, in the transaction that accepted it, so that two
     // invocations at once cannot both be.
-    hooks::claim_trial(state, app.id, id);
+    hooks::claim_trial(state, app.id, id, window);
 
-    let key: Vec<u8> = tx.query_row(
-        "SELECT \"ActorKey\" FROM \"BotInstallations\" WHERE \"Id\" = ?1",
-        [installation.id],
-        |row| row.get(0),
-    )?;
+    let key = store::actor_key(tx, installation.id)?;
     let row = interactions::find(tx, id)?
         .ok_or_else(|| ApiError::internal("an interaction was not found after it was stored"))?;
     Ok(Outcome::Accepted(Box::new(Accepted {

@@ -60,7 +60,8 @@ impl QueryValues {
         Ok(first.map(|(_, value)| value.as_str()))
     }
 
-    fn invalid(&self, name: &str) -> ApiError {
+    /// The refusal of a value that is none for `name`.
+    pub fn invalid(&self, name: &str) -> ApiError {
         match self
             .messages
             .get(MessageKey::QueryParameterInvalid, &[("name", &name)])
