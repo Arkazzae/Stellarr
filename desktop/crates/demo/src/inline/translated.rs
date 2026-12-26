@@ -184,6 +184,7 @@ impl Rich {
                 {
                     run.style.call = None;
                     run.shown = None;
+                    run.bot = None;
                 }
             }
         }

@@ -98,7 +98,7 @@ Push to talk stays inside the client. `VoiceClient.setTalking(held, cut?)` repor
 
 | Event | Payload & behavior |
 | --- | --- |
-| `VoiceParticipantChanged` | `{ channelId, sequence, participants }` snapshot (stale `sequence` values are ignored; re-synced on reconnect). |
+| `VoiceParticipantChanged` | `{ channelId, sequence, participants }` snapshot (stale `sequence` values are ignored; re-synced on reconnect). A [bot that plays](#bots-that-play) is one of the participants, after the people. |
 | `VoiceChannelKicked` | `{ channelId, reason? }` (`reason: "access-revoked"` on permission loss; omitted on moderator kick). |
 | `VoiceSignal` | Relayed `VoiceSignal` envelope. |
 | `VoiceSessionReplaced` | Same account joined voice from another browser tab or device (at most one active seat per account). |
@@ -114,6 +114,32 @@ Push to talk stays inside the client. `VoiceClient.setTalking(held, cut?)` repor
 - **Admission (`JoinVoice`):** Evaluated inside the presence lock at the target channel. Missing `viewChannel` returns `"Unknown voice room."`; missing `connect` returns `"Not allowed to join this voice room."` (preserving any existing seat elsewhere). 1:1 direct calls require neither server permission.
 - **Moderator moves (`PATCH /api/admin/channels/{id}/members/{userId}`):** Requires `moderateMembers` and visibility in **both** rooms; seats the target user even without their own `viewChannel` or `connect`.
 - **Live revocation (`voice::enforce`):** Every role, override, channel-section move, channel delete, kick/ban, or server ownership/delete mutation re-evaluates all seated users via `permissions::authorization::held_at`. Anyone lacking `viewChannel` + `connect` is unseated immediately, their SFU session is closed, remaining viewers receive `VoiceParticipantChanged`, and the evicted client receives `VoiceChannelKicked` (`reason: "access-revoked"`).
+
+### Bots that play
+
+A [bot](./admin/bots.md) with `voice.play` joins the voice channel of a member who calls it and plays there. It has no seat and no media session: its sound comes from [`stellarr-media`](./stellarr-media.md#played-sound) as a track with the bot's `userId`, on an ordinary audio section. `participants` in `VoiceParticipantChanged` and in the bootstrap's `voice` lists it after the people:
+
+```json
+{
+  "userId": "uuid of the bot's account on this server",
+  "displayName": "Jukebox",
+  "muted": false,
+  "sharing": false,
+  "camera": false,
+  "bot": true,
+  "playing": true,
+  "nowPlaying": "Artist - Title"
+}
+```
+
+- `bot`, `playing` and `nowPlaying` are there for bots only. `playing` is whether there is sound now, and `nowPlaying` is up to `128` UTF-16 units of plain text or `null`. A change of these two alone is sent at most once a second.
+- `muted` is a moderator's mute, which holds for everybody. A bot sends no `VoiceSignal`; one that is sent to it goes nowhere.
+- It does not count for the channel's user limit, for the people a call has or for the sounds of joining and leaving.
+- The sound is music: a client plays it best as it plays a screen's sound, in stereo and without the speech strip. The Opus packets can be stereo whatever the `fmtp` of the section says.
+- **Moderators** remove and move it with the routes for people, `DELETE` and `PATCH /api/admin/channels/{id}/members/{userId}`, and mute it for everybody with `PUT /api/admin/channels/{id}/bots/{userId}/mute` (`DELETE` lifts it). All need `moderateMembers`.
+- It leaves by itself after `2 min` without people, and at once when the installation, its permission or the channel is gone (`voice::players`, `bots::playing`).
+
+The side of the bot is in the [bot contract](../sdk/BOT-CONTRACT.md#playing-in-a-voice-channel).
 
 ### Soundboard and arrival clips
 
@@ -189,7 +215,7 @@ flowchart LR
 | Wire protocol & state | `web/src/stellarr/lib/rtc/protocol.ts`, `lib/voice/{types,store}.ts`, `api/crates/server/src/voice/protocol.rs` |
 | WebRTC SFU client & E2EE | `web/src/stellarr/lib/voice/rtc/*`, `lib/voice/e2ee/{sframe,frameWorker,callCrypto,encryptedMedia}.ts` |
 | Capture, DSP & playback | `web/worklets.ts`, `lib/voice/capture/*`, `lib/voice/playback/*`, `lib/voice/{audioProfiles,video/*}.ts` |
-| Hub & SFU broker | `api/crates/server/src/voice/{hub,media,sounds,control,plane,pump,closer}.rs`, `realtime/presence/seats.rs`, `media/` |
+| Hub & SFU broker | `api/crates/server/src/voice/{hub,media,sounds,control,plane,pump,closer}.rs`, `voice/players/`, `realtime/presence/seats.rs`, `media/` |
 
 ```bash
 npm run typecheck -w stellarr-web && npm test -w stellarr-web

@@ -49,6 +49,23 @@ impl Words {
             danger: true,
         }
     }
+    /// A bot is blocked for its private conversation, which is all there is
+    /// with it.
+    pub fn block_bot() -> Self {
+        Self {
+            title: tr!(
+                "Zablokować tego bota?",
+                "Block this bot?",
+                "Diesen Bot blockieren?"
+            ),
+            detail: tr!(
+                "Prywatna rozmowa z nim kończy się i znika z listy. Wróci, gdy odblokujesz bota.",
+                "Your private conversation with it ends and leaves the list. It comes back when you unblock the bot.",
+                "Ihr privates Gespräch mit ihm endet und verschwindet aus der Liste. Es kommt zurück, wenn Sie den Bot entsperren."
+            ),
+            ..Self::block()
+        }
+    }
     pub fn kick_from_channel() -> Self {
         Self {
             title: web!("confirm.kickChannelTitle"),

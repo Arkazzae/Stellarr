@@ -12,7 +12,7 @@ import {
   botCommandCalls,
   parseAccepted,
   parseBotCommand,
-  parseBotCommandList,
+  parseChannelCommands,
   parseCommandFinished,
   parseCommandsChanged,
   parseInteractionResult,
@@ -27,6 +27,16 @@ const DICE = {
   name: "rzut",
   description: "Roll dice, for example 2d6.",
   options: [{ name: "dice", description: "Dice expression", type: "string", required: true }],
+};
+
+const HELIUM = {
+  installationId: "n7",
+  name: "Helium",
+  slug: "helium",
+  authorId: "a7",
+  mentions: true,
+  readsHistory: true,
+  online: false,
 };
 
 const problem = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -86,7 +96,7 @@ describe("the bot command routes", () => {
 
 describe("reading the list of commands", () => {
   it("reads each command with its bot, its options and their types", () => {
-    expect(parseBotCommandList({ commands: [DICE] }, "list")).toEqual([DICE]);
+    expect(parseChannelCommands({ commands: [DICE] }, "list").commands).toEqual([DICE]);
     const withTypes = {
       ...DICE,
       options: [
@@ -101,18 +111,28 @@ describe("reading the list of commands", () => {
     const odd = { ...DICE, name: "odd", options: [{ name: "x", description: "d", type: "member", required: true }] };
     const unfinished = { ...DICE, name: "unfinished", bot: { name: "Dice", slug: "dice" } };
 
-    expect(parseBotCommandList({ commands: [odd, DICE, unfinished] }, "list")).toEqual([DICE]);
+    expect(parseChannelCommands({ commands: [odd, DICE, unfinished] }, "list").commands).toEqual([DICE]);
   });
 
   it("reads the literal text of a manifest as it came, control characters and all", () => {
-    const [command] = parseBotCommandList({ commands: [{ ...DICE, description: "a‮b" }] }, "list");
+    const [command] = parseChannelCommands({ commands: [{ ...DICE, description: "a‮b" }] }, "list").commands;
 
     expect(command?.description).toBe("a‮b");
   });
 
+  it("reads the bots that can be called, and leaves out one it cannot read", () => {
+    const { online: _left, ...unfinished } = HELIUM;
+
+    expect(parseChannelCommands({ commands: [], bots: [unfinished, HELIUM] }, "list").bots).toEqual([HELIUM]);
+  });
+
+  it("has the commands and no bots from an instance that does not list them", () => {
+    expect(parseChannelCommands({ commands: [DICE] }, "list")).toEqual({ commands: [DICE], bots: [] });
+  });
+
   it("refuses a body that has no list", () => {
-    expect(() => parseBotCommandList({}, "list")).toThrow(ApiError);
-    expect(() => parseBotCommandList(null, "list")).toThrow(ApiError);
+    expect(() => parseChannelCommands({}, "list")).toThrow(ApiError);
+    expect(() => parseChannelCommands(null, "list")).toThrow(ApiError);
   });
 });
 
@@ -139,7 +159,17 @@ describe("reading what an invocation answers and how an interaction ended", () =
         { interactionId: "q9", channelId: "c8", outcome: "declined", messageId: null, reason: "Not that one" },
         "p",
       ),
-    ).toEqual({ interactionId: "q9", channelId: "c8", outcome: "declined", messageId: null, reason: "Not that one" });
+    ).toEqual({
+      interactionId: "q9",
+      channelId: "c8",
+      conversationId: null,
+      outcome: "declined",
+      messageId: null,
+      reason: "Not that one",
+      kind: "command",
+      sourceMessageId: null,
+      bot: null,
+    });
     expect(
       parseInteractionResult({ interactionId: "q9", channelId: "c8", outcome: "pending", messageId: null, reason: null }, "p")
         .outcome,
@@ -147,7 +177,7 @@ describe("reading what an invocation answers and how an interaction ended", () =
   });
 
   it("decodes CommandFinished for each ending, and drops one that says pending or is malformed", () => {
-    for (const outcome of ["answered", "declined", "timeout", "invalid"] as const) {
+    for (const outcome of ["answered", "declined", "timeout", "invalid", "unavailable"] as const) {
       expect(
         parseCommandFinished({ interactionId: "q9", channelId: "c8", outcome, messageId: null, reason: null }),
       ).toMatchObject({ outcome });
@@ -156,6 +186,33 @@ describe("reading what an invocation answers and how an interaction ended", () =
       .toBeNull();
     expect(parseCommandFinished({ interactionId: "q9", outcome: "answered" })).toBeNull();
     expect(parseCommandFinished("nope")).toBeNull();
+  });
+
+  it("reads which bot was called, how and by which message, and drops a way it does not know", () => {
+    const ended = { interactionId: "q9", channelId: "c8", outcome: "unavailable", messageId: null, reason: null };
+    const bot = { name: "Helium", slug: "helium", authorId: "a-helium" };
+
+    expect(parseCommandFinished({ ...ended, kind: "mention", sourceMessageId: "m1", bot })).toMatchObject({
+      kind: "mention",
+      sourceMessageId: "m1",
+      bot,
+    });
+    // The bot has left the server since.
+    expect(parseCommandFinished({ ...ended, kind: "mention", sourceMessageId: "m1", bot: null })?.bot).toBeNull();
+    expect(parseCommandFinished({ ...ended, kind: "reply", sourceMessageId: "m1" })).toMatchObject({ kind: "reply" });
+    expect(parseCommandFinished({ ...ended, kind: "wave", sourceMessageId: "m1" })).toBeNull();
+  });
+
+  it("reads the conversation of a call made in private, and drops an end that does not say where it was", () => {
+    const ended = { interactionId: "q9", outcome: "timeout", messageId: null, reason: null, sourceMessageId: "m1" };
+
+    expect(parseCommandFinished({ ...ended, kind: "direct", channelId: null, conversationId: "dm-1" })).toMatchObject({
+      kind: "direct",
+      channelId: null,
+      conversationId: "dm-1",
+    });
+    expect(parseCommandFinished({ ...ended, kind: "direct", channelId: "c8" })).toBeNull();
+    expect(parseCommandFinished({ ...ended, kind: "mention", channelId: null, conversationId: "dm-1" })).toBeNull();
   });
 
   it("decodes ChannelCommandsChanged as the server and nothing else", () => {
@@ -263,7 +320,7 @@ describe("the bot commands port of the runtime", () => {
     fetchMock.mockResolvedValue(jsonResponse({ commands: [DICE] }));
     const runtime = createRuntime({ api: fullApi(), realtime: new FakeRealtimeClient() });
 
-    await expect(runtime.ports.botCommands.list("c8")).resolves.toEqual([DICE]);
+    await expect(runtime.ports.botCommands.list("c8")).resolves.toEqual({ commands: [DICE], bots: [] });
     expect(sentRequest(fetchMock).url).toBe("/api/channels/c8/commands");
     runtime.dispose();
   });

@@ -43,7 +43,7 @@ pub(super) async fn resolve(
                 if crate::social::is_blocked(db, user, peer)? { return Err(ApiError::not_found()); }
                 Ok(Target::Dm { conversation_id: conversation })
             }
-            Some(super::outbox::Kind::Mention) => {
+            Some(super::outbox::Kind::Mention | super::outbox::Kind::BotAnswer) => {
                 let (server, channel, author): (Id, Id, Id) = db.query_row(
                     r#"SELECT c."ServerId", m."ChannelId", m."AuthorId" FROM "Messages" m
                        JOIN "Channels" c ON c."Id" = m."ChannelId" WHERE m."Id" = ?1"#,

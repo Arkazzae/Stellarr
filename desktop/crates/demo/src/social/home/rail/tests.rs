@@ -74,6 +74,7 @@ fn list() -> State {
                 encryption: plain.clone(),
                 last_message: Some(said(&maja, "Widzimy się\n w sobotę?", 300)),
                 held: false,
+                program: None,
             },
             Conversation {
                 id: "dm2".into(),
@@ -87,6 +88,7 @@ fn list() -> State {
                 }),
                 last_message: Some(sealed),
                 held: false,
+                program: None,
             },
             Conversation {
                 id: "dm3".into(),
@@ -95,6 +97,7 @@ fn list() -> State {
                 encryption: plain,
                 last_message: Some(said(&me, "Do jutra", 30 * 3600)),
                 held: false,
+                program: None,
             },
         ],
         requests: vec![Request {

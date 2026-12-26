@@ -14,9 +14,12 @@
 use std::collections::{BTreeSet, HashSet};
 
 use rusqlite::{Connection, params};
+use stellarr_messages::{MessageKey, Messages};
 
-use super::dto::one_line;
+use super::dto::{MessageDto, one_line};
+use crate::delivery::outbox;
 use crate::events::Presence;
+use crate::http::ApiError;
 use crate::inbox::{self, Entry, NewEntry};
 use crate::realtime::presence::OFFLINE;
 use crate::values::{Id, Timestamp};
@@ -154,6 +157,41 @@ pub fn notify(db: &Connection, message: &Mentioning<'_>) -> rusqlite::Result<Tol
         named,
         grouped,
     })
+}
+
+/// Tells `invoker` that a bot answered the message they called it with:
+/// `answer`, as it was stored. It may come minutes later, so it is a notice in
+/// the inbox as a mention is, under the same package, and a push for those who
+/// asked for one; an e-mail is never sent. Nobody else is told, whatever the
+/// answer says.
+pub(crate) fn answered(
+    db: &Connection,
+    messages: &Messages,
+    server: Id,
+    invoker: Id,
+    bot: &str,
+    answer: &MessageDto,
+) -> Result<Entry, ApiError> {
+    let entry = inbox::add(
+        db,
+        &NewEntry {
+            server,
+            user: invoker,
+            source: "system".to_string(),
+            source_package_id: PACKAGE_ID.to_string(),
+            source_package_name: "Stellarr".to_string(),
+            source_module_id: "reply".to_string(),
+            source_module_name: bot.to_string(),
+            title: messages.get(MessageKey::NotificationBotAnswered, &[("name", &bot)])?,
+            body: one_line(&answer.content, PREVIEW_LENGTH),
+            tone: "info".to_string(),
+            target_channel: Some(answer.channel_id),
+            target_invite_code: None,
+            created_at: answer.created_at,
+        },
+    )?;
+    outbox::enqueue_bot_answer(db, answer.id, invoker, answer.created_at)?;
+    Ok(entry)
 }
 
 /// The members the message names by their username who see its channel, in

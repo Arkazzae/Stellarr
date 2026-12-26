@@ -14,7 +14,11 @@ export const botManifestLimit = 64 * 1024;
 /** `PERMISSIONS` in manifest.rs. */
 const respond = "commands.respond";
 export const sendPermission = "messages.send";
-const permissionNames = [respond, sendPermission];
+export const mentionPermission = "mentions.respond";
+export const historyPermission = "history.read";
+export const directPermission = "direct.respond";
+export const voicePermission = "voice.play";
+const permissionNames = [respond, sendPermission, mentionPermission, historyPermission, directPermission, voicePermission];
 /** `OptionKind` in manifest.rs. */
 const optionTypes = ["string", "integer", "boolean"];
 /** `MAX_COMMANDS` and `MAX_OPTIONS` in manifest.rs. */
@@ -215,6 +219,11 @@ export function checkBotManifest(bytes) {
       });
       if (!permissions.items.length) problems.push(`permissions: must list at least one of ${permissionNames.join(", ")}.`);
       else answers = seen.has(respond);
+      // What may be read is read while answering, and a voice channel is joined when somebody
+      // in it calls, so a bot nobody can call has no use for either.
+      for (const name of [historyPermission, voicePermission])
+        if (seen.has(name) && !seen.has(respond) && !seen.has(mentionPermission))
+          problems.push(`permissions: must contain ${respond} or ${mentionPermission} beside ${name}.`);
     }
   }
 

@@ -384,17 +384,27 @@ impl ChatScene {
         }
         let x = r.x + 52;
         let space = (end - x).max(0);
+        let bot = u.is_bot();
         let handle = format!("@{}", u.username);
+        let after = if bot {
+            view::tag_width(bot::tag())
+        } else {
+            width(&handle, 13)
+        };
         let (name_w, handle_w) = share(
             name_face().width(&u.display_name) as i32,
-            width(&handle, 13) as i32,
+            after as i32,
             space,
         );
         let (y, under) = two_lines(r);
         view::label_face(s, x, y, x + name_w, &u.display_name, name_face(), INK);
         let pen = handle_pen(x, &u.display_name, name_w);
         let stop = ((pen >> 6) as i32 + handle_w + 1).min(end);
-        view::label_run(s, pen, y, stop, &handle, Face::regular(13), DIM);
+        if bot {
+            view::draw_tag(s, (pen >> 6) as i32, r.y + 4, bot::tag());
+        } else {
+            view::label_run(s, pen, y, stop, &handle, Face::regular(13), DIM);
+        }
         label(s, x, under, end, &self.state_line(row), 12, DIM);
     }
     pub(super) fn state_line(&self, row: &home::Row) -> String {
@@ -410,6 +420,14 @@ impl ChatScene {
                     ),
                     None => custom(row.user).unwrap_or(presence(row.user)).into(),
                 };
+            }
+            Kind::Blocked if row.user.is_bot() => {
+                return tr!(
+                    "Zablokowany (nie napiszesz do niego prywatnie)",
+                    "Blocked (you cannot write to it in private)",
+                    "Blockiert (Sie können ihm nicht privat schreiben)"
+                )
+                .into();
             }
             Kind::Blocked => return web!("friends.blockedDetail").into(),
             Kind::Incoming(_) => web!("friends.incoming"),

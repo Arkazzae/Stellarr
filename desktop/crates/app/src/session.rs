@@ -2645,18 +2645,16 @@ impl Session {
                     .until
                     .saturating_duration_since(std::time::Instant::now())
                     .as_millis() as u64;
-                let typed = self.live
-                    && !self.switching
-                    && ttl > 0
-                    && self
-                        .ids
-                        .iter()
-                        .position(|id| *id == n.channel_id)
-                        .is_some_and(|i| {
-                            self.chat.as_mut().is_some_and(|chat| {
-                                chat.on_typing(i, n.user_id, n.display_name, now + ttl)
-                            })
-                        });
+                let room = self.ids.iter().position(|id| *id == n.channel_id);
+                let heard = self.live && !self.switching && ttl > 0;
+                let chat = self.chat.as_mut().filter(|_| heard);
+                let typed = chat.is_some_and(|chat| match room {
+                    Some(i) => chat.on_typing(i, n.user_id, n.display_name, now + ttl),
+                    None => {
+                        let talk = &n.channel_id;
+                        chat.on_private_typing(talk, n.user_id, n.display_name, now + ttl)
+                    }
+                });
                 return both(own, changed.filter(|_| typed));
             }
             Update::Removed(id) => {

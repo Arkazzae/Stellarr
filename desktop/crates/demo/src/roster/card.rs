@@ -5,7 +5,7 @@
 //! where it was made, except on what the card hangs off.
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
-use crate::controls::{Place, turning};
+use crate::controls::{Look, Place, State, turning};
 use crate::dialog::VIEW_IN;
 use crate::images::soon::Soon;
 use crate::inline::profile::{Leads, Profile};
@@ -100,6 +100,8 @@ enum Button {
     Link(Leads),
     Input,
     Send,
+    /// On a bot's card: to the private conversation with it.
+    Write,
 }
 
 /// A line of text in a box of its own, its line-height in hundredths of a
@@ -129,6 +131,7 @@ struct Sheet {
     links: Vec<(Rect, Leads)>,
     field: Option<Rect>,
     send: Option<Rect>,
+    write: Option<Rect>,
     height: i32,
 }
 struct Layout {
@@ -355,6 +358,10 @@ impl Sheet {
 /// `.mp-role`.
 fn role_face() -> Face {
     Face::new(10, 650).tracking(40)
+}
+/// On the button of a bot that answers in private.
+fn write_words() -> &'static str {
+    tr!("Napisz wiadomość", "Write a message", "Nachricht schreiben")
 }
 /// `.mp-name`.
 fn name_face() -> Face {
@@ -680,7 +687,14 @@ impl ChatScene {
         };
         sheet.say(px(t), Role::Label, tag);
         sheet.paragraph(&mut t, tag, Face::regular(14), 196, BODY, room);
+        let called = details.is_some_and(|d| d.mentions || d.direct);
+        let by_name;
         let mut notes = vec![match p.kind {
+            Integration::Bot if called => tr!(
+                "Program, który odpowiada, gdy ktoś go zawoła. Nie jest członkiem serwera.",
+                "A program that answers when a member calls it. It is not a member of the server.",
+                "Ein Programm, das antwortet, wenn ein Mitglied es ruft. Kein Mitglied des Servers."
+            ),
             Integration::Bot => web!("integration.card.noteBot"),
             Integration::Webhook => web!("integration.card.noteWebhook"),
         }];
@@ -688,7 +702,19 @@ impl ChatScene {
             Answer::Waiting => notes.push(web!("common.loading")),
             Answer::Refused => notes.push(web!("integration.card.failed")),
             Answer::Here(d) if !d.active => notes.push(web!("integration.card.inactive")),
-            Answer::Here(_) => {}
+            Answer::Here(d) => {
+                if let Some(slug) = d.slug.as_ref().filter(|_| d.mentions) {
+                    by_name = tr_fmt!(
+                        "Napisz @{slug} albo odpowiedz na jego wiadomość, żeby go zawołać.",
+                        "Write @{slug} or reply to its message to call it.",
+                        "Schreiben Sie @{slug} oder antworten Sie auf seine Nachricht, um ihn zu rufen."
+                    );
+                    notes.push(&by_name);
+                }
+                if d.reads_history {
+                    notes.push(crate::chat_ops::reads_history());
+                }
+            }
         }
         let words = Profile::notes(room, &notes);
         let top = px(t);
@@ -714,6 +740,12 @@ impl ChatScene {
             }
         }
         sheet.facts(&mut t, rows, w);
+        if self.live.is_some() && details.is_some_and(|d| d.direct) {
+            // `.integration-card-write`
+            let tall = self.screen().button(32);
+            sheet.write = Some(Rect::new(PAD, px(t + 120), room, tall));
+            t += 120 + 10 * tall as i32;
+        }
         sheet.height = px(t + 160);
         sheet
     }
@@ -758,8 +790,9 @@ impl ChatScene {
         // A button that sends nothing cannot be reached.
         let ready = !c.draft.body.trim().is_empty();
         let send = s.send.filter(|_| ready).map(|r| (r, Button::Send));
+        let write = s.write.map(|r| (r, Button::Write));
         // The button lies in the field, so it is asked first.
-        let all = tools.chain(links).chain(send).chain(field);
+        let all = tools.chain(links).chain(send).chain(field).chain(write);
         l.buttons = all.map(|(r, b)| (l.put(r), b)).collect();
         Some(l)
     }
@@ -926,7 +959,9 @@ impl ChatScene {
                 return true;
             }
             Event::Text(t) if t == " " => match &c.active {
-                Some(b @ (Button::Edit | Button::Relation(_) | Button::Send)) => b.clone(),
+                Some(b @ (Button::Edit | Button::Relation(_) | Button::Send | Button::Write)) => {
+                    b.clone()
+                }
                 _ => return true,
             },
             Event::Preedit(t) if editing => {
@@ -1023,6 +1058,10 @@ impl ChatScene {
                 self.leave_card();
                 self.activate(Control::Admin);
             }
+            Button::Write => {
+                self.leave_card();
+                self.write_to_bot(id);
+            }
         }
     }
     /// Closes the card for what was pressed on it, with the drawer it was
@@ -1115,10 +1154,27 @@ impl ChatScene {
                 icon(s, glyph, x, r.y + inset, size, ink);
             }
             let keyed = |b: &Button| self.keyed(c.active.as_ref() == Some(b));
+            if let Some(r) = sheet.write {
+                let hot = l.hit(self.pointer) == Some(&Button::Write);
+                let state = State {
+                    hot,
+                    down: hot && c.pressed == Some(Button::Write),
+                    focus: keyed(&Button::Write),
+                    off: false,
+                };
+                let look = crate::controls::Button {
+                    gap: Some(8),
+                    ..crate::controls::Button::new(Look::Plain, write_words())
+                };
+                let look = look.small().icon("thread", 15);
+                self.kit(Place::Room, PANEL)
+                    .button(s, l.put(r), &look, state);
+            }
             for (r, b) in l.buttons.iter().filter(|(_, b)| keyed(b)) {
                 // The field shows it on its own line.
                 let radius = match b {
-                    Button::Input => continue,
+                    // Its own drawing has the ring.
+                    Button::Input | Button::Write => continue,
                     Button::Link(..) => 2,
                     _ => r.width / 2,
                 };
@@ -1203,7 +1259,7 @@ impl ChatScene {
             Button::Relation(Op::Dismiss(_)) => web!("profile.cancelTitle"),
             Button::Relation(_) => web!("profile.unblockTitle"),
             Button::Send => web!("profile.sendTitle"),
-            Button::Link(..) | Button::Input => return None,
+            Button::Link(..) | Button::Input | Button::Write => return None,
         })
     }
     /// The invite `id` came from the other person.
@@ -1298,6 +1354,7 @@ impl ChatScene {
                     "Blockierung von {name} aufheben"
                 ),
                 Button::Link(leads) => leads.shown.clone(),
+                Button::Write => write_words().to_owned(),
                 Button::Input => {
                     tr_fmt!("Napisz do {name}", "Write to {name}", "{name} schreiben")
                 }

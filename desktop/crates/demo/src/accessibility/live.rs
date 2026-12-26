@@ -178,6 +178,9 @@ impl ChatScene {
             }
         }
         if self.social.open {
+            if let Some(words) = self.social.writes().and_then(|w| w.sentence()) {
+                tree.live(Line::Typing, words, Live::Polite);
+            }
             self.live_uploads(tree);
         }
         if let Some((_, words)) = self.old_server_words() {

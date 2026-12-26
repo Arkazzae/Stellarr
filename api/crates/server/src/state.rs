@@ -42,12 +42,14 @@ struct Inner {
     event_alarm: crate::background::Alarm,
     bot_revisions_alarm: crate::background::Alarm,
     bot_interactions_alarm: crate::background::Alarm,
+    bot_typing_alarm: crate::background::Alarm,
     pin_attempts: AttemptLimiter,
     webhook_posts: WindowLimiter<Id>,
     webhook_lookups: WindowLimiter<String>,
     bot_gateway: crate::bots::gateway::Gateway,
     bot_invocations: WindowLimiter<Id>,
     bot_messages: WindowLimiter<Id>,
+    bot_reads: crate::bots::reading::Reads,
     sealer: Sealer,
     key_backup_sealer: Sealer,
     single_sign_on: SingleSignOn,
@@ -94,6 +96,7 @@ impl AppState {
                     settings.bot_dispatch.message_rate,
                     settings.bot_dispatch.message_window,
                 ),
+                bot_reads: crate::bots::reading::Reads::new(&settings.bot_dispatch),
                 settings,
                 database,
                 events,
@@ -119,6 +122,7 @@ impl AppState {
                 event_alarm: Default::default(),
                 bot_revisions_alarm: Default::default(),
                 bot_interactions_alarm: Default::default(),
+                bot_typing_alarm: Default::default(),
             }),
         }
     }
@@ -202,6 +206,12 @@ impl AppState {
         &self.inner.webhook_lookups
     }
 
+    /// Rung when a message has called a bot, so that its channel sees at once
+    /// that the bot is writing; see [`crate::bots::typing`].
+    pub fn bot_typing_alarm(&self) -> &crate::background::Alarm {
+        &self.inner.bot_typing_alarm
+    }
+
     /// The connections of the bots' workers and the limit on their failed
     /// authentications; see [`crate::bots::gateway`].
     pub fn bot_gateway(&self) -> &crate::bots::gateway::Gateway {
@@ -211,6 +221,12 @@ impl AppState {
     /// How many commands each member has invoked lately, by member.
     pub fn bot_invocations(&self) -> &WindowLimiter<Id> {
         &self.inner.bot_invocations
+    }
+
+    /// What the bots that have something to answer were handed to read; see
+    /// [`crate::bots::reading`].
+    pub fn bot_reads(&self) -> &crate::bots::reading::Reads {
+        &self.inner.bot_reads
     }
 
     /// How many messages each bot installation has sent on its own lately.

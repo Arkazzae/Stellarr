@@ -353,6 +353,7 @@ mod tests {
                 }),
                 last_message: None,
                 held: false,
+                program: None,
             }],
             ..Default::default()
         }));
@@ -397,6 +398,7 @@ mod tests {
             encryption: Some(open),
             last_message: None,
             held: false,
+            program: None,
         });
         let page = crate::social::tests::page(false);
         scene.social_result(View::Conversation(list, "other".into(), page));

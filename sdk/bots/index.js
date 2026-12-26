@@ -1,13 +1,17 @@
 // @stellarr/sdk/bots: the server-side end of sdk/BOT-CONTRACT.md, sections 5 and 6.
-import { checkBotManifest } from "../dev/bot-manifest.js";
+import { checkBotManifest, directPermission, mentionPermission } from "../dev/bot-manifest.js";
 import { gatewayAddress, subprotocol } from "./address.js";
 import { diagnose } from "./diagnose.js";
 import { Outbox, sendFeature } from "./outbox.js";
-import { messageUnits, trimmed } from "./text.js";
+import { conversationFeature, Reader, ReadError } from "./reading.js";
+import { answerUnits, messageUnits, trimmed } from "./text.js";
 import { createDialer } from "./transport.js";
+import { voiceFeature, voicePath, voiceProtocol, Voices } from "./voice.js";
 
 export { SendError } from "./outbox.js";
+export { ReadError } from "./reading.js";
 export { escapeText, splitText } from "./text.js";
+export { VoiceError } from "./voice.js";
 
 const defaultFrameBytes = 32 * 1024;
 const defaultPingIntervalMs = 20000;
@@ -52,12 +56,14 @@ function logging(hook) {
 const describe = error => (error instanceof Error ? error.stack ?? error.message : String(error));
 
 class Worker {
-  constructor({ address, token, commands, manifests, dialer, log, timing, ca, onDestinations, onState }) {
+  constructor({ address, token, commands, onCall, manifests, dialer, log, timing, ca, onDestinations, onState }) {
     this.address = address;
     this.token = token;
     this.commands = commands;
+    this.onCall = onCall;
     this.versions = manifests ? new Set(manifests.map(manifest => manifest.version)) : null;
     this.posts = manifests?.some(manifest => manifest.permissions.includes(sendFeature)) ?? false;
+    this.plays = manifests?.some(manifest => manifest.permissions.includes(voiceFeature)) ?? false;
     this.dialer = dialer;
     this.log = log;
     this.timing = timing;
@@ -77,9 +83,15 @@ class Worker {
       changed: () => this.tell(),
       receiptMs: timing.receiptMs
     });
+    this.voices = new Voices({
+      send: frame => (this.link?.ready ? this.send(this.link, frame, [voiceFeature]) : false),
+      dial: ticket => dialer.open(new URL(voicePath, address.url), { Authorization: `Bearer ${ticket}` }, [voiceProtocol]),
+      log, timing
+    });
     // interactionId -> { deadline, frame: JSON text of the answer once computed, retry: timer,
     // lapsed: set when prune() removed the entry before any answer was computed,
-    // sent: set once the answer's text has been written to a socket }
+    // sent: set once the answer's text has been written to a socket,
+    // ended: the AbortController of the handler's signal, over: the timer that aborts it }
     this.interactions = new Map();
     this.closed = new Promise(resolve => { this.finishClosed = resolve; });
     this.opened = new Promise(resolve => { this.finishOpened = resolve; });
@@ -218,9 +230,14 @@ class Worker {
     this.stopped = true;
     this.become("closed");
     clearTimeout(this.timer);
+    this.voices.stop();
     const ws = this.link?.ws;
     if (this.link) this.end(this.link);
-    for (const entry of this.interactions.values()) clearTimeout(entry.retry);
+    for (const entry of this.interactions.values()) {
+      clearTimeout(entry.retry);
+      clearTimeout(entry.over);
+      if (entry.frame === null) entry.ended.abort(new ReadError("closed"));
+    }
     this.interactions.clear();
     this.outbox.stop();
     if (why) (failed ? this.log.error : this.log.info)(why);
@@ -249,7 +266,8 @@ class Worker {
         this.revisions(frame);
         break;
       case "ping": this.send(link, { type: "pong" }); break;
-      case "command.invoke": this.invoke(link, frame).catch(error => this.log.error("could not handle an invocation:", describe(error))); break;
+      case "command.invoke":
+      case "message.invoke": this.invoke(frame).catch(error => this.log.error("could not handle an invocation:", describe(error))); break;
       case "interaction.result": this.interactions.delete(frame.interactionId); break;
       case "interaction.error": this.refused(frame); break;
       case "message.result":
@@ -257,6 +275,11 @@ class Worker {
       case "destinations.changed":
         if (link.features.has(sendFeature) && this.outbox.listed(frame)) this.finishOpened();
         break;
+      case "voice.joined":
+      case "voice.error":
+      case "voice.ticket":
+      case "voice.state":
+      case "voice.left": this.voices.receive(frame); break;
       default: break; // a frame type this version does not know: ignored, as section 5 says
     }
   }
@@ -280,7 +303,12 @@ class Worker {
     const sends = link.features.has(sendFeature);
     if (this.posts && !sends)
       this.log.warn("this instance is older than messages a bot sends on its own: bot.send() is refused with \"unsupported\" until it is updated.");
+    if (this.onCall && !link.features.has(conversationFeature))
+      this.log.warn("this instance is older than bots people can talk to: a message calls nobody there until it is updated.");
+    if (this.plays && !link.features.has(voiceFeature))
+      this.log.warn("this instance is older than bots that play in voice channels: joinVoice() is refused with \"unsupported\" until it is updated.");
     this.outbox.up(sends);
+    if (link.features.has(voiceFeature)) this.voices.up();
     // Where the bot may post follows at once, and the worker counts as connected when it knows.
     if (!sends) this.finishOpened();
     // A reply computed before the connection dropped goes out again, with the same text.
@@ -331,6 +359,9 @@ class Worker {
     this.log.warn(`the instance refused the answer to interaction ${frame.interactionId}: ${frame.code}.`);
     clearTimeout(entry.retry);
     this.interactions.delete(frame.interactionId);
+    // The interaction still waits for an answer the instance can take. The caller should not wait with it.
+    if (frame.code === "invalid_reply" && entry.call && this.link?.ready)
+      this.send(this.link, { type: "interaction.decline", interactionId: frame.interactionId });
   }
 
   prune(except) {
@@ -356,38 +387,65 @@ class Worker {
 
   // --- handlers ---------------------------------------------------------------------------
 
-  async invoke(link, frame) {
+  /** Runs the handler of a command, or `onCall` for a message that called the bot. */
+  async invoke(frame) {
+    const call = frame.type === "message.invoke";
     const id = frame.interactionId;
-    if (typeof id !== "string" || id === "" || typeof frame.name !== "string") {
-      this.log.warn("ignored a command.invoke without an interactionId and a name.");
+    if (typeof id !== "string" || id === "" || (!call && typeof frame.name !== "string")) {
+      this.log.warn(`ignored a ${frame.type} without an interactionId${call ? "" : " and a name"}.`);
       return;
     }
-    if (this.interactions.has(id)) return; // a command is handled once
+    if (this.interactions.has(id)) return; // an interaction is handled once
     const left = Number.isFinite(frame.ttlMs) ? frame.ttlMs : Date.parse(frame.expiresAt) - Date.now();
     const deadline = now() + (Number.isFinite(left) ? left : defaultPingIntervalMs - 5000);
-    const entry = { deadline, frame: null, retry: null, lapsed: false, sent: false };
+    const entry = { deadline, call, frame: null, retry: null, lapsed: false, sent: false, ended: new AbortController(), over: null };
     this.interactions.set(id, entry);
 
-    const handler = Object.hasOwn(this.commands, frame.name) ? this.commands[frame.name] : undefined;
+    const name = call ? "onCall" : frame.name;
+    const handler = call ? this.onCall : Object.hasOwn(this.commands, name) ? this.commands[name] : undefined;
     if (typeof handler !== "function") {
-      this.log.error(`no handler for the command "${frame.name}" (interaction ${id}); declined.`);
+      this.log.error(call
+        ? `a message called the bot, and there is no \`onCall\` (interaction ${id}); declined.`
+        : `no handler for the command "${name}" (interaction ${id}); declined.`);
       this.answer(id, entry, { type: "interaction.decline", interactionId: id });
       return;
     }
-    const { type, ...context } = frame;
+    entry.over = setTimeout(() => entry.ended.abort(new ReadError("interaction_ended")), deadline - now());
     let outcome;
-    try { outcome = await handler(context); }
+    try { outcome = await handler(this.contextOf(frame, entry)); }
     catch (error) {
       const late = entry.lapsed || now() >= entry.deadline; // answer() then logs that nothing was sent
-      this.log.error(`the handler of "${frame.name}" threw (interaction ${id})${late ? "" : "; declined"}:`, describe(error));
+      this.log.error(`the handler of "${name}" threw (interaction ${id})${late ? "" : "; declined"}:`, describe(error));
       this.answer(id, entry, { type: "interaction.decline", interactionId: id });
       return;
-    }
-    this.answer(id, entry, this.frameFor(id, frame.name, outcome));
+    } finally { clearTimeout(entry.over); }
+    this.answer(id, entry, this.frameFor(id, name, outcome, call ? answerUnits : messageUnits));
+  }
+
+  /** What a handler is given: the fields of the frame, and what it can read while it answers. */
+  contextOf({ type, ...fields }, entry) {
+    const reader = new Reader({
+      origin: this.address.origin, token: this.token, id: fields.interactionId, messageId: fields.messageId, ended: entry.ended,
+      request: (url, options) => this.dialer.request(url, options),
+      supported: () => this.features.includes(conversationFeature),
+      left: () => entry.deadline - now()
+    });
+    const context = {
+      ...fields,
+      signal: entry.ended.signal,
+      history: options => reader.history(options),
+      attachment: (file, options) => reader.attachment(file, options),
+      joinVoice: () => this.voices.join(fields, this.features.includes(voiceFeature))
+    };
+    if (entry.call) Object.defineProperties(context, {
+      message: { enumerable: true, get: () => reader.message },
+      repliedTo: { enumerable: true, get: () => reader.repliedTo }
+    });
+    return context;
   }
 
   /** The frame a handler's outcome becomes: only ones the instance accepts. */
-  frameFor(id, name, outcome) {
+  frameFor(id, name, outcome, units) {
     const bare = { type: "interaction.decline", interactionId: id };
     if (outcome instanceof Decline) {
       const reason = outcome.reason;
@@ -399,14 +457,14 @@ class Worker {
     }
     if (typeof outcome === "string") {
       const measured = trimmed(outcome).length;
-      if (measured >= 1 && measured <= messageUnits) {
+      if (measured >= 1 && measured <= units) {
         // Half of a character that was cut in two would make the whole frame unreadable to the instance.
         const reply = { type: "interaction.reply", interactionId: id, text: outcome.toWellFormed() };
         if (Buffer.byteLength(JSON.stringify(reply)) <= this.info.maxFrameBytes) return reply;
         this.log.error(`the reply of "${name}" does not fit the instance's frame limit of ${this.info.maxFrameBytes} bytes; declined.`);
         return bare;
       }
-      this.log.error(`the reply of "${name}" must be 1 to ${messageUnits} UTF-16 units after white space is trimmed from both ends, and not blank (it was ${measured}); declined.`);
+      this.log.error(`the reply of "${name}" must be 1 to ${units} UTF-16 units after white space is trimmed from both ends, and not blank (it was ${measured}); declined.`);
       return bare;
     }
     this.log.warn(`the handler of "${name}" returned ${outcome === undefined || outcome === null ? "nothing" : typeof outcome}, not text or decline(); declined.`);
@@ -457,6 +515,8 @@ const timingOf = internal => ({
   closeWaitMs: 1000,
   receiptMs: 15000,
   explainEveryMs: 60000,
+  voiceAnswerMs: 10000,
+  voiceSilenceMs: 5000,
   baseMs: 500,
   maxMs: 30000,
   random: Math.random,
@@ -472,7 +532,7 @@ const timingOf = internal => ({
  */
 export async function connectBot(options) {
   if (options === null || typeof options !== "object") throw new Error("connectBot: options are required.");
-  const { instance, token, commands = {}, allowPlaintext, ca, logger, signal, onDestinations, onState, stopOnSignals = false } = options;
+  const { instance, token, commands = {}, allowPlaintext, ca, logger, signal, onCall, onDestinations, onState, stopOnSignals = false } = options;
   const address = gatewayAddress(instance, { allowPlaintext });
   if (typeof token !== "string" || token === "")
     throw new Error("connectBot: `token` is missing. It is the credential Cockpit showed once for this bot; is the variable you keep it in set?");
@@ -481,7 +541,7 @@ export async function connectBot(options) {
   if (commands === null || typeof commands !== "object" || Array.isArray(commands) ||
       Object.values(commands).some(handler => typeof handler !== "function"))
     throw new Error("connectBot: `commands` must map each command name to a handler function.");
-  for (const [name, callback] of Object.entries({ onDestinations, onState }))
+  for (const [name, callback] of Object.entries({ onCall, onDestinations, onState }))
     if (callback !== undefined && typeof callback !== "function") throw new Error(`connectBot: \`${name}\` must be a function.`);
   const manifests = manifestsOf(options.manifests);
   if (manifests) {
@@ -489,10 +549,12 @@ export async function connectBot(options) {
       .filter(name => !Object.hasOwn(commands, name));
     if (missing.length)
       throw new Error(`connectBot: no handler for the declared command${missing.length > 1 ? "s" : ""} ${missing.map(name => `"${name}"`).join(", ")}.`);
+    const called = [mentionPermission, directPermission].find(name => manifests.some(manifest => manifest.permissions.includes(name)));
+    if (!onCall && called) throw new Error(`connectBot: the manifest asks for "${called}", and there is no \`onCall\` to answer with.`);
   }
   if (signal?.aborted) throw signal.reason;
   const dialer = createDialer({ protocols: [subprotocol], ca });
-  const worker = new Worker({ address, token, commands, manifests, dialer, log: logging(logger), timing: timingOf(options.internals), ca, onDestinations, onState });
+  const worker = new Worker({ address, token, commands, onCall, manifests, dialer, log: logging(logger), timing: timingOf(options.internals), ca, onDestinations, onState });
   const settled = new Promise((resolve, reject) => {
     worker.opened.then(resolve);
     // Without this a worker that cannot reach the instance would wait, retrying, with no way to give up.

@@ -22,6 +22,9 @@ export interface PersonVM {
   sharing?: boolean;
   /** Someone on a voice channel has their camera on, as the server lists them. */
   camera?: boolean;
+  bot?: boolean;
+  playing?: boolean;
+  nowPlaying?: string | null;
   /** Overrides the id-derived colour when the server supplies one. */
   color?: string;
   /** In an encrypted call: their sound or picture arrives but does not decrypt. */
@@ -147,6 +150,8 @@ export interface VoiceChannelActivityVM {
 export interface DmConversationVM {
   id: string;
   peer: PersonVM;
+  /** The conversation is with a bot: its label takes the place of a presence. */
+  bot?: boolean;
   /**
    * The second line, already composed ("Ada: uploaded", "You: will let you know", or the
    * invitation to start), so the rail never rebuilds a sentence from parts and
@@ -174,6 +179,8 @@ export interface FriendVM {
   since?: string;
   /** What they say about themselves, trimmed; absent when they say nothing. */
   customStatus?: string;
+  /** A blocked bot. It has no handle, and its name opens its own card. */
+  bot?: boolean;
 }
 
 /** A reachable friend and the activity visible to the signed-in user. */

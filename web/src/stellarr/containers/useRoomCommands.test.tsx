@@ -2,17 +2,21 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CommandInput } from "@/components/room/composer/commandRegistry";
-import { BotCommandRefusedError } from "@/ports";
-import { ACCEPTED, botCommand, fakeBotCommands, fakeConnection, finished } from "@/test/botCommands";
+import { BotCommandRefusedError, type ChannelCommands, type Ports } from "@/ports";
+import { ACCEPTED, botCommand, callableBot, fakeBotCommands, fakeConnection, finished } from "@/test/botCommands";
 
 import { useRoomCommands } from "./useRoomCommands";
 
-const mocks = vi.hoisted(() => ({ ports: null as unknown, server: { id: "s1" } }));
+const mocks = vi.hoisted(() => ({ ports: null as unknown, channel: null as unknown }));
 
-vi.mock("@/state/hooks", () => ({
-  usePorts: () => mocks.ports,
-  useDirectory: () => ({ server: mocks.server }),
-}));
+vi.mock("@/state/hooks", async () => {
+  const { useBotCalls } = await import("@/state/botCommands/useBotCalls");
+  return {
+    usePorts: () => mocks.ports,
+    useBotCalls: () => useBotCalls((mocks.ports as Pick<Ports, "botCommands">).botCommands),
+    useChannelCommands: () => mocks.channel,
+  };
+});
 
 const DICE = botCommand({
   options: [
@@ -28,7 +32,7 @@ const typing = (values: Record<string, string>): CommandInput => ({
 });
 
 function setup(channelId: string | null = "c1") {
-  const hub = fakeBotCommands([DICE]);
+  const hub = fakeBotCommands();
   const link = fakeConnection();
   mocks.ports = { botCommands: hub.port, connection: link.connection };
   const view = renderHook(() => useRoomCommands(channelId));
@@ -36,14 +40,12 @@ function setup(channelId: string | null = "c1") {
 }
 
 beforeEach(() => {
-  mocks.server = { id: "s1" };
+  mocks.channel = { commands: [DICE], bots: [callableBot()] } satisfies ChannelCommands;
 });
 
 describe("giving a bot's command from the open channel", () => {
   it("sends the installation, the name and the typed arguments with a request id, and starts a pending line", async () => {
     const { hub, result } = setup();
-    await waitFor(() => expect(result.current.bots).toEqual([DICE]));
-
     await act(async () => result.current.invoke(DICE, typing({ dice: " 2d6 ", times: "3", loud: "true" })));
 
     expect(hub.port.invoke).toHaveBeenCalledExactlyOnceWith("c1", {
@@ -135,5 +137,50 @@ describe("giving a bot's command from the open channel", () => {
       refusal: { reason: "gone" },
     });
     expect(hub.port.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("a message that called a bot", () => {
+  /** An end of the reader's own message `m1`, which named Helium. */
+  const ended = (outcome: "answered" | "declined" | "timeout" | "invalid" | "unavailable", reason: string | null = null) =>
+    finished({
+      interactionId: "q20",
+      outcome,
+      reason,
+      messageId: outcome === "answered" ? "m2" : null,
+      kind: "mention",
+      sourceMessageId: "m1",
+      bot: callableBot(),
+    });
+
+  it("leaves a notice for every end that is not an answer, and no line of a command", () => {
+    for (const outcome of ["declined", "timeout", "invalid", "unavailable"] as const) {
+      const { hub, result, unmount } = setup();
+
+      act(() => hub.end(ended(outcome, "No questions today")));
+
+      expect(result.current.calls).toEqual([
+        { id: "q20", placeId: "c1", messageId: "m1", bot: "Helium", outcome, reason: "No questions today" },
+      ]);
+      expect(result.current.invocations).toEqual([]);
+      unmount();
+    }
+  });
+
+  it("leaves nothing for an answer, which is a message in the channel", () => {
+    const { hub, result } = setup();
+
+    act(() => hub.end(ended("answered")));
+
+    expect(result.current.calls).toEqual([]);
+  });
+
+  it("loses its notice when the reader takes it away", () => {
+    const { hub, result } = setup();
+    act(() => hub.end(ended("unavailable")));
+
+    act(() => result.current.dismiss("q20"));
+
+    expect(result.current.calls).toEqual([]);
   });
 });

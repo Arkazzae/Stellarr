@@ -67,6 +67,7 @@ Run `node smoke.mjs udp tcp` against a freshly built SFU to verify direct media 
 | `r` | Clean-link baseline: measures time-to-first-decoded-frame for five sequential late joiners subscribing to an active `1.5 Mbit/s` video stream, and measures audio packet transit time through `stellarr-media` via UDP relay timestamps |
 | `s` | A withdrawn camera's m-line carries another participant's camera: the receiver decodes the new publisher's color on it under a new SSRC, the directory names the new publisher and stream, Chromium reports the same track again in the new `msid` stream, and no m-line is added |
 | `t` | The same with audio: a withdrawn microphone's m-line carries a newcomer's tone |
+| `u` | A bot's sound, played into the room without a session: somebody already there and a late joiner decode its tone on an ordinary section, next to the voices; packets of silence keep coming while it is muted or plays nothing; its section is freed when it goes |
 
 ### Shared upload with 15 cameras
 

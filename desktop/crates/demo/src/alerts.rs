@@ -118,6 +118,21 @@ pub fn mention_elsewhere() -> Words {
         ),
     )
 }
+/// A bot answered the reader's message, on any server.
+pub fn answered() -> Words {
+    push(
+        tr!(
+            "Bot Ci odpowiedział",
+            "A bot answered you",
+            "Ein Bot hat Ihnen geantwortet"
+        ),
+        tr!(
+            "Bot odpowiedział na Twoją wiadomość na kanale. Otwórz Stellarr, aby to przeczytać.",
+            "A bot answered your message in a channel. Open Stellarr to read it.",
+            "Ein Bot hat auf Ihre Nachricht in einem Kanal geantwortet. Öffnen Sie Stellarr, um die Antwort zu lesen."
+        ),
+    )
+}
 /// Something about an event the reader signed up for.
 pub fn event(what: Happening) -> Words {
     push(

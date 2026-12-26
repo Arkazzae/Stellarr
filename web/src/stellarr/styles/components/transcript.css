@@ -207,6 +207,9 @@
     box-decoration-break:clone;-webkit-box-decoration-break:clone;
   }
   .msg-mention.self{background:var(--accent);color:var(--on-accent)}
+  /* A bot's name leads to its card. */
+  .msg-mention.opens{cursor:pointer}
+  .msg-mention.opens:hover{text-decoration:underline}
   /* Hidden text keeps its shape so the reader can see how much is hidden. */
   .msg-spoiler{
     border-radius:4px;padding:0 2px;background:var(--text-faint);cursor:pointer;
@@ -868,6 +871,7 @@
   /* The neutral face is the avatar's own `system` state now, so the fill no
      longer has to shout an `!important` over an inline style. */
   .msg-head .sys-name{color:var(--text-faint);font-weight:550}
-  .msg-head .msg-tag{align-self:center;font-size:11px;font-weight:600;color:var(--text-faint);padding:1px 6px;border-radius:5px;background:var(--surface-overlay)}
+  .msg-head .msg-tag,
+  .bot-tag{flex:none;align-self:center;font-size:11px;font-weight:600;color:var(--text-faint);padding:1px 6px;border-radius:5px;background:var(--surface-overlay)}
 
 }

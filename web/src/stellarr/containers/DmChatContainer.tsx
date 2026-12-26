@@ -7,6 +7,7 @@ import { useEmoji, useFriends, useProfile, useSession } from "@/state/hooks";
 
 import { toPerson } from "./toPerson";
 import { useAttachmentViewer } from "./useAttachmentViewer";
+import { useBotConversation } from "./useBotConversation";
 import { useChatTranslation } from "./useChatTranslation";
 import { useDmEncryptionView } from "./useDmEncryption";
 import { ScheduledDialogContainer } from "./ScheduledDialogContainer";
@@ -26,14 +27,17 @@ export function DmChatContainer() {
   // A conversation carries the same pictures, clips and recordings as a text
   // channel, so it opens them in the same viewer.
   const viewer = useAttachmentViewer(friends.openAttachment);
-  // Lines about encryption, sealed history and a composer that says why it is off.
-  const encryptionView = useDmEncryptionView(friends.active);
-
   const conversation = friends.active;
+  const botView = useBotConversation(conversation, friends.sections);
+  // Lines about encryption, sealed history and a composer that says why it is
+  // off. A bot's conversation is never encrypted, so it is not asked about.
+  const encryptionView = useDmEncryptionView(botView === null ? conversation : null);
+
   // The server takes only what is sealed for the key in use now, so an
-  // encrypted conversation cannot hold a message for later.
+  // encrypted conversation cannot hold a message for later. A bot's cannot
+  // either: a message sent by the clock calls nobody.
   const place =
-    conversation === null || conversation.encryption?.state === "on"
+    conversation === null || conversation.bot !== undefined || conversation.encryption?.state === "on"
       ? null
       : { kind: "conversation" as const, conversationId: conversation.id };
   const zone = useReaderZone();
@@ -78,6 +82,7 @@ export function DmChatContainer() {
               },
             })}
         {...encryptionView}
+        {...botView}
       />
       {listOpen && place !== null ? (
         <ScheduledDialogContainer place={place} now={listNow} zone={zone} onClose={() => setListOpen(false)} />

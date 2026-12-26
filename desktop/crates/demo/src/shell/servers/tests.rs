@@ -180,6 +180,7 @@ fn conversations_badge_sums_unread_messages() {
             encryption: None,
             last_message: None,
             held: false,
+            program: None,
         });
     }
     assert_eq!(s.direct_unread(), 7);

@@ -110,8 +110,12 @@ Authenticated with `Authorization: Bearer <media-control-secret>` on all routes 
 | `DELETE /v1/sessions/{id}` | `204` (idempotent) |
 | `POST /v1/activity-sessions` | Opens a camera session in a dedicated activity room. Reopening replaces the same account’s session in that activity. The account’s voice session continues independently. |
 | `POST /v1/sessions/{id}/{offer,answer,candidate,subscriptions}` | `204` (`404 unknown-session`, `409 stale-negotiation`, `422 invalid-*` / `limit-exceeded`, `413 payload-too-large`) |
+| `POST /v1/sources` | `{ roomId, userId, streamId }` → `201 { sourceId, epoch }`: sound that is played into a room without a session ([below](#played-sound)). It ends when its `audio` connection was not opened within `10 s` |
+| `PATCH /v1/sources/{id}` | `{ roomId?, muted? }` → `204` (`404 unknown-source`): moves it to another room, mutes it |
+| `DELETE /v1/sources/{id}` | `204` (idempotent) |
+| `GET /v1/sources/{id}/audio` | `101` with `Upgrade: stellarr-source`: the one connection its packets come over. The source ends with it |
 | `GET /v1/events?epoch=…&after=…&waitMs=…` | Long-polls up to `256` `signal`/`closed` events (`4,096`-event ring buffer; returns `reset: true` on epoch change or overflow) |
-| `GET /v1/stats` | `candidates`, what a session created now advertises, then per-room/session `ingress`, `egress`, `dropped` (`datagrams`, `packets` turned away by the sending limits), GoogCC `downlink` (`estimateBps`, `forwardedBps`, `desiredBps`, `paddingBps`, `heldBack`, `holds`, `resumes`), `redundancy` (whether the voices it receives come with their RED frames), and `tracks`: each published track's `bitrateBps`, the `redundancyBps` its repeated RED frames add, and the `lossFraction` and `jitterMs` of its way in from the publisher (`null` before the first receiver report), which tells a sender's broken link from a receiver's; of a voice also `lossRuns`, the runs of its frames that never arrived since it began, of one, two, three and four or more (single losses are what Opus's correction and RED repair, longer runs are heard; lost padding and silence skipped by DTX count as none), and `latePackets` |
+| `GET /v1/stats` | `candidates`, what a session created now advertises, each room's `sources` (`bufferedMs`, `played`, `muted`, `paused`, `bitrateBps`, `redundancyBps`), then per-room/session `ingress`, `egress`, `dropped` (`datagrams`, `packets` turned away by the sending limits), GoogCC `downlink` (`estimateBps`, `forwardedBps`, `desiredBps`, `paddingBps`, `heldBack`, `holds`, `resumes`), `redundancy` (whether the voices it receives come with their RED frames), and `tracks`: each published track's `bitrateBps`, the `redundancyBps` its repeated RED frames add, and the `lossFraction` and `jitterMs` of its way in from the publisher (`null` before the first receiver report), which tells a sender's broken link from a receiver's; of a voice also `lossRuns`, the runs of its frames that never arrived since it began, of one, two, three and four or more (single losses are what Opus's correction and RED repair, longer runs are heard; lost padding and silence skipped by DTX count as none), and `latePackets` |
 
 ---
 
@@ -156,6 +160,19 @@ What it is worth, from the browser test (`red` in [media/smoke](../media/smoke/R
 | `12%` at random in runs of `2.5` on average | `4.5%` | `5.8%` |
 
 Opus's own in-band correction repairs single losses about as well once the receiver's reports have reached the encoder, which takes seconds; RED repairs them from the first packet and at full quality. Neither repairs a run of lost packets, which `lossRuns` shows.
+
+### Played sound
+
+A [bot](./admin/bots.md) that plays in a voice channel has no WebRTC connection. Its Opus packets come over the control API, and the media server publishes them as one more sound of the room: `tracks` names it with the bot's `userId`, it is forwarded through the path of a microphone without being decoded, on an ordinary section, and an existing client plays it without an update. It is an object of its own beside the sessions, and the forwarding looks for receivers among the sessions only, so **nothing of the room can be sent to it**.
+
+- **The connection.** After `101` the caller writes packets, each after its length in two bytes, big-endian (`1` to `1,275`), and four commands in place of a length: `ff01` end, `ff02` flush, `ff03` pause, `ff04` resume. The media server writes 16 bytes at a time: how many packets and ends are gone, and how many of these were ends, as two 64-bit numbers. It does so once a second, when less than `2 s` are left, when an end is reached and after a flush.
+- **The clock** is the one of the event loop that sends every other packet. A source holds up to `500` packets (`10 s`) and lets one go every `20 ms`, at a multiple of `20 ms` after its first. Sound that starts from nothing waits for `10` packets or `200 ms`. When the process was held up for more than `200 ms`, the sound goes on later instead of in a burst.
+- **Silence.** Five packets of silence follow the last of a sound, and one follows every `400 ms` while there is nothing to play, while it is paused and while it is muted. A client takes a participant who is not muted and of whom nothing arrives for `3 s` for one whose sound was lost.
+- **Muted**, a source plays on, and the receivers get the silence.
+- **RED.** To a receiver that negotiated it, each packet repeats the one before, as a browser's do, when both fit into `1,200` bytes. The [rules for giving a receiver the repetition](#downlink-adaptation) are those of a voice.
+- **Cost**, measured on 2026-12-25 in the release build over real UDP sockets, as a share of one core: `0.3%` with one receiver and `2.0%` with 20, at 128 kbit/s and at 256 kbit/s, next to `2.1%` for a member who speaks to 20. The packets left `20 ms` apart, with a 99th percentile of `20.8 ms` for one receiver and `21.2 ms` for 20, and none was lost.
+
+The API reads what a bot sends over `/hubs/bots/voice`, checks every packet and passes it on (`voice/players/`). It holds no sound of its own beyond one message: what the media server has no room for is not read from the bot.
 
 ### Resource limits and current boundaries
 

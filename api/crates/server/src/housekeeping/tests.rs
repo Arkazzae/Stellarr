@@ -1378,6 +1378,30 @@ async fn a_webhook_author_row_that_no_webhook_names_and_no_message_has_goes_and_
         .unwrap();
     assert_eq!(described, 0, "the row that says what it was goes with it");
 
+    // A conversation that a member has with a bot keeps it as a message does.
+    let away = crate::integrations::create_author(
+        &connection,
+        crate::integrations::Kind::Bot,
+        server,
+        Id::random(),
+        "Helium",
+    )
+    .unwrap();
+    let (a, b) = crate::social::pair(away, person);
+    connection
+        .execute(
+            "INSERT INTO \"DirectConversations\" (\"Id\", \"UserAId\", \"UserBId\", \"CreatedAt\", \"EncryptionState\") VALUES (?1, ?2, ?3, ?4, 'Off')",
+            params![Id::random(), a, b, now()],
+        )
+        .unwrap();
+    place.run().await;
+    assert_eq!(users_left(&connection, &[away]), vec![away]);
+    connection
+        .execute("DELETE FROM \"DirectConversations\"", [])
+        .unwrap();
+    place.run().await;
+    assert!(users_left(&connection, &[away]).is_empty());
+
     // The messages go (a deleted channel does it), the row goes at the next run.
     connection
         .execute("DELETE FROM \"Messages\" WHERE \"Id\" = ?1", [message])

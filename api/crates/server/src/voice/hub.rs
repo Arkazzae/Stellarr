@@ -372,10 +372,14 @@ fn recipients(cx: &Context, signal: &VoiceSignal, room: Id) -> Result<Vec<String
             .filter(|connection| connection != cx.connection_id())
             .collect());
     };
-    let peers = Id::parse(to)
-        .map(|peer| presence.voice_connections_of(peer, room))
-        .unwrap_or_default();
-    if peers.is_empty() {
+    let Some(peer) = Id::parse(to) else {
+        return Err(visible("Voice signal target is not in this channel."));
+    };
+    let peers = presence.voice_connections_of(peer, room);
+    // A bot that plays there is told nothing of anybody. A client that does not
+    // know it for one greets it like a person, and has done nothing wrong.
+    let to_bot = || cx.state().voice().players().is_at(room, peer);
+    if peers.is_empty() && !to_bot() {
         Err(visible("Voice signal target is not in this channel."))
     } else {
         Ok(peers)

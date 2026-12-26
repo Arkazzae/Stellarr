@@ -41,6 +41,23 @@ impl Typing {
         self.people.clear();
         self.pending = None
     }
+    pub(super) fn leave(&mut self, id: &str) {
+        self.people.retain(|p| p.id != id)
+    }
+    /// Somebody writes until then. True when the line says something new.
+    pub(super) fn hear(&mut self, id: String, name: String, until: u64) -> bool {
+        if let Some(person) = self.people.iter_mut().find(|p| p.id == id) {
+            person.until = person.until.max(until);
+            let changed = person.name != name;
+            person.name = name;
+            return changed;
+        }
+        if self.people.len() >= 64 {
+            return false;
+        }
+        self.people.push(Typist { id, name, until });
+        true
+    }
     /// The web's `typing.one` and `typing.many`: "Ada", "Ada i Bo" or
     /// "Ada, Bo i Cy" with the verb in number.
     pub(super) fn sentence(&self) -> Option<String> {
@@ -81,51 +98,46 @@ impl ChatScene {
         if index != self.active || self.no_text() || id == self.shell.me_id {
             return false;
         }
-        let people = &mut self.typing.people;
-        if let Some(person) = people.iter_mut().find(|p| p.id == id) {
-            person.until = person.until.max(until);
-            let changed = person.name != name;
-            person.name = name;
-            return changed;
-        }
-        if people.len() >= 64 {
-            return false;
-        }
-        people.push(Typist { id, name, until });
-        if people.len() == 1 {
+        let first = self.typing.people.is_empty();
+        let changed = self.typing.hear(id, name, until);
+        if first && changed {
             self.relayout()
         }
-        true
+        changed
     }
     pub fn clear_typing(&mut self) {
+        self.social.writes.typing.clear();
         if !self.typing.people.is_empty() {
             self.typing.clear();
             self.relayout()
         }
     }
     pub fn remove_typist(&mut self, id: &str) {
-        let people = &mut self.typing.people;
-        if !people.is_empty() {
-            people.retain(|p| p.id != id);
-            if people.is_empty() {
-                self.relayout()
-            }
-        }
+        self.keep_typists(|p| p.id != id)
     }
     pub(super) fn expire_typing(&mut self, now: u64) {
+        self.keep_typists(|p| p.until > now)
+    }
+    /// Those who still write, in the channel and in the conversation. The
+    /// line goes with the last of them.
+    fn keep_typists(&mut self, still: impl Fn(&Typist) -> bool) {
+        self.social.writes.typing.people.retain(&still);
         let people = &mut self.typing.people;
         if !people.is_empty() {
-            people.retain(|p| p.until > now);
+            people.retain(&still);
             if people.is_empty() {
                 self.relayout()
             }
         }
     }
     pub(super) fn draw_typing(&self, s: &mut Surface) {
-        let Some(sentence) = self.typing.sentence() else {
+        self.paint_typing(s, &self.typing, self.geometry.viewport);
+    }
+    /// The line of `typing` right under `v`.
+    pub(super) fn paint_typing(&self, s: &mut Surface, typing: &Typing, v: Rect) {
+        let Some(sentence) = typing.sentence() else {
             return;
         };
-        let v = self.geometry.viewport;
         let row = Rect::new(v.x, v.y + v.height as i32, v.width, HEIGHT);
         let pad = if self.geometry.w < 768 { 18 } else { 22 };
         let left = row.x + pad;

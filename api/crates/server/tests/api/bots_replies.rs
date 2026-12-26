@@ -439,13 +439,27 @@ fn message_of(answer: &Value) -> String {
     answer["messageId"].as_str().unwrap_or_else(|| panic!("no messageId: {answer}")).to_string()
 }
 
+/// What the instance says of a command's end, without the fields that are the
+/// same of each: that it was a command, of which installation and bot.
+fn of_a_command(mut body: Value) -> Value {
+    let fields = body.as_object_mut().expect("an object");
+    assert_eq!(fields.remove("kind"), Some(json!("command")));
+    assert_eq!(fields.remove("sourceMessageId"), Some(Value::Null));
+    assert_eq!(fields.remove("conversationId"), Some(Value::Null));
+    assert!(fields.remove("installationId").is_some_and(|installation| installation.is_string()));
+    // Null once the installation is gone.
+    let bot = fields.remove("bot").expect("the bot is named");
+    assert!(bot.is_null() || bot["slug"].is_string() && bot["name"].is_string() && bot["authorId"].is_string(), "{bot}");
+    body
+}
+
 /// The `CommandFinished` events among what a connection is told within `wait`.
 async fn finished(hub: &mut HubClient, wait: u64) -> Vec<Value> {
     hub.quiet_for(Duration::from_millis(wait))
         .await
         .into_iter()
         .filter(|record| record["name"] == "CommandFinished")
-        .map(|record| record["data"].clone())
+        .map(|record| of_a_command(record["data"].clone()))
         .collect()
 }
 

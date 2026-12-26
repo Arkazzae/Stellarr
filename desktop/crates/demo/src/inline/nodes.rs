@@ -5,6 +5,7 @@
 use super::grammar::{Kind, Said, Span, name, read, space};
 use super::*;
 use std::collections::{HashMap, HashSet};
+use stellarr_client::chat_ops::admin::Callable;
 
 /// The members a name in a message can mean, by lower-cased username, and
 /// who the reader is.
@@ -40,6 +41,22 @@ impl People {
     }
 }
 
+/// The bots that answer the reader in the open channel.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Bots(pub Vec<Callable>);
+impl Bots {
+    /// The one a message calls by `word`, in any case.
+    fn named(&self, word: &str) -> Option<&Callable> {
+        let named = |bot: &&Callable| bot.mentions && bot.slug.eq_ignore_ascii_case(word);
+        // A name has two characters at least.
+        self.0.iter().find(named).filter(|bot| bot.slug.len() > 1)
+    }
+    /// The one that writes as `author`.
+    pub(crate) fn of(&self, author: &str) -> Option<&Callable> {
+        self.0.iter().find(|bot| bot.author_id == author)
+    }
+}
+
 /// Who a message calls on with an `@`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Group {
@@ -60,6 +77,7 @@ pub(crate) fn group(word: &str) -> Option<Group> {
 pub(super) struct Words<'a> {
     pub emoji: Option<&'a Catalog>,
     pub people: Option<&'a People>,
+    pub bots: Option<&'a Bots>,
     /// The groups the server stamped the message as calling on. The word
     /// alone calls nobody: anybody can type it.
     pub everyone: bool,
@@ -89,8 +107,10 @@ pub(super) enum Node {
         text: Said,
         /// You, or a group you are in.
         me: bool,
-        /// The member's name; a group has none.
+        /// The member's or the bot's name; a group has none.
         shown: Option<String>,
+        /// Whose messages the bot's are.
+        bot: Option<String>,
     },
     Emoji(Arc<Icon>, String),
 }
@@ -193,8 +213,9 @@ fn link(text: &str, at: usize) -> Option<(Range<usize>, Node)> {
     Some((r.start..r.start + href.len(), node))
 }
 
-/// The first call on a member or a stamped group from `at` on. Any other
-/// `@word` is ordinary text, as are `mail@example.org` and a longer name.
+/// The first call on a member, a stamped group or a bot from `at` on. Any
+/// other `@word` is ordinary text, as are `mail@example.org` and a longer
+/// name. A member has a name before a bot of the same id.
 fn mention(text: &str, at: usize, words: Words) -> Option<(Range<usize>, Node)> {
     for (i, _) in text[at..].match_indices('@') {
         let from = at + i;
@@ -203,15 +224,17 @@ fn mention(text: &str, at: usize, words: Words) -> Option<(Range<usize>, Node)> 
         if text[..from].ends_with(name) || !(2..=32).contains(&word.chars().count()) {
             continue;
         }
-        let node = |length: usize, me: bool, shown: Option<&str>| {
+        let call = |length: usize, me: bool, shown: Option<&str>, bot: Option<&str>| {
             let r = from..from + 1 + length;
             let node = Node::Mention {
                 text: text[r.clone()].into(),
                 me,
                 shown: shown.map(Into::into),
+                bot: bot.map(Into::into),
             };
             Some((r, node))
         };
+        let node = |length, me, shown| call(length, me, shown, None);
         if let Some(group) = group(word) {
             if words.calls(group) {
                 return node(word.len(), true, None);
@@ -223,11 +246,20 @@ fn mention(text: &str, at: usize, words: Words) -> Option<(Range<usize>, Node)> 
         {
             return node(word.len(), person.id == people.me, Some(&person.shown));
         }
-        // A sentence often ends on a group's word, and a full stop is a
-        // character of names: `@wszyscy.` calls the group.
+        // A sentence often ends on a group's word or a bot's id, and a full
+        // stop is a character of names: `@wszyscy.` calls the group.
         let bare = word.trim_end_matches('.');
-        if bare.len() < word.len() && group(bare).is_some_and(|g| words.calls(g)) {
-            return node(bare.len(), true, None);
+        if let Some(group) = group(bare) {
+            if words.calls(group) {
+                return node(bare.len(), true, None);
+            }
+            continue;
+        }
+        let key = bare.to_lowercase();
+        let taken = words.people.is_some_and(|p| p.known.contains_key(&key));
+        let bots = words.bots.filter(|_| !taken);
+        if let Some(bot) = bots.and_then(|bots| bots.named(bare)) {
+            return call(bare.len(), false, Some(&bot.name), Some(&bot.author_id));
         }
     }
     None

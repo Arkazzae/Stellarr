@@ -26,9 +26,19 @@ pub const PROTOCOL: u64 = 1;
 /// The permission that delivers commands; a manifest that declares any asks
 /// for it, and one that asks for it declares some.
 pub const RESPOND: &str = "commands.respond";
+/// The permission to be called by a mention or a reply (`calls`).
+pub const MENTIONS: &str = "mentions.respond";
+/// The permission to read the channel's recent messages while answering
+/// (`reading`). It says something only of a bot that can be called.
+pub const HISTORY: &str = "history.read";
+/// The permission to answer members who write to the bot in private
+/// (`private`). It needs no channel.
+pub const DIRECT: &str = "direct.respond";
 /// What a manifest may ask for; `permissionNames` in `sdk/dev/bot-manifest.js`
-/// accepts the same. The second is for messages the bot sends on its own.
-pub const PERMISSIONS: [&str; 2] = [RESPOND, super::sends::PERMISSION];
+/// accepts the same. The second is for messages the bot sends on its own, the
+/// last for playing in the voice channel of a member who called it (`playing`).
+pub const PERMISSIONS: [&str; 6] =
+    [RESPOND, super::sends::PERMISSION, MENTIONS, HISTORY, DIRECT, super::playing::PERMISSION];
 /// At most this many commands.
 pub const MAX_COMMANDS: usize = 32;
 /// At most this many options to a command.
@@ -77,6 +87,12 @@ impl BotManifest {
     /// Whether the manifest asks for the permission.
     pub fn may(&self, permission: &str) -> bool {
         self.permissions.iter().any(|asked| asked == permission)
+    }
+
+    /// Whether members can call the bot in a channel, by a command or by a
+    /// mention: what the channels chosen for its commands are of use to.
+    pub fn callable(&self) -> bool {
+        self.may(RESPOND) || self.may(MENTIONS)
     }
 }
 
@@ -236,6 +252,18 @@ pub fn parse(bytes: &[u8]) -> Result<BotManifest, ManifestError> {
             "permissions",
             format!("must contain {RESPOND} when there are commands"),
         ));
+    }
+    // What may be read is read while answering, and a voice channel is joined
+    // when somebody in it calls, so a bot nobody can call has no use for
+    // either.
+    let asks = |name: &str| permissions.iter().any(|p| p == name);
+    for name in [HISTORY, super::playing::PERMISSION] {
+        if asks(name) && !asks(RESPOND) && !asks(MENTIONS) {
+            return Err(ManifestError::at(
+                "permissions",
+                format!("must contain {RESPOND} or {MENTIONS} beside {name}"),
+            ));
+        }
     }
     let mut commands = Vec::with_capacity(raw.commands.len());
     let mut command_names = HashSet::new();
@@ -413,11 +441,18 @@ mod tests {
         named(with(&|v| v["permissions"] = ["x"].into()), "permissions[0]: unsupported permission");
         named(
             with(&|v| v["permissions"] = Value::Array(vec![])),
-            "permissions: must list at least one of commands.respond, messages.send",
+            "permissions: must list at least one of commands.respond, messages.send, mentions.respond, history.read",
         );
         named(
             with(&|v| v["permissions"] = ["messages.send"].into()),
             "permissions: must contain commands.respond when there are commands",
+        );
+        named(
+            with(&|v| {
+                v["permissions"] = ["messages.send", "history.read"].into();
+                v["commands"] = Value::Array(vec![]);
+            }),
+            "permissions: must contain commands.respond or mentions.respond beside history.read",
         );
         named(with(&|v| v["commands"] = Value::Array(vec![])), "commands: between 1 and 32 commands, found 0");
         named(

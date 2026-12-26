@@ -52,6 +52,7 @@ async fn bootstrap(
                 messages: &messages,
                 presence: shared.presence(),
                 seats: shared.realtime().map(|realtime| realtime.presence()),
+                players: Some(shared.voice().players()),
             };
             read(db, &context, user, server)
         })

@@ -239,16 +239,18 @@ others=$(sed 's/=.*//' "$out/env" | grep -vxE 'STELLARR_[A-Z0-9_]+|PATH|HOME|PWD
   fail "it exports: $others"
 ! grep -q '__[A-Z_]*__' /etc/nginx/nginx.conf || fail "nginx config keeps a placeholder"
 expect_redirect ''
-# The bot gateway's plain-HTTP exception: the main server decides on
+# The plain-HTTP exception for a bot worker: the main server decides on
 # $stellarr_redirect, the activity server keeps $redirect_to_https.
 # shellcheck disable=SC2016 # nginx variables
 {
   expect_line /etc/nginx/nginx.conf '    geo $stellarr_private_peer {'
   expect_line /etc/nginx/nginx.conf '        172.16.0.0/12 1;'
   expect_line /etc/nginx/nginx.conf '        fc00::/7 1;'
-  expect_line /etc/nginx/nginx.conf '    map "$stellarr_private_peer:$stellarr_trusted_proxy:$request_uri" $stellarr_plain_bot_gateway {'
+  expect_line /etc/nginx/nginx.conf '    map "$stellarr_private_peer:$stellarr_trusted_proxy:$request_uri" $stellarr_plain_bot {'
   expect_line /etc/nginx/nginx.conf '        "1:0:/hubs/bots" 1;'
-  expect_line /etc/nginx/nginx.conf '    map "$redirect_to_https:$stellarr_plain_bot_gateway" $stellarr_redirect {'
+  expect_line /etc/nginx/nginx.conf '        "1:0:/hubs/bots/voice" 1;'
+  expect_line /etc/nginx/nginx.conf '        "~^1:0:/api/bot/interactions/[0-9A-Fa-f-]+/(?:messages|attachments/[0-9A-Fa-f-]+)(?:\?[0-9A-Za-z=&-]*)?$" 1;'
+  expect_line /etc/nginx/nginx.conf '    map "$redirect_to_https:$stellarr_plain_bot" $stellarr_redirect {'
   expect_line /etc/nginx/nginx.conf '        if ($stellarr_redirect) {'
   expect_no_line /etc/nginx/nginx.conf '        if ($redirect_to_https) {'
 }

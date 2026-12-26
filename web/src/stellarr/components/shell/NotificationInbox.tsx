@@ -9,6 +9,8 @@ import { useLanguage } from "@/state/hooks";
 
 /** The source of a row written by the server when someone mentions the reader. */
 const MENTION_PACKAGE_ID = "stellarr.mention";
+/** Its module when a bot answered the reader's message; the module's name is the bot's. */
+const ANSWER_MODULE_ID = "reply";
 /** An event's notices: the module says which, and the module's name is the event's. */
 const EVENT_PACKAGE_ID = "stellarr.events";
 const EVENT_NOTICES: Record<string, { title: MessageKey; body: MessageKey }> = {
@@ -101,7 +103,7 @@ function NotificationRow({
           }
         : undefined;
 
-  // Invitations and mentions are worded here, so that they follow the
+  // Invitations, mentions and answers are worded here, so that they follow the
   // reader's language; every other row arrives already written.
   let title = notification.title;
   let body = notification.body;
@@ -112,7 +114,9 @@ function NotificationRow({
       server: invite.serverName,
     });
   } else if (source.packageId === MENTION_PACKAGE_ID) {
-    title = t("notifications.mentionTitle", { author: source.moduleName });
+    title = t(source.moduleId === ANSWER_MODULE_ID ? "notifications.answerTitle" : "notifications.mentionTitle", {
+      author: source.moduleName,
+    });
   } else if (eventNotice !== undefined) {
     title = t(eventNotice.title, { event: source.moduleName });
     body = t(eventNotice.body);

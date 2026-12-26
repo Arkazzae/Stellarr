@@ -54,7 +54,7 @@ Hop into voice, stream your game in 4K 60 fps without paying for Nitro, spam the
 
 - Stream games and screens up to 4K 60 fps with stereo audio and mid-stream quality switching, talk in Opus up to 256 kb/s, and clean up noisy mics on your own device with Speex, RNNoise, or GTCRN.
 - Join from the browser or from the [desktop app](#install-the-client) for Windows, macOS, and Linux, where push to talk can work while your game is in front.
-- Play activities together in a voice channel or open one solo, or build your own with the [Activity SDK](docs/sdk/getting-started.md). Add slash-command [bots](docs/admin/bots.md) and [incoming webhooks](docs/admin/webhooks.md) without giving them read access to your channels.
+- Play activities together in a voice channel or open one solo, or build your own with the [Activity SDK](docs/sdk/getting-started.md). Add [incoming webhooks](docs/admin/webhooks.md), and [bots](docs/admin/bots.md) that answer commands or whoever writes to them. A bot reads a channel only while it answers somebody there, and only if the server's owner agreed to that.
 - Run public and private channels with roles, threads, polls, and voice messages. Bring your own emojis, hit the server soundboard, or set a walk-on clip for when you join voice.
 - [Import from Discord](docs/admin/servers-and-features.md#import-from-discord) to copy selected public channels and message history into a new private Stellarr server. Copy attachments from the import report.
 - Make the app yours with dark and light themes, custom colors, and wallpapers. Share themes with friends as a file, or import a BetterDiscord theme.

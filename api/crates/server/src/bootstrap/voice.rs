@@ -1,41 +1,12 @@
-//! The voice parts of the bootstrap: who sits in which room, and how a client
-//! takes part. The seats come from the presence tracker the hub keeps, the
-//! relay credential and the media endpoint from the voice group's own.
+//! How a client takes part in voice, as the bootstrap says it: the relay
+//! credential and the media endpoint are the voice group's own.
 
 use serde::Serialize;
 
-use crate::realtime::presence::PresenceTracker;
 use crate::settings::Settings;
 use crate::settings::relay::Relay;
 use crate::values::{Id, Timestamp};
 use crate::voice::turn;
-
-/// Somebody sitting in a voice room.
-pub struct Seat {
-    pub user: Id,
-    pub muted: bool,
-    pub sharing: bool,
-    pub camera: bool,
-}
-
-/// Who sits in a room. Without a tracker (a server started without the hub)
-/// nobody does.
-pub fn seats(tracker: Option<&PresenceTracker>, channel: Id) -> Vec<Seat> {
-    tracker
-        .map(|tracker| {
-            tracker
-                .voice_users(channel)
-                .into_iter()
-                .map(|seat| Seat {
-                    user: seat.user,
-                    muted: seat.muted,
-                    sharing: seat.sharing,
-                    camera: seat.camera,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
 
 /// The version of the signalling contract.
 const PROTOCOL_VERSION: i32 = 1;

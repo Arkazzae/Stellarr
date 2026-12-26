@@ -274,8 +274,13 @@ async fn attempt(
             let build = match kind {
                 Kind::Mention => stellarr_mail::mention,
                 Kind::DirectMessage => stellarr_mail::direct_message,
-                // Events are told by push alone; no row asks for mail.
-                Kind::EventReminder | Kind::EventSeat | Kind::EventCancelled | Kind::EventChanged => {
+                // Events and a bot's answer are told by push alone; no row
+                // asks for mail.
+                Kind::BotAnswer
+                | Kind::EventReminder
+                | Kind::EventSeat
+                | Kind::EventCancelled
+                | Kind::EventChanged => {
                     return Ok(Finished::Cancelled);
                 }
             };
@@ -303,6 +308,10 @@ async fn attempt(
                 Kind::DirectMessage => (
                     MessageKey::NotificationDirectMessagePushTitle,
                     MessageKey::NotificationDirectMessageBody,
+                ),
+                Kind::BotAnswer => (
+                    MessageKey::NotificationBotAnswerPushTitle,
+                    MessageKey::NotificationBotAnswerBody,
                 ),
                 Kind::EventReminder => (MessageKey::EventReminderPushTitle, MessageKey::EventPushBody),
                 Kind::EventSeat => (MessageKey::EventSeatPushTitle, MessageKey::EventPushBody),
@@ -431,7 +440,7 @@ fn prepare(db: &Connection, item: &Leased, now: Timestamp) -> rusqlite::Result<O
         return Ok(None);
     }
     let still_wanted = match Kind::parse(&item.kind) {
-        Some(Kind::Mention) => mention_wanted(db, item, &username, &preferences)?,
+        Some(kind @ (Kind::Mention | Kind::BotAnswer)) => mention_wanted(db, kind, item, &username, &preferences)?,
         Some(Kind::DirectMessage) => direct_message_wanted(db, item, &preferences)?,
         Some(kind) => crate::server_events::notice_wanted(db, kind, item.source, item.recipient, now)?,
         None => false,
@@ -495,9 +504,10 @@ struct Preferences {
 /// Whether a mention is still worth telling: by its name, by mail or push as
 /// the person chose, or through a group the message still calls on, by push
 /// alone. A row of mail for a group, however it came to be written, is never
-/// sent.
+/// sent. A bot's answer is told to the one who called it, whom it need not name.
 fn mention_wanted(
     db: &Connection,
+    kind: Kind,
     item: &Leased,
     username: &str,
     preferences: &Preferences,
@@ -540,6 +550,9 @@ fn mention_wanted(
     )?;
     if read {
         return Ok(false);
+    }
+    if kind == Kind::BotAnswer {
+        return Ok(item.channel != "email");
     }
     // An edit may have removed the name or the group's word; only a call
     // still in the message is worth an external notice. A group's word is
@@ -586,7 +599,8 @@ fn direct_message_wanted(
     if peer != author || social::is_blocked(db, recipient, author)? {
         return Ok(false);
     }
-    if !preferences.allow_direct_messages {
+    // A bot writes only to who wrote to it, whatever they take from people.
+    if !preferences.allow_direct_messages && !crate::bots::private::is_bot(db, author)? {
         let friends = social::are_friends(db, recipient, author)?;
         if !friends {
             return Ok(false);

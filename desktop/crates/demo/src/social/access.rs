@@ -144,6 +144,7 @@ impl ChatScene {
                     if let Some(front) = &front {
                         self.accessible_message(tree, front, i, &[]);
                         self.accessible_pictures(tree, front, i, clip);
+                        self.accessible_notes(tree, front, i);
                     }
                     continue;
                 }
@@ -191,7 +192,7 @@ impl ChatScene {
                     Some(f) => self.clip_words(f, *part).1,
                     None => continue,
                 },
-                Button::Row(_, RowPart::Card(_)) => Role::Link,
+                Button::Row(_, RowPart::Card(_)) | Button::Operator => Role::Link,
                 Button::Row(_, RowPart::Picture(_)) => Role::Image,
                 _ if row.is_some_and(|row| row.switch.is_some()) => Role::Switch,
                 _ => Role::Button,
@@ -553,7 +554,8 @@ impl ChatScene {
             Button::Browse => web!("composer.commands.open").into(),
             Button::Drawer => web!("dm.showConversations").into(),
             Button::Who => peer(),
-            Button::Profile(_) if label == "channelPanel" => web!("common.profile").into(),
+            Button::Profile(_) if label == "channelPanel" => self.dm_title(b)?.into(),
+            Button::Operator => p.operator_page()?.0,
             Button::Profile(id) => person(id),
             Button::Near(id) => {
                 let name = person(id);
@@ -631,7 +633,7 @@ impl ChatScene {
             Button::Run(Op::Read(id, None)) => {
                 let c = p.list.conversations.iter().find(|c| c.id == *id)?;
                 let call = self.dm_in_call(id);
-                let state = friends::presence(p.user(&c.peer.id).unwrap_or(&c.peer));
+                let state = p.state_of(c);
                 let mark = if c.unread > 0 {
                     Some(format!("{}{}", c.unread, web!("shell.unreadConversation")))
                 } else {
@@ -647,12 +649,17 @@ impl ChatScene {
             }
             Button::Who => {
                 let c = p.current()?;
-                let state = friends::presence(p.user(&c.peer.id).unwrap_or(&c.peer));
+                let state = p.state_of(c);
                 [state.to_owned()].into_iter().chain(lock(c)).collect()
             }
             Button::Profile(id) if p.conversation.is_none() => {
                 let row = p.matches().into_iter().find(|row| row.user.id == *id)?;
-                vec![format!("@{}", row.user.username), self.state_line(&row)]
+                let handle = if row.user.is_bot() {
+                    bot::tag().to_owned()
+                } else {
+                    format!("@{}", row.user.username)
+                };
+                vec![handle, self.state_line(&row)]
             }
             Button::Near(id) => vec![self.nearby_line(p.user(id)?)],
             _ => return None,

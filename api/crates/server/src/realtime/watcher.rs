@@ -191,9 +191,12 @@ impl Monitor {
         } else {
             apply_access(state, changes).await?;
         }
-        let advanced = cursor != self.cursor;
-        self.cursor = cursor;
+        let before = std::mem::replace(&mut self.cursor, cursor);
+        let advanced = cursor != before;
         if advanced {
+            // Whoever joined or left a server may write to its bots in private
+            // from now on, or not any more.
+            crate::bots::private::members_changed(state, before, cursor).await;
             // Bot interactions that these rows made invalid end now, and their
             // callers are told, so that a revoked one is never a timeout. The
             // reply's commit and the expiry worker settle them as well when
@@ -201,6 +204,7 @@ impl Monitor {
             if let Err(error) = crate::bots::endings::end_invalidated(state).await {
                 tracing::warn!(target: "Stellarr.Api.Realtime", %error, "Could not end invalidated bot interactions");
             }
+            crate::bots::playing::recheck(state, None);
         }
         Ok(())
     }

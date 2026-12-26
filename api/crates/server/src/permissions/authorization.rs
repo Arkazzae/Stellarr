@@ -522,6 +522,27 @@ pub fn kick_voice_member(
     )
 }
 
+/// Whether the actor may act on a bot that plays in the voice channel. A bot
+/// is no member and has no rank, so only what they hold there counts. None
+/// when they do not see the channel.
+pub fn moderates_voice_bots(
+    db: &Connection,
+    actor: Id,
+    server: Id,
+    channel: Id,
+) -> rusqlite::Result<Option<bool>> {
+    if !sees_voice_channel(db, actor, server, channel)? {
+        return Ok(None);
+    }
+    allows(
+        db,
+        actor,
+        &Scope::channel(server, channel),
+        MODERATE_MEMBERS,
+    )
+    .map(Some)
+}
+
 pub fn move_voice_member(
     db: &Connection,
     actor: Id,

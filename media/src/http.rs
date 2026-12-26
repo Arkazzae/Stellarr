@@ -15,12 +15,14 @@ use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
+use hyper::upgrade::OnUpgrade;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::core::{ApiError, Core, SessionScope};
+use crate::core::{ApiError, Core, Level, SessionScope};
+use crate::feed;
 
 /// The largest request body the control API reads.
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -66,6 +68,12 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/sessions/{id}/answer", post(answer))
         .route("/v1/sessions/{id}/candidate", post(candidate))
         .route("/v1/sessions/{id}/subscriptions", post(subscriptions))
+        .route("/v1/sources", post(create_source))
+        .route(
+            "/v1/sources/{id}",
+            patch(change_source).delete(delete_source),
+        )
+        .route("/v1/sources/{id}/audio", get(play_source))
         .route("/v1/events", get(events))
         .route("/v1/stats", get(stats))
         .route_layer(middleware::from_fn_with_state(state.clone(), authorize));
@@ -85,7 +93,7 @@ fn error(status: StatusCode, code: &str, detail: impl Into<String>) -> Response 
 
 fn api_error(e: ApiError) -> Response {
     let status = match e {
-        ApiError::UnknownSession => StatusCode::NOT_FOUND,
+        ApiError::UnknownSession | ApiError::UnknownSource => StatusCode::NOT_FOUND,
         ApiError::StaleNegotiation => StatusCode::CONFLICT,
         ApiError::InvalidRequest(_)
         | ApiError::InvalidSdp(_)
@@ -111,10 +119,10 @@ fn unavailable() -> Response {
 }
 
 /// The task that owns the core is gone, so no request can be served.
-struct Unavailable;
+pub(crate) struct Unavailable;
 
 /// Runs `f` on the task that owns the core and returns what it returned.
-async fn call<T: Send + 'static>(
+pub(crate) async fn call<T: Send + 'static>(
     state: &AppState,
     f: impl FnOnce(&mut Core, Instant) -> T + Send + 'static,
 ) -> Result<T, Unavailable> {
@@ -390,6 +398,124 @@ async fn subscriptions(
         core.set_camera_subscriptions(now, id, &mids, &thumbnails)
     })
     .await
+}
+
+async fn create_source(
+    State(state): State<AppState>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let body = match json_body(body) {
+        Ok(b) => b,
+        Err(BodyError::TooLarge) => return too_large(),
+        Err(BodyError::Malformed(detail)) => return api_error(ApiError::InvalidRequest(detail)),
+    };
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_string);
+    let (Some(room_id), Some(user_id), Some(stream_id)) =
+        (text("roomId"), text("userId"), text("streamId"))
+    else {
+        return api_error(ApiError::InvalidRequest(
+            "roomId, userId and streamId are required strings.".into(),
+        ));
+    };
+    match call(&state, move |core, now| {
+        core.create_source(now, &room_id, &user_id, &stream_id)
+    })
+    .await
+    {
+        Ok(Ok(created)) => json_response(StatusCode::CREATED, created),
+        Ok(Err(e)) => api_error(e),
+        Err(Unavailable) => unavailable(),
+    }
+}
+
+async fn change_source(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let Some(body) = session_body(body, ApiError::InvalidRequest) else {
+        return too_large();
+    };
+    let result = call(&state, move |core, now| {
+        let body = body?;
+        let room_id = match body.get("roomId") {
+            None => None,
+            Some(Value::String(room_id)) => Some(room_id.as_str()),
+            Some(_) => {
+                return Err(ApiError::InvalidRequest("roomId must be a string.".into()));
+            }
+        };
+        let muted = match body.get("muted") {
+            None => None,
+            Some(Value::Bool(muted)) => Some(*muted),
+            Some(_) => {
+                return Err(ApiError::InvalidRequest(
+                    "muted must be true or false.".into(),
+                ));
+            }
+        };
+        core.change_source(now, &id, room_id, muted)
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => api_error(e),
+        Err(Unavailable) => unavailable(),
+    }
+}
+
+async fn delete_source(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match call(&state, move |core, now| core.delete_source(now, &id)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(Unavailable) => unavailable(),
+    }
+}
+
+/// Turns the request into the connection that feeds the source (`feed`).
+async fn play_source(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    mut request: Request,
+) -> Response {
+    let asked = request
+        .headers()
+        .get(header::UPGRADE)
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(feed::PROTOCOL.as_bytes()));
+    let upgrade = request.extensions_mut().remove::<OnUpgrade>();
+    let Some(upgrade) = upgrade.filter(|_| asked) else {
+        return error(
+            StatusCode::UPGRADE_REQUIRED,
+            "upgrade-required",
+            format!(
+                "The request has to ask for an upgrade to {}.",
+                feed::PROTOCOL
+            ),
+        );
+    };
+
+    let (told, levels) = watch::channel(Level::default());
+    let source_id = id.clone();
+    let attached = call(&state, move |core, _| {
+        let report = move |level| {
+            let _ = told.send(level);
+        };
+        core.attach_source(&source_id, Box::new(report))
+    })
+    .await;
+    match attached {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return api_error(e),
+        Err(Unavailable) => return unavailable(),
+    }
+    tokio::spawn(feed::serve(state, id, upgrade, levels));
+    (
+        StatusCode::SWITCHING_PROTOCOLS,
+        [
+            (header::CONNECTION, "upgrade"),
+            (header::UPGRADE, feed::PROTOCOL),
+        ],
+    )
+        .into_response()
 }
 
 fn query_number(query: &HashMap<String, String>, name: &str) -> Result<u64, ApiError> {

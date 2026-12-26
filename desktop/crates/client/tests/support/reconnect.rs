@@ -298,7 +298,11 @@ fn only_a_refusal_ends_the_session_and_takes_the_history() {
 fn a_change_nobody_could_look_at_withholds_what_it_may_have_taken() {
     let mut live = Live::new();
     live.say("ChannelAccessChanged", json!({"serverId":"srv"}));
-    live.lose();
+    // Hold the access check past the longest delay for a bot refresh.
+    // The old room must not ask for commands before access is known.
+    let checking = live.server.accept();
+    std::thread::sleep(Duration::from_millis(5200));
+    live.server.respond_nothing(checking, "GET /api/bootstrap");
     // Any room may be gone, so none is shown and none is lost.
     let Event::Withheld(layout) = live.next() else {
         panic!("still shown")

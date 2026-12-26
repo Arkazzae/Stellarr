@@ -24,12 +24,12 @@ mod raw;
 mod server;
 
 #[allow(unused_imports)]
-pub use bot::{BotClient, Refused, upgrade as upgrade_bot};
+pub use bot::{BotClient, Refused, SOUND, upgrade as upgrade_bot, upgrade_at};
 pub use client::{Client, Request, Response};
 pub use hub::{HubClient, upgrade, upgrade_with};
 pub use log::LogCapture;
 #[allow(unused_imports)]
-pub use media::{Canned, FakeMedia, Recorded, SECRET, until};
+pub use media::{Canned, FakeMedia, Fed, Recorded, SECRET, until};
 #[allow(unused_imports)]
 pub use people::{PASSWORD, Person};
 pub use raw::{raw_get, raw_request, raw_send};

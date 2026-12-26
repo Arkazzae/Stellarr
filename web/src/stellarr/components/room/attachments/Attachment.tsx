@@ -34,6 +34,7 @@ export function Attachment({ part, callbacks = {}, priority = false, translation
           priority={priority}
           translation={translation}
           marked={part.marked === true}
+          onOpenBot={callbacks.onOpenBot}
         />
       );
     case "image":

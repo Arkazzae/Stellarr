@@ -1,5 +1,6 @@
 import type {
   Attachment,
+  ConversationBot,
   ConversationEncryption,
   Message,
   User,
@@ -8,6 +9,7 @@ import type {
 } from "@/lib/api/types";
 
 export type {
+  ConversationBot,
   ConversationEncryption,
   ConversationEncryptionState,
   SealedMessages,
@@ -20,7 +22,7 @@ import type { Unsubscribe } from "./chat";
 
 /** Friends and direct messages, backed by the social API and the realtime hub. */
 
-/** A conversation between exactly two people; groups are not modelled. */
+/** A conversation of exactly two: two people, or a person and a bot. Groups are not modelled. */
 export type DmId = string;
 
 /** Where a pending request came from; the two are answered differently. */
@@ -42,8 +44,13 @@ export interface FriendRequest {
 
 export interface DmConversation {
   id: DmId;
-  /** The other person; self is never in here. */
+  /** The other side; self is never in here. A bot's is its author row, which is no account. */
   peer: User;
+  /**
+   * The bot this is with; absent when it is with a person. There is nobody to
+   * call or befriend there, and it is never encrypted end to end.
+   */
+  bot?: ConversationBot;
   /**
    * Newest message, for the rail's second line. Absent on an empty thread.
    * Already decrypted, or sealed; never a line about someone's keys.

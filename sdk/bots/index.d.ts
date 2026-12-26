@@ -6,7 +6,12 @@ export interface BotManifest {
   name: string;
   description: string;
   author: { name: string; url: string };
-  /** `commands.respond` to answer commands, `messages.send` to post messages of its own, or both. */
+  /**
+   * At least one of: `commands.respond` to answer commands, `mentions.respond` to answer members who write `@<id>` or
+   * reply to the bot, `messages.send` to post messages of its own, or `direct.respond` to answer private messages.
+   * `history.read`, beside one of the first two, lets it read the channel's recent messages while it answers, and `voice.play` lets it play in the voice channel of
+   * whoever calls it.
+   */
   permissions: string[];
   commands: {
     name: string;
@@ -18,8 +23,200 @@ export interface BotManifest {
 /** An argument value as the instance has validated it: a trimmed string, a safe integer or a boolean. */
 export type BotArgument = string | number | boolean;
 
-/** The fields of the `command.invoke` frame, which is all a handler is given. */
-export interface CommandContext {
+/** Who wrote a message the bot reads. */
+export interface MessageAuthor {
+  /** Opaque, stable within one installation; the same as `actorId` for the one who called the bot. */
+  readonly id: string;
+  /** `self` is this bot, `bot` another one. */
+  readonly kind: "member" | "bot" | "self" | "webhook";
+  /** The display name. */
+  readonly name: string;
+  /** What `@` calls: a member's username or a bot's `id`. Null for a webhook. */
+  readonly handle: string | null;
+}
+
+export interface MessageAttachment {
+  readonly id: string;
+  readonly name: string;
+  /** The media type, such as `image/png`. */
+  readonly type: string;
+  /** In bytes. */
+  readonly size: number;
+  readonly width: number | null;
+  readonly height: number | null;
+}
+
+/** A message as a bot reads it. */
+export interface ChannelMessage {
+  readonly id: string;
+  readonly author: MessageAuthor;
+  /** As it was typed, with its formatting. */
+  readonly text: string;
+  /** UTC, RFC 3339. */
+  readonly createdAt: string;
+  readonly editedAt: string | null;
+  /** The id of the message this one replies to. */
+  readonly replyTo: string | null;
+  readonly attachments: readonly MessageAttachment[];
+}
+
+export interface HistoryPage {
+  /**
+   * Oldest first: the last one of the first page is the message that called the bot. In a private conversation the
+   * bot's answer to the call before may come after it.
+   */
+  readonly messages: readonly ChannelMessage[];
+  /** Whether there is something to read before the first of them. */
+  readonly more: boolean;
+  /** On the first page after a mention or a reply: the message the calling one replies to. */
+  readonly repliedTo: ChannelMessage | null;
+  /** Null in a private conversation. */
+  readonly channel: { readonly name: string } | null;
+  readonly server: { readonly name: string };
+}
+
+/** What a handler can do while the interaction it answers lasts. After that the instance refuses every read. */
+export interface Reading {
+  /** Aborts when the interaction can no longer be answered: its window ended, the instance ended it, or the bot was closed. */
+  readonly signal: AbortSignal;
+  /**
+   * The messages of the channel, back from the one that called the bot. `limit` is 1 to 100, 50 by default; `before`
+   * is the id of the oldest message read so far, for the page before it. One interaction is shown 200 messages at
+   * most. Without `history.read` there are the calling message and the one it replies to, and a command has neither.
+   * A private conversation needs no permission to be read: these are its messages. Rejects with a `ReadError`.
+   */
+  history(options?: { limit?: number; before?: string }): Promise<HistoryPage>;
+  /**
+   * The bytes of a file (a Node `Buffer`) of a message that `history` has shown. `preview: true` gives the smaller
+   * picture the instance keeps of an image, or a video's still, and the file itself when there is none. One
+   * interaction is sent 100 MiB at most. Rejects with a `ReadError`.
+   */
+  attachment(file: MessageAttachment | string, options?: { preview?: boolean }): Promise<{ bytes: Uint8Array; type: string }>;
+}
+
+/**
+ * - `interaction_ended`: it can no longer be answered: the window ended, the message was deleted, access was taken back.
+ * - `not_permitted`: a command of a bot whose server did not accept `history.read`.
+ * - `not_found`: no such file in the messages this interaction was shown.
+ * - `attachment_limit`: the files asked for are over 100 MiB together.
+ * - `rate_limited`: the wait would go past the window; see `retryAfterMs`.
+ * - `invalid_request`: an option breaks a rule; the message says which.
+ * - `unauthorized`, `bot_disabled`: the instance no longer takes this token, or its owner disabled the bot.
+ * - `unsupported`: the instance is older than bots that read.
+ * - `failed`: the instance could not be reached or answered something else; `cause` says what.
+ * - `closed`: the bot was closed.
+ */
+export type ReadErrorCode =
+  | "interaction_ended" | "not_permitted" | "not_found" | "attachment_limit" | "rate_limited" | "invalid_request"
+  | "unauthorized" | "bot_disabled" | "unsupported" | "failed" | "closed"
+  /** A code from a later instance. */
+  | (string & {});
+
+/** What `history` and `attachment` reject with, always. */
+export class ReadError extends Error {
+  constructor(code: ReadErrorCode, details?: { detail?: string; retryAfterMs?: number; cause?: unknown });
+  readonly name: "ReadError";
+  readonly code: ReadErrorCode;
+  readonly retryAfterMs?: number;
+}
+
+/**
+ * What a bot plays: an Ogg Opus file or stream in pieces of any size (a Node `Readable`, a web `ReadableStream`, an
+ * async iterable), a whole file as a `Uint8Array`, or Opus packets one by one. The sound is Opus at 48 kHz, mono or
+ * stereo, in packets of one frame of 20 ms, with at most 256 kbit/s.
+ */
+export type Sound = AsyncIterable<Uint8Array> | Iterable<Uint8Array> | ReadableStream<Uint8Array> | Uint8Array;
+
+export interface PlayOptions {
+  /** What the channel is shown while this plays: one line, cut to 128 UTF-16 units. */
+  nowPlaying?: string | null;
+  /** Aborting stops this source and nothing that is played after it. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Why a session ended: the bot left, a moderator removed it (`kicked`), nobody listened for two minutes (`empty`),
+ * the bot may not play there any more or the channel is gone (`revoked`), or a part of the instance failed (`error`).
+ */
+export type LeftReason = "left" | "kicked" | "empty" | "revoked" | "error" | (string & {});
+
+/** The bot in a voice channel. It plays there and hears nothing. */
+export interface VoiceSession {
+  readonly installationId: string;
+  /** Where the bot is: another channel once a moderator has moved it. */
+  readonly channelId: string;
+  /** Whether the bot is still there. When it is not, `play` resolves with false at once and the rest does nothing. */
+  readonly active: boolean;
+  /** How many people are in the channel. */
+  readonly listeners: number;
+  /** Whether a moderator has muted the bot for everybody. What it plays goes on in silence. */
+  readonly muted: boolean;
+  readonly paused: boolean;
+  /** How much of the source has been played, in milliseconds. 0 when nothing is. */
+  readonly position: number;
+  /**
+   * Plays a source, in place of the one that is played now. Resolves with true when all of it has been played, and
+   * with false when it was cut short: by `stop`, the signal, another `play` or the end of the session. Rejects when
+   * the source fails, with its error, or with a `VoiceError` of code `invalid_sound` when it is not such sound; what
+   * came before that is still played. A rejection is logged too, so a bot need not wait for it.
+   * The source is read a few seconds ahead of what is heard, and no further.
+   */
+  play(source: Sound, options?: PlayOptions): Promise<boolean>;
+  pause(): void;
+  resume(): void;
+  /** Stops what is played, at once. The bot stays in the channel. */
+  stop(): void;
+  /** Shows the channel what is played, one line cut to 128 UTF-16 units, or nothing for null. */
+  setNowPlaying(text: string | null): void;
+  /** Leaves the channel. */
+  leave(): Promise<void>;
+  /** The session has ended. Returns a function that takes the listener away. */
+  on(event: "left", listener: (reason: LeftReason) => void | Promise<void>): () => void;
+  /** Somebody joined the channel or left it. */
+  on(event: "listeners", listener: (listeners: number) => void | Promise<void>): () => void;
+  /** Everything of a source has been played, and nothing follows it yet. */
+  on(event: "drained", listener: () => void | Promise<void>): () => void;
+}
+
+/**
+ * - `not_in_voice`: whoever called the bot sits in no voice channel of the server now.
+ * - `not_permitted`: the server did not accept `voice.play`, or whoever called could not join that channel themselves.
+ * - `busy`: another bot plays in the channel, or this one plays in another channel of the server.
+ * - `unknown_interaction`: the interaction was answered more than a minute ago, or it ended without an answer.
+ * - `rate_limited`: more than 10 attempts in a minute; see `retryAfterMs`.
+ * - `unavailable`: the instance has no voice right now.
+ * - `unsupported`: the instance is older than bots that play.
+ * - `timeout`: no answer came within 10 seconds.
+ * - `closed`: the bot was closed.
+ * - `invalid_sound`: what `play` was given cannot be played; the message says why.
+ */
+export type VoiceErrorCode =
+  | "not_in_voice" | "not_permitted" | "busy" | "unknown_interaction" | "rate_limited" | "unavailable" | "unsupported"
+  | "timeout" | "closed" | "invalid_sound"
+  /** A code from a later instance. */
+  | (string & {});
+
+/** What `joinVoice` rejects with, always, and `play` for a source that cannot be played. */
+export class VoiceError extends Error {
+  constructor(code: VoiceErrorCode, details?: { detail?: string; retryAfterMs?: number; cause?: unknown });
+  readonly name: "VoiceError";
+  readonly code: VoiceErrorCode;
+  readonly retryAfterMs?: number;
+}
+
+/** What a handler can do about the voice channel of whoever called the bot. Needs the permission `voice.play`. */
+export interface Joining {
+  /** The voice channel of this server they sat in when they called, or null. Absent when the bot may not play there. */
+  readonly voice?: { readonly channelId: string } | null;
+  /**
+   * Joins the voice channel they sit in now, until a minute after the interaction was answered. Where the bot already
+   * plays in that channel this is the same session. Rejects with a `VoiceError`.
+   */
+  joinVoice(): Promise<VoiceSession>;
+}
+
+/** The fields of the `command.invoke` frame, and what the handler can read. */
+export interface CommandContext extends Reading, Joining {
   interactionId: string;
   installationId: string;
   serverId: string;
@@ -52,6 +249,44 @@ export function decline(reason?: string): Decline;
  * A thrown error or a rejection declines with no reason and is logged. Any other value declines and is logged.
  */
 export type CommandHandler = (context: CommandContext) => string | Decline | Promise<string | Decline>;
+
+/** A message that called the bot: the fields of the `message.invoke` frame, and what the handler can read. */
+export interface Call extends Reading, Joining {
+  interactionId: string;
+  installationId: string;
+  /** The server the bot is installed on, for a private message too. */
+  serverId: string;
+  /** Null for a private message. */
+  channelId: string | null;
+  /** The member's private conversation with the bot, for a private message only. */
+  conversationId?: string;
+  /** The message that called the bot. The answer replies to it, and in a private conversation it follows. */
+  messageId: string;
+  /**
+   * `mention` when the message names the bot, `reply` when it only replies to one of its messages, `direct` when the
+   * member wrote to the bot in private.
+   */
+  trigger: "mention" | "reply" | "direct" | (string & {});
+  /** Opaque, stable within one installation; never an account id. */
+  actorId: string;
+  manifestVersion: string;
+  /** UTC, RFC 3339. */
+  expiresAt: string;
+  /** Milliseconds left when the instance wrote the frame: 5 minutes. */
+  ttlMs: number;
+  /** The message that called the bot, once `history` has read the first page; null before. */
+  readonly message: ChannelMessage | null;
+  /** The message that one replies to, once `history` has read the first page. */
+  readonly repliedTo: ChannelMessage | null;
+  /** A field a later version of the instance adds appears here too. */
+  [field: string]: unknown;
+}
+
+/**
+ * Returns the answer, a `decline(...)`, or a promise of either, as a command's handler does. The answer may be as long
+ * as a member's message: 20,000 UTF-16 units, and up to 100,000 when what is over that is fenced code.
+ */
+export type CallHandler = (call: Call) => string | Decline | Promise<string | Decline>;
 
 /** A channel the bot may post in, for one of the servers it is installed on. */
 export interface Destination {
@@ -155,8 +390,13 @@ export interface ConnectBotOptions {
    */
   commands?: Record<string, CommandHandler>;
   /**
-   * The parsed manifests this worker serves. `connectBot` rejects before connecting when one is invalid or
-   * declares a command with no handler, and logs each revision in `ready.revisions.pinned` it has no manifest for.
+   * Answers a member who mentioned the bot or replied to it, with the permission `mentions.respond` in the manifest, or
+   * who wrote to it in private, with `direct.respond`.
+   */
+  onCall?: CallHandler;
+  /**
+   * The parsed manifests this worker serves. `connectBot` rejects before connecting when one is invalid,
+   * declares a command with no handler or asks for `mentions.respond` or `direct.respond` with no `onCall`, and logs each revision in `ready.revisions.pinned` it has no manifest for.
    */
   manifests?: (BotManifest | string | Uint8Array)[];
   /** Allow `ws://` and `http://` for a loopback or private address or a name of one label. Default false. */
@@ -197,7 +437,7 @@ export interface Bot {
   readonly state: BotState;
   /**
    * What the instance of the last connection takes beyond the first version of the protocol. `messages.send` is
-   * among them when `send` works there. Empty before the first connection is ready.
+   * among them when `send` works there, `conversations` when people can call the bot there and it can read, and `voice.play` when it can play in voice channels. Empty before the first connection is ready.
    */
   readonly features: readonly string[];
   /** Where the bot may post now: a new list each time it changes. Empty on an instance that is older than this. */
@@ -219,7 +459,7 @@ export interface Bot {
 }
 
 /**
- * Connects a worker to the instance's bot gateway and serves `commands`. Resolves once the first connection
+ * Connects a worker to the instance's bot gateway and serves `commands` and `onCall`. Resolves once the first connection
  * has settled: when it is ready and the bot knows its destinations, or when the instance has refused the credential (4401, `closed` already resolved)
  * or reported the bot disabled (4403, retried once a minute); `state` says which. Rejects, before any request, for an address
  * or option the SDK refuses.

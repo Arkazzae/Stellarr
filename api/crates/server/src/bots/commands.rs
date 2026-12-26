@@ -1,9 +1,11 @@
-//! What a member may invoke in a channel now (`sdk/BOT-CONTRACT.md`, section 4
-//! point 2, and Appendix C.1), and the route that lists it:
+//! What a member may invoke in a channel now, and which bots they can call
+//! there (`sdk/BOT-CONTRACT.md`, section 4 point 2, section 5, *Conversations*,
+//! and Appendix C.1), and the route that lists both:
 //! `GET /api/channels/{channelId}/commands`.
 //!
-//! [`ground`] and [`exposed`] are the checks, which the listing and the
-//! invocation (`invoke`) share so that a command is callable exactly when it is
+//! [`ground`] and [`exposed`] are the checks, which the listing, the
+//! invocation (`invoke`), a message that calls a bot (`calls`) and a read
+//! (`reading`) share, so that a command or a bot is callable exactly when it is
 //! listed, bar the one thing the listing adds: a worker that is not there.
 //!
 //! A command is exposed when:
@@ -18,15 +20,20 @@
 //! - the pinned revision has the command and the current revision still names
 //!   it. The command is then in the pinned revision's shape, options included.
 //!
+//! A bot can be mentioned, and may read the recent messages while it answers,
+//! when the first two hold and both revisions ask for the permission.
+//!
 //! Whether the worker is there is not part of that: it decides what the
 //! listing shows (`Offline` hides the bot's commands) and whether an invocation
 //! is answered 503, but not whether the command exists.
 
+use std::time::Duration;
+
 use axum::extract::State;
 use serde::Serialize;
 
-use super::installations;
-use super::manifest::{BotCommand, BotManifest, BotOption};
+use super::{installations, playing};
+use super::manifest::{BotCommand, BotManifest, BotOption, HISTORY, MENTIONS};
 use super::store::{self, App, Held as Installation};
 use crate::auth::Caller;
 use crate::http::{ApiError, ApiResult, Json, Path};
@@ -68,7 +75,8 @@ pub fn ground(
     }))
 }
 
-/// An installation that exposes commands in the channel.
+/// An installation that members can call in the channel, by a command or by a
+/// mention, or that one of them can write to in private (`private`).
 pub struct Exposed {
     pub installation: Installation,
     pub app: App,
@@ -76,9 +84,63 @@ pub struct Exposed {
     pub pinned: BotManifest,
     /// The commands of the pinned revision that the current one still names.
     pub commands: Vec<BotCommand>,
+    /// Whether a mention or a reply calls it.
+    pub mentions: bool,
+    /// Whether it may read the recent messages of the channel, or of the
+    /// conversation, while it answers.
+    pub history: bool,
+    /// Whether it may play in the voice channel of a member who calls it.
+    pub plays: bool,
 }
 
-/// Every installation that exposes commands in the channel to a caller who may
+/// The revision an installation is pinned to and the current one, while the
+/// installation is active and its application is enabled. `placed` is whether it
+/// has somewhere to be called.
+pub(super) fn active(
+    db: &rusqlite::Connection,
+    installation: &Installation,
+    app: &App,
+    placed: bool,
+    grace: Duration,
+    now: Timestamp,
+) -> Result<Option<(BotManifest, BotManifest)>, ApiError> {
+    if !app.enabled {
+        return Ok(None);
+    }
+    let limit = store::limit(db, installation, app, grace)?;
+    if installations::standing(installation, app, limit, placed, now) != "active" {
+        return Ok(None);
+    }
+    let pinned = store::revision(db, app.id, &installation.version)?
+        .ok_or_else(|| {
+            ApiError::internal(format!(
+                "installation {} is pinned to a revision that is gone",
+                installation.id
+            ))
+        })?
+        .manifest()?;
+    Ok(Some((pinned, store::current(db, app)?.manifest()?)))
+}
+
+/// Whether the bot behind an author row answers mentions on its server now, and
+/// whether it reads the recent messages when it is called: what its card says.
+/// Neither, for an author whose installation is gone.
+pub fn conversation_rights(db: &rusqlite::Connection, author: Id) -> Result<(bool, bool), ApiError> {
+    let Some(installation) = store::held_by_author(db, author)? else {
+        return Ok((false, false));
+    };
+    let Some(app) = store::find(db, installation.app)? else {
+        return Ok((false, false));
+    };
+    let placed = !store::channels(db, installation.id)?.is_empty();
+    let revisions = active(db, &installation, &app, placed, store::grace(db)?, Timestamp::now())?;
+    Ok(revisions.map_or((false, false), |(pinned, current)| {
+        let both = |permission: &str| pinned.may(permission) && current.may(permission);
+        (both(MENTIONS), both(HISTORY))
+    }))
+}
+
+/// Every installation that can be called in the channel by a caller who may
 /// invoke (the caller has checked [`Ground::may_invoke`]), whether or not its
 /// worker is there.
 pub fn exposed(db: &rusqlite::Connection, ground: &Ground, now: Timestamp) -> Result<Vec<Exposed>, ApiError> {
@@ -88,33 +150,21 @@ pub fn exposed(db: &rusqlite::Connection, ground: &Ground, now: Timestamp) -> Re
         let Some(app) = store::find(db, installation.app)? else {
             continue;
         };
-        if !app.enabled {
+        if !store::channels(db, installation.id)?.contains(&ground.place.id) {
             continue;
         }
-        let channels = store::channels(db, installation.id)?;
-        if !channels.contains(&ground.place.id) {
+        let Some((pinned, current)) = active(db, &installation, &app, true, grace, now)? else {
             continue;
-        }
-        let limit = store::limit(db, &installation, &app, grace)?;
-        if installations::standing(&installation, &app, limit, channels.len(), now) != "active" {
-            continue;
-        }
-        let pinned = store::revision(db, app.id, &installation.version)?
-            .ok_or_else(|| {
-                ApiError::internal(format!(
-                    "installation {} is pinned to a revision that is gone",
-                    installation.id
-                ))
-            })?
-            .manifest()?;
-        let current = store::current(db, &app)?.manifest()?;
+        };
         let commands: Vec<BotCommand> = pinned
             .commands
             .iter()
             .filter(|command| current.commands.iter().any(|now| now.name == command.name))
             .cloned()
             .collect();
-        if commands.is_empty() {
+        let both = |permission: &str| pinned.may(permission) && current.may(permission);
+        let (mentions, history, plays) = (both(MENTIONS), both(HISTORY), both(playing::PERMISSION));
+        if commands.is_empty() && !mentions {
             continue;
         }
         found.push(Exposed {
@@ -122,6 +172,9 @@ pub fn exposed(db: &rusqlite::Connection, ground: &Ground, now: Timestamp) -> Re
             app,
             pinned,
             commands,
+            mentions,
+            history,
+            plays,
         });
     }
     Ok(found)
@@ -145,15 +198,30 @@ struct Listed {
     options: Vec<BotOption>,
 }
 
+/// A bot the caller can call in the channel.
 #[derive(Serialize)]
-pub(super) struct Listing {
-    commands: Vec<Listed>,
+#[serde(rename_all = "camelCase")]
+struct Callable {
+    installation_id: Id,
+    name: String,
+    slug: String,
+    author_id: Id,
+    mentions: bool,
+    reads_history: bool,
+    online: bool,
 }
 
-/// The commands the caller may invoke in the channel now. A bot whose worker
-/// is gone for good (`Offline`) contributes none; one inside the 30 seconds
-/// after its connection closed, and one the instance has stopped dispatching to
-/// because it answers nothing, stay listed.
+#[derive(Default, Serialize)]
+pub(super) struct Listing {
+    commands: Vec<Listed>,
+    bots: Vec<Callable>,
+}
+
+/// The commands the caller may invoke in the channel now, and the bots they can
+/// call there. A bot whose worker is gone for good (`Offline`) contributes no
+/// command and is listed as not online; one inside the 30 seconds after its
+/// connection closed, and one the instance has stopped dispatching to because
+/// it answers nothing, keep both.
 pub(super) async fn list(
     State(state): State<AppState>,
     caller: Caller,
@@ -163,24 +231,35 @@ pub(super) async fn list(
     let reading = state.clone();
     let found = state
         .database()
-        .read(move |db| -> Result<Option<Vec<Listed>>, ApiError> {
+        .read(move |db| -> Result<Option<Listing>, ApiError> {
             let Some(ground) = ground(db, caller.user, server, channel)? else {
                 return Ok(None);
             };
             if !ground.may_invoke {
-                return Ok(Some(Vec::new()));
+                return Ok(Some(Listing::default()));
             }
             let mut found = exposed(db, &ground, Timestamp::now())?;
-            found.retain(|bot| {
-                super::gateway::presence(&reading, bot.app.id) != super::gateway::Presence::Offline
-            });
             found.sort_by(|a, b| {
                 (&a.pinned.name, &a.app.slug, a.installation.id).cmp(&(&b.pinned.name, &b.app.slug, b.installation.id))
             });
-            let mut listed = Vec::new();
+            let mut listing = Listing::default();
             for bot in found {
+                let online =
+                    super::gateway::presence(&reading, bot.app.id) != super::gateway::Presence::Offline;
+                listing.bots.push(Callable {
+                    installation_id: bot.installation.id,
+                    name: bot.pinned.name.clone(),
+                    slug: bot.app.slug.clone(),
+                    author_id: bot.installation.author,
+                    mentions: bot.mentions,
+                    reads_history: bot.history,
+                    online,
+                });
+                if !online {
+                    continue;
+                }
                 for command in bot.commands {
-                    listed.push(Listed {
+                    listing.commands.push(Listed {
                         installation_id: bot.installation.id,
                         bot: Bot {
                             name: bot.pinned.name.clone(),
@@ -193,10 +272,8 @@ pub(super) async fn list(
                     });
                 }
             }
-            Ok(Some(listed))
+            Ok(Some(listing))
         })
         .await?;
-    found
-        .map(|commands| Json(Listing { commands }))
-        .ok_or_else(ApiError::not_found)
+    found.map(Json).ok_or_else(ApiError::not_found)
 }

@@ -10,6 +10,9 @@
 //!
 //! let refused = BotClient::refused(server.address(), Some("Bearer nope")).await;
 //! assert_eq!(refused.status, 401);
+//!
+//! let mut sound = BotClient::sound(server.address(), &ticket).await;  // `/hubs/bots/voice`
+//! sound.send_binary(&packets).await;
 //! ```
 
 use std::collections::VecDeque;
@@ -26,6 +29,8 @@ use tokio::time::timeout;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 pub const SUBPROTOCOL: &str = "stellarr.bot.v1";
+/// The path and the subprotocol of the connection a bot's sound goes over.
+pub const SOUND: (&str, &str) = ("/hubs/bots/voice", "stellarr.bot.voice.v1");
 
 /// The answer to an upgrade request that was not an upgrade.
 #[derive(Debug)]
@@ -74,11 +79,20 @@ enum Read {
 /// ones that make it an upgrade) and reads the head of the answer. The stream
 /// is the connection, upgraded when the status is 101.
 pub async fn upgrade(address: SocketAddr, headers: &[(&str, &str)]) -> (Refused, TcpStream) {
+    upgrade_at(address, "/hubs/bots", headers).await
+}
+
+/// [`upgrade`] at another path.
+pub async fn upgrade_at(
+    address: SocketAddr,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (Refused, TcpStream) {
     let mut stream = TcpStream::connect(address)
         .await
         .expect("the server listens");
     let mut request = format!(
-        "GET /hubs/bots HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
     );
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
@@ -145,10 +159,26 @@ impl BotClient {
     /// Takes an upgraded connection and reads nothing from it, for a test of
     /// what comes first (a close, with no `ready`).
     pub fn upgraded(answer: Refused, stream: TcpStream) -> BotClient {
+        BotClient::speaking(SUBPROTOCOL, answer, stream)
+    }
+
+    /// The connection that the sound goes over, opened with `ticket`.
+    pub async fn sound(address: SocketAddr, ticket: &str) -> BotClient {
+        let (path, protocol) = SOUND;
+        let bearer = format!("Bearer {ticket}");
+        let headers = [
+            ("Authorization", bearer.as_str()),
+            ("Sec-WebSocket-Protocol", protocol),
+        ];
+        let (answer, stream) = upgrade_at(address, path, &headers).await;
+        BotClient::speaking(protocol, answer, stream)
+    }
+
+    fn speaking(protocol: &str, answer: Refused, stream: TcpStream) -> BotClient {
         assert_eq!(answer.status, 101, "{}", answer.head);
         let head = answer.head.to_ascii_lowercase();
         assert!(
-            head.contains(&format!("\r\nsec-websocket-protocol: {SUBPROTOCOL}\r\n")),
+            head.contains(&format!("\r\nsec-websocket-protocol: {protocol}\r\n")),
             "{head}"
         );
         BotClient {

@@ -18,6 +18,10 @@ const FACE: i32 = 64;
 const LINE_13: i32 = 208;
 /// `.pp-facts` with its one fact: the rule, the padding and the two lines.
 const FACTS: i32 = 750;
+/// One more line of it, with the 2 px over that.
+const FACT_LINE: i32 = 20 + LINE_13;
+/// `.bot-tag` in the column of names, with the 2 px under it and the gap.
+const TAG: i32 = 236;
 /// `.pp-status`: 13 px at 1.5.
 const STATUS: i32 = 195;
 /// The second line of a row: 12 px at 1.4.
@@ -33,11 +37,29 @@ struct Sheet {
     name: Vec<String>,
     handle: i32,
     status: Vec<String>,
-    since: Option<(String, i32)>,
+    fact: Option<Fact>,
     /// The rule over the actions.
     rule: i32,
     rows: Vec<(room::Row, i32, i32)>,
     height: i32,
+}
+/// `.pp-facts`: how long you have been friends, or who runs the bot, with
+/// their page where they gave one.
+struct Fact {
+    y: i32,
+    caption: &'static str,
+    value: String,
+    page: Option<String>,
+}
+impl Fact {
+    fn height(&self) -> i32 {
+        FACTS + self.page.as_ref().map_or(0, |_| FACT_LINE)
+    }
+    /// Where its value starts, and the page under that.
+    fn lines(&self) -> [i32; 2] {
+        let value = self.y + 170 + 192 + 20;
+        [value, value + FACT_LINE]
+    }
 }
 /// Rounds tenths of a pixel, a half down: a browser cuts every line to 64ths
 /// and so stands a little over what the tenths add up to.
@@ -102,19 +124,33 @@ impl ChatScene {
             .wrap(&u.display_name, room)
             .map(str::to_owned)
             .collect();
-        let handle = 10 * (20 + FACE + 12 + 2 + 28 * name.len() as i32 + 2);
+        let bot = self.social.bot_of(u).and_then(Conversation::bot);
+        let tag = bot.map_or(0, |_| TAG);
+        let handle = 10 * (20 + FACE + 12 + 2 + 28 * name.len() as i32 + 2) + tag;
         let mut y = handle + LINE_13;
         let status: Vec<String> = custom(u)
+            .filter(|_| bot.is_none())
             .map(|t| wrap(t, 13, room).map(str::to_owned).collect())
             .unwrap_or_default();
         if !status.is_empty() {
             y += 100 + STATUS * status.len() as i32;
         }
         y += 160;
-        let since = self.friends_since(u).map(|date| (date, y));
-        if since.is_some() {
-            y += FACTS;
-        }
+        let fact = match bot {
+            Some(bot) => Some(Fact {
+                y,
+                caption: web!("integration.card.operator"),
+                value: bot.operator.name.clone(),
+                page: self.social.operator_page().map(|(url, _)| url),
+            }),
+            None => self.friends_since(u).map(|date| Fact {
+                y,
+                caption: web!("dm.friendsSince"),
+                value: date,
+                page: None,
+            }),
+        };
+        y += fact.as_ref().map_or(0, Fact::height);
         let rule = y;
         y += 90;
         let mut rows = vec![];
@@ -127,7 +163,7 @@ impl ChatScene {
             name,
             handle,
             status,
-            since,
+            fact,
             rule,
             rows,
             height: px(y - 20 + 160),
@@ -160,6 +196,18 @@ impl ChatScene {
         out.push((Button::HideProfile, self.person_close(), "x"));
         let (body, sheet, at) = self.person_view(u);
         let bottom = body.y + body.height as i32;
+        if let Some((fact, page)) = sheet
+            .fact
+            .as_ref()
+            .and_then(|f| Some((f, f.page.as_ref()?)))
+        {
+            let (y, h) = snapped(fact.lines()[1], LINE_13);
+            let wide = Face::regular(13).width(page).min((w - 32).max(0) as u32);
+            let r = Rect::new(x + 16, body.y + y - at, wide, h);
+            let hidden = Rect::new(r.x, r.y.clamp(body.y, bottom), r.width, 0);
+            let shown = r.intersection(body).unwrap_or(hidden);
+            out.push((Button::Operator, shown, ""));
+        }
         for (row, y, h) in sheet.rows {
             let (y, h) = snapped(y, h);
             let r = Rect::new(x + 8, body.y + y - at, (w - 16) as u32, h);
@@ -210,9 +258,14 @@ impl ChatScene {
         };
         let Some((key, at)) = self.shown_person().and_then(|u| {
             let (body, sheet, at) = self.person_view(u);
-            let (_, y, h) = sheet.rows.iter().find(|(row, ..)| row.button == *focus)?;
+            let page = sheet.fact.as_ref().filter(|_| *focus == Button::Operator);
+            let row = || sheet.rows.iter().find(|(row, ..)| row.button == *focus);
+            let (y, h) = match page {
+                Some(fact) => (fact.lines()[1], LINE_13),
+                None => row().map(|&(_, y, h)| (y, h))?,
+            };
             // The ring stands 4 px out of the row.
-            let (from, to) = (px(*y) - 4, px(y + h) + 4);
+            let (from, to) = (px(y) - 4, px(y + h) + 4);
             let limit = sheet.height - body.height as i32;
             let at = at.min(from).max(to - body.height as i32);
             Some((Self::person_key(u), at.clamp(0, limit.max(0))))
@@ -235,9 +288,13 @@ impl ChatScene {
         }
         let head = self.person_head();
         s.border_end(Rect::new(x, head - 1, w as u32, 1), tones.line_subtle);
-        icon(s, "user", x + 16, (head - 18) / 2, 18, BODY);
+        let bot = self.social.bot_of(u);
+        let (glyph, title) = match bot {
+            Some(_) => ("bot", bot::about()),
+            None => ("user", web!("common.profile")),
+        };
+        icon(s, glyph, x + 16, (head - 18) / 2, 18, BODY);
         let close = self.person_close();
-        let title = web!("common.profile");
         label(
             s,
             x + 44,
@@ -255,14 +312,18 @@ impl ChatScene {
             let left = x + 16;
             let end = x + w - 16;
             let face = Rect::new(left, top + 20, FACE as u32, FACE as u32);
-            self.person_face(s, face, &u.id, Some(&u.presence), PANEL);
+            let presence = bot.map_or(Some(u.presence.as_str()), |_| None);
+            self.person_face(s, face, &u.id, presence, PANEL);
             let mut y = top + 20 + FACE + 14;
             for line in &sheet.name {
                 name_face().draw(s, left, name_face().line_in(2800, y, 28), line, INK);
                 y += 28;
             }
+            if bot.is_some() {
+                view::draw_tag(s, left, y + 3, bot::tag());
+            }
             let top = 10 * top;
-            let handle = format!("@{}", u.username);
+            let handle = format!("@{}", bot.map_or(&*u.username, Conversation::handle));
             let room = (end - left).max(0) as u32;
             let handle = crate::shell::ellipsize(&handle, 13, room);
             let y = top + sheet.handle;
@@ -276,13 +337,23 @@ impl ChatScene {
                 let across = Rect::new(x + 8, px(y), (w - 16) as u32, 1);
                 s.border_start(across, tones.line_subtle);
             };
-            if let Some((date, y)) = &sheet.since {
-                let y = top + y;
-                rule(s, y);
-                let since = line_at(12, 192, y + 170);
-                draw(s, left, since, web!("dm.friendsSince"), 12, DIM);
-                let day = line_at(13, LINE_13, y + 170 + 192 + 20);
-                label(s, left, day, end, date, 13, INK);
+            if let Some(fact) = &sheet.fact {
+                rule(s, top + fact.y);
+                let caption = line_at(12, 192, top + fact.y + 170);
+                draw(s, left, caption, fact.caption, 12, DIM);
+                let said = [Some(&fact.value), fact.page.as_ref()]
+                    .into_iter()
+                    .flatten();
+                for (words, y) in said.zip(fact.lines()) {
+                    let y = line_at(13, LINE_13, top + y);
+                    label(s, left, y, end, words, 13, INK);
+                }
+                if fact.page.is_some() && self.held(&Button::Operator).focus {
+                    let (y, h) = snapped(top + fact.lines()[1], LINE_13);
+                    let words = fact.page.as_deref().unwrap_or("");
+                    let wide = Face::regular(13).width(words).min(room);
+                    self.focus_ring(s, Rect::new(left, y, wide, h), 2);
+                }
             }
             rule(s, top + sheet.rule);
             for (row, y, h) in &sheet.rows {
@@ -529,7 +600,7 @@ mod tests {
         let sheet = scene.person_sheet(u);
         let head = 10 * scene.person_head();
         let on_page = |y: i32| px(head + y);
-        assert_eq!(on_page(sheet.since.unwrap().1), 246);
+        assert_eq!(on_page(sheet.fact.unwrap().y), 246);
         assert_eq!(on_page(sheet.rule), 321);
         let lines = detail_lines(&sheet.rows[0].0, 248).len();
         assert_eq!((on_page(sheet.rows[0].1), lines), (330, 4));

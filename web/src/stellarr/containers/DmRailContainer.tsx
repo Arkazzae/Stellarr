@@ -89,6 +89,7 @@ export function DmRailContainer() {
             // conversation is recognised before its name is read.
             ...(peer.avatarUrl === undefined ? {} : { avatarUrl: peer.avatarUrl }),
           },
+          ...(conversation.bot === undefined ? {} : { bot: true }),
           preview: previewOf(t, conversation, selfId),
           unread: conversation.unread,
           ...(inCall(conversation) ? { callActive: true } : {}),

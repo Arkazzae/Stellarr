@@ -146,6 +146,9 @@ pub(super) enum Control {
     Meeting(usize, chat_ops::EventPart),
     /// "Zamknij" on the line of a command given to a bot, by its number.
     Given(usize),
+    /// The same on the notice under a message whose call of a bot got no
+    /// answer.
+    Unanswered(usize, usize),
     Reply(usize),
     Edit(usize),
     Delete(usize),
@@ -1560,6 +1563,7 @@ impl ChatScene {
                         playing: 0,
                         band: false,
                         line: Default::default(),
+                        unanswered: vec![],
                     };
                     row.group(room.messages.last());
                     room.timeline.append(&[row.height(col, style)]);

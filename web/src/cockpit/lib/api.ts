@@ -554,9 +554,12 @@ export async function cockpitRequest<T>(
 
   if (!response.ok) {
     const problem = await readProblem(response);
+    const reasons = path === "/api/cockpit/settings" && method === "PUT"
+      ? Object.values(problem.errors ?? {}).flat().filter((text) => typeof text === "string" && text.trim()).join(" ")
+      : "";
     const error = new CockpitApiError(
       response.status,
-      problem.detail ?? problem.title ?? t("api.status", { status: response.status }),
+      reasons || (problem.detail ?? problem.title ?? t("api.status", { status: response.status })),
       problem.errors ?? {},
       typeof problem.code === "string" ? problem.code : null,
       typeof problem.title === "string" && problem.title ? problem.title : null,

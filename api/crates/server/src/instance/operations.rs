@@ -463,6 +463,17 @@ pub fn validate(
     update: &Update,
     messages: &Messages,
 ) -> Result<Vec<(&'static str, Vec<String>)>, MissingValue> {
+    validate_change(update, messages, None)
+}
+
+/// A fresh production instance can have mail enabled without a sender.
+/// Keep that default on unrelated edits. Enabling mail, changing the address
+/// and explicitly checking the configuration still require a valid sender.
+pub fn validate_change(
+    update: &Update,
+    messages: &Messages,
+    current: Option<&Settings>,
+) -> Result<Vec<(&'static str, Vec<String>)>, MissingValue> {
     let mut problems: Vec<(&'static str, Vec<String>)> = Vec::new();
     let mut problem = |field: &'static str, text: String| problems.push((field, vec![text]));
     let utf16 = |text: &str| stellarr_unicode::utf16::length(text.trim());
@@ -514,8 +525,10 @@ pub fn validate(
         );
     }
     let from = update.mail_from_address.trim();
+    let unset = from.is_empty()
+        && current.is_some_and(|s| s.mailing_enabled && s.mail_from_address.trim().is_empty());
     if stellarr_unicode::utf16::length(from) > MAX_MAIL_ADDRESS_LENGTH
-        || (update.mailing_enabled && !is_mail_address(from))
+        || (update.mailing_enabled && !unset && !is_mail_address(from))
     {
         problem(
             "mailFromAddress",
@@ -674,6 +687,30 @@ mod tests {
             })
             .unwrap();
         assert_eq!(rows, 0, "loading stores nothing");
+    }
+
+    #[test]
+    fn saving_integrations_leaves_an_unconfigured_sender_alone() {
+        let mut config = Config::default();
+        config.set("Mail:Enabled", "true");
+        let mut current = defaults(Id::random(), Timestamp::now(), &config);
+        let mut update = snapshot("Orbit", &current);
+        update.incoming_webhooks_enabled = Some(!current.incoming_webhooks_enabled);
+        let valid = |change: &Update, old: &Settings| {
+            validate_change(change, &english(), Some(old))
+                .unwrap()
+                .is_empty()
+        };
+        assert!(valid(&update, &current));
+        assert!(!validate(&update, &english()).unwrap().is_empty());
+        update.mail_from_address = "bad".into();
+        assert!(!valid(&update, &current));
+        update.mail_from_address.clear();
+        current.mailing_enabled = false;
+        assert!(!valid(&update, &current));
+        current.mailing_enabled = true;
+        current.mail_from_address = "ops@example.test".into();
+        assert!(!valid(&update, &current));
     }
 
     #[test]

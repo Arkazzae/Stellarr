@@ -459,6 +459,105 @@ fn a_database_from_before_bots_could_post_keeps_its_installations_and_lets_none_
 }
 
 #[test]
+fn an_interaction_from_before_bots_could_be_mentioned_is_a_command_without_a_message() {
+    /// How many steps there were before the two that add the columns; see
+    /// above.
+    const BEFORE: i64 = 27;
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    db.execute_batch(
+        "DROP INDEX \"IX_BotInteractions_SourceMessageId\";
+         ALTER TABLE \"BotInteractions\" DROP COLUMN \"Kind\";
+         ALTER TABLE \"BotInteractions\" DROP COLUMN \"SourceMessageId\";",
+    )
+    .unwrap();
+    let (server, channel, _, _) = webhook_world(&db);
+    db.execute(
+        "INSERT INTO \"BotInteractions\" (\"Id\", \"ServerId\", \"InstallationId\", \"AppId\", \"ChannelId\", \"InvokerId\",
+             \"RequestId\", \"Command\", \"ArgumentsDigest\", \"State\", \"ExpiresAt\", \"CreatedAt\", \"JournalSeq\")
+         VALUES ('i', ?1, 'n', 'a', ?2, 'u', 'r', 'rzut', '', 0, 'later', 'now', 0)",
+        [&server, &channel],
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", BEFORE).unwrap();
+
+    drop(Database::open(&settings).unwrap());
+    let row: (i64, Option<String>) = db
+        .query_row(
+            "SELECT \"Kind\", \"SourceMessageId\" FROM \"BotInteractions\"",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (0, None));
+}
+
+#[test]
+fn what_an_author_row_was_is_kept_when_its_table_is_made_again() {
+    /// How many steps there were before the one that makes it; see above.
+    const BEFORE: i64 = 29;
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    db.execute_batch("DROP TABLE \"IntegrationAuthors\"")
+        .unwrap();
+    // As webhooks/schema.sql made it, whose rows went with their server.
+    db.execute_batch(
+        "CREATE TABLE \"IntegrationAuthors\" (
+            \"UserId\" TEXT NOT NULL CONSTRAINT \"PK_IntegrationAuthors\" PRIMARY KEY,
+            \"ServerId\" TEXT NOT NULL,
+            \"Kind\" INTEGER NOT NULL,
+            \"Slug\" TEXT NULL,
+            \"OperatorName\" TEXT NULL,
+            \"OperatorUrl\" TEXT NULL,
+            CONSTRAINT \"FK_IntegrationAuthors_Servers_ServerId\" FOREIGN KEY (\"ServerId\") REFERENCES \"Servers\" (\"Id\") ON DELETE CASCADE,
+            CONSTRAINT \"FK_IntegrationAuthors_Users_UserId\" FOREIGN KEY (\"UserId\") REFERENCES \"Users\" (\"Id\") ON DELETE CASCADE
+        );
+        CREATE INDEX \"IX_IntegrationAuthors_ServerId\" ON \"IntegrationAuthors\" (\"ServerId\");",
+    )
+    .unwrap();
+    let (server, _, _, author) = webhook_world(&db);
+    db.execute(
+        "INSERT INTO \"IntegrationAuthors\" (\"UserId\", \"ServerId\", \"Kind\", \"Slug\", \"OperatorName\", \"OperatorUrl\")
+         VALUES (?1, ?2, 2, 'helium', 'Helium Club', 'https://helium.example')",
+        [&author, &server],
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", BEFORE).unwrap();
+
+    drop(Database::open(&settings).unwrap());
+    let row = || -> [String; 6] {
+        db.query_row("SELECT * FROM \"IntegrationAuthors\"", [], |row| {
+            Ok([
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<_, i64>(2)?.to_string(),
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ])
+        })
+        .unwrap()
+    };
+    let kept = [
+        author.as_str(),
+        server.as_str(),
+        "2",
+        "helium",
+        "Helium Club",
+        "https://helium.example",
+    ];
+    assert_eq!(row(), kept);
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    db.execute("DELETE FROM \"Servers\" WHERE \"Id\" = ?1", [&server])
+        .unwrap();
+    assert_eq!(row(), kept, "and outlives its server");
+}
+
+#[test]
 fn a_database_from_a_newer_server_is_refused_with_its_version_intact() {
     let folder = TempDir::new();
     let settings = database_settings(&folder);
@@ -994,12 +1093,14 @@ fn deleting_a_channel_deletes_its_webhooks_and_deleting_a_server_deletes_all_of_
         .unwrap();
     assert_eq!(count("Webhooks"), 0);
     assert_eq!(count("WebhookIdempotencyKeys"), 0);
-    assert_eq!(count("IntegrationAuthors"), 0);
     assert_eq!(
-        count("Users"),
-        2,
-        "the author row waits for the housekeeping sweep"
+        (count("IntegrationAuthors"), count("Users")),
+        (1, 2),
+        "the author row, with what says whose it was, waits for the housekeeping sweep"
     );
+    db.execute("DELETE FROM \"Users\" WHERE \"Id\" = ?1", [&author])
+        .unwrap();
+    assert_eq!(count("IntegrationAuthors"), 0);
 }
 
 #[test]
@@ -1025,6 +1126,8 @@ fn the_bot_tables_and_columns_exist_and_the_steps_run_again_harmlessly() {
             ("BotInstallations", "ActorKey"),
             ("BotInteractions", "JournalSeq"),
             ("BotInteractions", "ReplacedPostTime"),
+            ("BotInteractions", "Kind"),
+            ("BotInteractions", "SourceMessageId"),
         ] {
             assert!(
                 table_or_column_exists(db, table, Some(column)),

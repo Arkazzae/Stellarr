@@ -154,6 +154,7 @@ export function CommandArgs({
         <MentionList
           id={peopleListId}
           label={t("composer.mentionPeople")}
+          t={t}
           candidates={suggestions.matches}
           selectedIndex={suggestions.selectedIndex}
           onChoose={(person) => pick(current, person)}

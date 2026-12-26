@@ -483,7 +483,7 @@ async fn approve(
         .await?;
     if approval.changed {
         hooks::installations_changed(&state, id);
-        events::commands_changed(&state, &approval.servers);
+        events::grants_changed(&state, &approval.servers);
         state.bot_revisions_alarm().ring();
     }
     Ok(json_response(
@@ -632,7 +632,7 @@ async fn edit(
         hooks::close_connection(&state, id, code);
     }
     if edits.commands {
-        events::commands_changed(&state, &edits.servers);
+        events::grants_changed(&state, &edits.servers);
     }
     Ok(no_store(json_response(
         StatusCode::OK,
@@ -723,6 +723,6 @@ async fn remove(
     hooks::tell_invokers(&state, &ended);
     state.bot_gateway().breaker().forget(id);
     hooks::close_connection(&state, id, CREDENTIAL_ENDED);
-    events::commands_changed(&state, &servers);
+    events::grants_changed(&state, &servers);
     Ok(no_content())
 }

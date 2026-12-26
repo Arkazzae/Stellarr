@@ -31,7 +31,7 @@ pub(super) struct Ready<'a> {
     pub revisions: &'a Revisions,
     /// What this instance accepts and sends beyond the first frames of the
     /// contract, by name.
-    pub features: [&'static str; 1],
+    pub features: [&'static str; 3],
 }
 
 #[derive(Serialize)]
@@ -55,6 +55,15 @@ pub(super) enum Incoming {
     Decline(Frame),
     /// `message.send`, with every member of the frame unchecked.
     Send(Map<String, Value>),
+    /// A frame about playing in a voice channel, unchecked as well.
+    Voice(Voice, Map<String, Value>),
+}
+
+pub(super) enum Voice {
+    Join,
+    Leave,
+    Resume,
+    Now,
 }
 
 /// Why a frame is refused with 1002.
@@ -77,6 +86,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Incoming, Unreadable> {
         "interaction.reply" => Ok(Incoming::Reply(frame(fields))),
         "interaction.decline" => Ok(Incoming::Decline(frame(fields))),
         "message.send" => Ok(Incoming::Send(fields)),
+        "voice.join" => Ok(Incoming::Voice(Voice::Join, fields)),
+        "voice.leave" => Ok(Incoming::Voice(Voice::Leave, fields)),
+        "voice.resume" => Ok(Incoming::Voice(Voice::Resume, fields)),
+        "voice.now" => Ok(Incoming::Voice(Voice::Now, fields)),
         _ => Err(Unreadable::UnknownType),
     }
 }

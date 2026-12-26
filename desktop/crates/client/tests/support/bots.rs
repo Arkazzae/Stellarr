@@ -149,7 +149,7 @@ async fn owner_lifecycle() {
         list.bots[0].installation.as_ref().unwrap().operator.name,
         "New Host"
     );
-    reader.operation(Op::Admin(Request::Commands),|v| matches!(v,ResultView::Admin(Panel::Commands(list)) if list.iter().any(|c|c.name=="roll" && c.options.len()==1))).await;
+    reader.operation(Op::Admin(Request::Commands),|v| matches!(v,ResultView::Admin(Panel::Commands(offer)) if offer.commands.iter().any(|c|c.name=="roll" && c.options.len()==1))).await;
     let list = catalogue(&mut reader, apply(list, ChangeSet::Remove)).await;
     assert!(list.bots[0].installation.is_none());
 }
@@ -239,11 +239,11 @@ async fn reply_names_its_invoker_and_is_removed() {
     let installation = std::cell::RefCell::new(None);
     reader
         .operation(Op::Admin(Request::Commands), |v| {
-            let ResultView::Admin(Panel::Commands(list)) = v else {
+            let ResultView::Admin(Panel::Commands(offer)) = v else {
                 return false;
             };
             installation.replace(
-                list.iter()
+                (offer.commands.iter())
                     .find(|c| c.name == "roll")
                     .map(|c| c.installation_id.clone()),
             );

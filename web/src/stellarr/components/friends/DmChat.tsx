@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 
-import { Icon } from "@stellarr/icons";
+import { Icon, type IconName } from "@stellarr/icons";
 import { Avatar } from "@/components/primitives/Avatar";
 import type { MessageTranslationOptions } from "@/components/room/attachments/TranslatedTextAttachment";
 import { Composer, type ComposerScheduling } from "@/components/room/composer/Composer";
@@ -16,7 +16,7 @@ export interface DmChatProps {
   draftScope?: string;
   restoringFiles?: boolean;
   peer: PersonVM;
-  /** Without the "@"; the intro prints it under the name. */
+  /** Without the "@"; the intro prints it under the name. A bot's is its slug. */
   username: string;
   sections: TranscriptSectionVM[];
   onSend: (text: string) => Promise<void>;
@@ -38,11 +38,15 @@ export interface DmChatProps {
   /** One action under the intro's sentence. */
   introAction?: ReactNode;
   /** The intro's sentence, when it has more to say than the plain one. */
-  introText?: string;
+  introText?: ReactNode;
   /** Draws the entries that are not messages (encryption lines, sealed history). */
   renderNotice?(notice: TranscriptNotice, group: MessageGroupVM): ReactNode;
   /** Writing is not possible here, and this says why; the composer gives way to it. */
   composerBlocked?: ReactNode;
+  /** What stands before that reason; the lock of an encrypted conversation unless something else blocks it. */
+  composerBlockedIcon?: IconName;
+  /** Who is writing, above the composer, where the conversation shows it. */
+  typing?: ReactNode;
   /** Sending later, where the conversation can hold a scheduled message. */
   scheduling?: ComposerScheduling;
 }
@@ -78,6 +82,8 @@ export function DmChat({
   introText,
   renderNotice,
   composerBlocked,
+  composerBlockedIcon = "lock",
+  typing,
   scheduling,
 }: DmChatProps) {
   const t = translation?.t ?? translateForDocument;
@@ -117,6 +123,7 @@ export function DmChat({
         onLoadOlder={onLoadOlderMessages}
         renderNotice={renderNotice}
       />
+      {typing}
       {composerBlocked === undefined ? (
         <Composer
           key={draftScope ?? peer.id}
@@ -137,7 +144,7 @@ export function DmChat({
         />
       ) : (
         <div className="dm-composer-off" role="note">
-          <Icon name="lock" size={16} />
+          <Icon name={composerBlockedIcon} size={16} />
           <span>{composerBlocked}</span>
         </div>
       )}

@@ -247,7 +247,8 @@ impl ChatScene {
         let whose = !row.grouped || front.timeline.visible().next() == Some(i);
         let whose = whose.then_some(author);
         let words = row.spoken(whose, &row.whole(true));
-        let height = front.timeline.height(i).saturating_sub(from);
+        let under = row.notes_height(front.column);
+        let height = front.timeline.height(i).saturating_sub(from + under);
         say(tree, row.target(i, None), strip(from, height), clip, &words);
         for (stop, r) in head {
             match stop {
@@ -295,6 +296,7 @@ impl ChatScene {
                 self.accessible_pictures(tree, front, i, front.view);
                 self.accessible_poll(tree, front, i);
                 self.accessible_event(tree, front, i);
+                self.accessible_notes(tree, front, i);
             }
         };
         for &(c, field) in stops {

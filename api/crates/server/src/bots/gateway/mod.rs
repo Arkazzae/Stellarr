@@ -7,6 +7,8 @@
 //!
 //! - [`upgrade`] is the HTTP side: the credential, the failed-authentication
 //!   limit, 401 and 429 before the upgrade, 4401 and 4403 after it.
+//! - [`sound`] is the other WebSocket, `/hubs/bots/voice`, which carries what
+//!   a bot plays in a voice channel (`voice/players`).
 //! - `connection` is one worker's connection: `ready`, the pings, the frames
 //!   in, and how it ends.
 //! - `registry` says which application has a live connection: one each, the
@@ -26,6 +28,7 @@ mod failures;
 mod frames;
 mod lookup;
 mod registry;
+mod sound;
 mod upgrade;
 
 use std::time::Duration;
@@ -35,6 +38,7 @@ use tokio::sync::OnceCell;
 
 pub use self::frames::Revisions;
 pub use self::registry::Presence;
+pub(super) use self::upgrade::{Refused, application, too_many};
 use self::failures::AuthFailures;
 use self::registry::{Command, Registry};
 use crate::bots::breaker::Breaker;
@@ -52,8 +56,18 @@ const PATH: &str = "/hubs/bots";
 /// The subprotocol a worker asks for.
 pub const SUBPROTOCOL: &str = "stellarr.bot.v1";
 
-/// The most bytes a frame may hold, in either direction.
+/// The most bytes a frame of the instance holds.
 pub const MAX_FRAME_BYTES: usize = 32 * 1024;
+
+/// The most bytes a frame of a worker may hold, which `ready` tells it. The
+/// longest answer to a mention is as long as the longest message, 100,000
+/// UTF-16 units, and JSON writes one of them in at most six bytes.
+pub const MAX_WORKER_FRAME_BYTES: usize = 640 * 1024;
+const _: () = assert!(6 * crate::messages::MAX_CODE_CONTENT_UNITS + 1024 <= MAX_WORKER_FRAME_BYTES);
+
+/// The feature of `ready` for bots that a message calls and that read while
+/// they answer (`calls`, `reading`).
+pub const CONVERSATIONS: &str = "conversations";
 
 /// A connection that was silent for too long is closed with this code.
 pub const GOING_AWAY: u16 = 1001;
@@ -140,9 +154,10 @@ impl Gateway {
     }
 }
 
-/// The gateway's endpoint at `/hubs/bots`.
+/// The gateway's endpoint at `/hubs/bots`, and `/hubs/bots/voice` below it.
 pub fn endpoints(state: AppState) -> Endpoints {
-    Endpoints::new().service(PATH, upgrade::router(state))
+    let router = upgrade::router(state.clone()).merge(sound::router(state));
+    Endpoints::new().service(PATH, router)
 }
 
 /// Whether the application has a worker: connected, inside the grace after its

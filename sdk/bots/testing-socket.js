@@ -1,5 +1,5 @@
 // The server's side of a WebSocket (RFC 6455), as small as a test needs: text and close frames out (unmasked),
-// masked client frames in. The runtime has a client only. `bots/testing.js` and the SDK's own tests use it.
+// masked client frames in, text and binary. The runtime has a client only. `bots/testing.js` and the SDK's own tests use it.
 import { createHash } from "node:crypto";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -25,7 +25,10 @@ export class Connection {
     this.buffer = Buffer.alloc(0);
     this.sentClose = false;
     this.fragments = [];
+    this.binary = [];
+    this.isBinary = false;
     this.listener = null;
+    this.binaryListener = null;
     socket.on("data", chunk => { this.buffer = Buffer.concat([this.buffer, chunk]); this.#parse(); });
     socket.on("close", () => { this.ended = true; this.#wake(); });
     socket.on("error", () => {});
@@ -53,11 +56,19 @@ export class Connection {
   }
 
   #frame(fin, opcode, payload) {
-    if (opcode === 0 || opcode === 1) {
+    if (opcode <= 2) {
+      if (opcode !== 0) this.isBinary = opcode === 2;
       this.fragments.push(payload);
       if (!fin) return;
-      const text = Buffer.concat(this.fragments).toString("utf8");
+      const message = Buffer.concat(this.fragments);
       this.fragments = [];
+      if (this.isBinary) {
+        this.binary.push(message);
+        this.binaryListener?.(message);
+        this.#wake();
+        return;
+      }
+      const text = message.toString("utf8");
       this.raw.push(text);
       try { this.received.push(JSON.parse(text)); } catch { this.received.push({ unreadable: text }); }
       this.listener?.(this.received.at(-1));
@@ -75,6 +86,8 @@ export class Connection {
 
   /** Calls `listener` with every frame the client sends from now on. */
   listen(listener) { this.listener = listener; }
+  /** The same for every binary message, as a Buffer; `binary` holds them all. */
+  listenBinary(listener) { this.binaryListener = listener; }
 
   /** Sends an object as one JSON text frame. */
   send(value) { this.sendText(JSON.stringify(value)); }

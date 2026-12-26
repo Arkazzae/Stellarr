@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { formatShortDate } from "@/components/settings/paneFormat";
-import { ANSWERS, BotRefusedError, POSTS, type BotChange, type BotRefusalReason } from "@/ports";
+import { ANSWERS, BotRefusedError, DIRECT, MENTIONS, POSTS, READS, type BotChange, type BotRefusalReason } from "@/ports";
 import { answerConfirm, renderInConfirm, renderWithConfirm } from "@/test/confirm";
 import {
   BOT_CHANNELS,
@@ -248,6 +248,54 @@ describe("the bots pane: the install review", () => {
     });
   });
 
+  it("names what a bot that is talked to may do in the words every client uses, and installs it where it can be called", async () => {
+    const { user, p } = await openReview({}, { permissions: [MENTIONS, READS], commands: [] });
+
+    const asks = screen.getByRole("list", { name: t("srv.bots.review.callsAsks") });
+    expect(within(asks).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Odpowiadać, gdy ktoś napisze @dice albo odpowie na jego wiadomość",
+      "Czytać ostatnie wiadomości z kanału, gdy ktoś go tam zawoła, razem z imionami, godzinami i załącznikami",
+    ]);
+    // It has no commands, so nothing is said of them.
+    expect(screen.queryByRole("region", { name: t("srv.bots.commands") })).toBeNull();
+
+    const channels = screen.getByRole("region", { name: "Kanały, na których można go zawołać" });
+    await user.click(within(channels).getByRole("checkbox", { name: "#general" }));
+    await user.click(screen.getByRole("button", { name: t("srv.bots.install") }));
+
+    expect(p.onInstall).toHaveBeenCalledExactlyOnceWith("a-dice", { channelIds: ["c-general"] });
+  });
+
+  it("installs a bot that only answers in private without a channel, once it was said what it receives there", async () => {
+    const { user, p } = await openReview({}, { permissions: [DIRECT], commands: [] });
+
+    const asks = screen.getByRole("list", { name: t("srv.bots.review.callsAsks") });
+    expect(within(asks).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Odpowiadać członkom, którzy napiszą do niego prywatnie",
+    ]);
+    expect(screen.getByText(t("srv.bots.review.direct", { operator: isolate("Dice Club") }))).toBeVisible();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await user.click(screen.getByRole("button", { name: t("srv.bots.install") }));
+
+    expect(p.onInstall).toHaveBeenCalledExactlyOnceWith("a-dice", {});
+  });
+
+  it("lets a bot that also answers in private be installed with no channel, and says what that means", async () => {
+    const { user, p } = await openReview({}, { permissions: [MENTIONS, DIRECT], commands: [] });
+
+    expect(screen.getByText(t("srv.bots.review.onlyPrivate"))).toBeVisible();
+    await user.click(screen.getByRole("button", { name: t("srv.bots.install") }));
+
+    expect(p.onInstall).toHaveBeenCalledExactlyOnceWith("a-dice", { channelIds: [] });
+  });
+
+  it("does not say of a bot that reads the channel that a command keeps other messages from it", async () => {
+    await openReview({}, { permissions: [ANSWERS, READS] });
+
+    expect(screen.queryByText(t("srv.bots.review.sendsNot"))).toBeNull();
+    expect(screen.getByText(t("srv.bots.review.sendsNotReads"))).toBeVisible();
+  });
+
   it("stays on the review when the person was sent to confirm a second step instead", async () => {
     const onInstall = vi.fn(async () => undefined);
     const { user } = await openReview({ onInstall });
@@ -345,6 +393,31 @@ describe("the bots pane: an installed bot", () => {
     await user.click(within(posts).getByRole("button", { name: t("srv.bots.manage.saveChannels") }));
 
     expect(p.onChannels).toHaveBeenCalledExactlyOnceWith("a-dice", { messageChannelIds: [] });
+  });
+
+  it("says what an installed bot that is talked to may do, and saves the channels it can be called in", async () => {
+    const { user, p } = await openManage(
+      installedBot({ permissions: [MENTIONS], channelIds: ["c-games"] }, { permissions: [MENTIONS], commands: [] }),
+    );
+
+    const may = screen.getByRole("list", { name: t("srv.bots.manage.callsMay") });
+    expect(within(may).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Odpowiadać, gdy ktoś napisze @dice albo odpowie na jego wiadomość",
+    ]);
+    const channels = screen.getByRole("region", { name: t("srv.bots.channels") });
+    await user.click(within(channels).getByRole("checkbox", { name: "#general" }));
+    await user.click(within(channels).getByRole("button", { name: t("srv.bots.manage.saveChannels") }));
+
+    expect(p.onChannels).toHaveBeenCalledExactlyOnceWith("a-dice", { channelIds: ["c-games", "c-general"] });
+  });
+
+  it("speaks of no channel for a bot that works without one, since members write to it in private", async () => {
+    await openManage(
+      installedBot({ permissions: [DIRECT], channelIds: [] }, { permissions: [DIRECT], commands: [] }),
+    );
+
+    expect(screen.getByText(t("srv.bots.explain.activeDirect"))).toBeVisible();
+    expect(screen.queryByRole("region", { name: t("srv.bots.channels") })).toBeNull();
   });
 
   it("offers only the channels for what the accepted revision may do", async () => {
@@ -487,6 +560,16 @@ describe("the bots pane: an installed bot", () => {
       "the permission to post, given up",
       { what: "permission.removed", command: null, option: null, permission: POSTS },
       t("srv.bots.change.mayNotPost"),
+    ],
+    [
+      "the permission to answer to its name",
+      { what: "permission.added", command: null, option: null, permission: MENTIONS },
+      t("srv.bots.change.permissionGained", { permission: "Odpowiadać, gdy ktoś napisze @dice albo odpowie na jego wiadomość" }),
+    ],
+    [
+      "the permission to read the channel, given up",
+      { what: "permission.removed", command: null, option: null, permission: READS },
+      t("srv.bots.change.permissionLost", { permission: "Czytać ostatnie wiadomości z kanału, gdy ktoś go tam zawoła, razem z imionami, godzinami i załącznikami" }),
     ],
     ["a change it has no word for", { what: "other", command: null, option: null, permission: null }, t("srv.bots.change.other")],
   ];

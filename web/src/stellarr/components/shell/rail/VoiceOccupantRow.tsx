@@ -97,7 +97,10 @@ export const VoiceOccupantRow = memo(function VoiceOccupantRow({
         size="xs"
         speaking={speaking}
       />
-      <span className="occ-name">{person.displayName}</span>
+      <span className="occ-name" title={person.bot ? person.nowPlaying ?? undefined : undefined}>
+        {person.bot ? "♫ " : null}{person.displayName}
+        {person.bot && person.nowPlaying ? <> · <bdi>{person.nowPlaying}</bdi></> : null}
+      </span>
       {camera ? (
         <span className="occ-camera" role="img" aria-label={t("shell.cameraOn")} title={t("shell.cameraOn")}>
           <Icon name="camera" size={13} />

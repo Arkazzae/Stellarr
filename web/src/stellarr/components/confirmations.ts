@@ -135,6 +135,17 @@ export function blockPerson(t: Translator, subject: ConfirmSubject): ConfirmRequ
   };
 }
 
+/** A bot is blocked for its private conversation, which is all there is with it. */
+export function blockBot(t: Translator, subject: ConfirmSubject): ConfirmRequest {
+  return {
+    title: t("confirm.blockBotTitle"),
+    description: t("confirm.blockBotDescription"),
+    subject,
+    confirmLabel: t("common.block"),
+    danger: true,
+  };
+}
+
 export function kickPerson(t: Translator, subject: ConfirmSubject): ConfirmRequest {
   return {
     title: t("confirm.kickTitle"),

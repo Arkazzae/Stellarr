@@ -1,6 +1,6 @@
 # Activity notifications
 
-Users can opt into **email** and **Web Push** notifications for **channel mentions** (`@username`) and **direct messages** under **Settings → Notifications**. Preferences are evaluated when a message is posted; opting in later never backfills alerts for older messages.
+Users can opt into **email** and **Web Push** notifications for **channel mentions** (`@username`) and **direct messages** under **Settings → Notifications**. The answer of a [bot](bots.md) to a member who called it is announced to that member as a mention is, by push and not by email. Preferences are evaluated when a message is posted; opting in later never backfills alerts for older messages.
 
 ## Zero-metadata privacy model
 
@@ -9,6 +9,7 @@ External mail relays and browser push services never see conversation metadata o
 - **Opaque payloads:** Both email and Web Push omit sender names, server/channel names, and message text (for standard and E2EE conversations alike), using fixed localized copy (`STELLARR_LANGUAGE`):
   - Mention: *"Someone mentioned you in a channel. Open Stellarr to read it."*
   - Direct message: *"You have a new direct message. Open Stellarr to read it."*
+  - Answer of a bot: *"A bot answered your message in a channel. Open Stellarr to read it."*
 - **Self-contained HTML mail:** Uses Stellarr's *Midnight* template (`api/crates/mail/src/layout.rs`) with inline CID PNG icons—zero external image or font fetches when opened in a mail client.
 - **Redacted logs:** Recipient emails, push endpoints, P-256DH/auth keys, and message text are never logged.
 

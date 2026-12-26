@@ -322,7 +322,7 @@ async fn nothing_is_allowed_until_the_owner_chooses_a_channel_and_a_channel_for_
     assert_eq!(edited["state"], "active", "it still has a channel for one of the two");
     // A worker that connects is told at once.
     let bot = BotClient::connect(s.server.address(), &token).await;
-    assert_eq!(bot.ready()["features"], json!(["messages.send"]));
+    assert_eq!(bot.ready()["features"], json!(["messages.send", "conversations", "voice.play"]));
     assert_eq!(bot.destinations(), [json!({ "installationId": installation, "channelIds": [s.news] })]);
 }
 

@@ -188,7 +188,11 @@ impl ChatScene {
                 } else {
                     &u.display_name
                 };
-                let handle = format!("@{}", u.username);
+                let handle = if u.is_bot() {
+                    web!("integration.tag.bot").to_owned()
+                } else {
+                    format!("@{}", u.username)
+                };
                 let (face, button) = rows.person(name, &handle, sheet_button(label));
                 rows.decor(Decor::Blocked(face, i as u16));
                 rows.control(button, Target::Unblock(i as u16), label);

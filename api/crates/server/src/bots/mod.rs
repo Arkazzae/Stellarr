@@ -26,11 +26,23 @@
 //! `bot-interactions` that ends what nobody answered, and `breaker` what the
 //! instance does about a worker that answers nothing.
 //!
+//! `calls` is the other way to a bot: a member's message that names it or replies
+//! to it. `reading` is what a bot may read while it answers, the two routes
+//! under `/api/bot` that take its credential, and `typing` the worker
+//! `bot-typing`, which shows the channel that it is writing.
+//!
+//! `private` is the conversation a member has with a bot alone, in which every
+//! message calls it.
+//!
 //! `sends` is what a bot posts on its own, in the channels its server's owner
 //! chose for that, and how its worker is told which those are.
+//!
+//! `playing` is what lets a bot into the voice channel of a member who called
+//! it, and takes it out again; what it does there is `voice/players`.
 
 mod arguments;
 mod breaker;
+pub(crate) mod calls;
 mod catalog;
 mod commands;
 mod digest;
@@ -45,11 +57,17 @@ mod invoke;
 pub mod journal;
 pub mod manifest;
 mod outcome;
+pub mod playing;
+pub(crate) mod private;
+pub mod reading;
 pub mod replies;
 pub mod revisions;
 pub mod sends;
 mod store;
 pub mod timeouts;
+pub mod typing;
+
+pub use commands::conversation_rights;
 
 use crate::http::{ApiError, Endpoints, Problem};
 
@@ -75,6 +93,12 @@ pub fn routes() -> Endpoints {
                 .json_body_up_to(INVOCATION_BODY_BYTES)
                 .authorized()
                 .get("/api/interactions/{interactionId}", outcome::read)
-                .authorized(),
+                .authorized()
+                // A bot's credential and no session: `reading` asks for it.
+                .get("/api/bot/interactions/{interactionId}/messages", reading::messages)
+                .get(
+                    "/api/bot/interactions/{interactionId}/attachments/{attachmentId}",
+                    reading::attachment,
+                ),
         )
 }

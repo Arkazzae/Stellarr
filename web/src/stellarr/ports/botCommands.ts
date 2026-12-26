@@ -1,8 +1,11 @@
 /*
- * Bot commands: what a server's bots offer in a channel, the invocation of
- * one, and how it ends. A bot's answer is an ordinary message; this port is
- * the part that is not: the list, the call, the outcome that comes back to the
- * person who gave the command, and the refusals of the call.
+ * Calling a bot: what a server's bots offer in a channel, the invocation of a
+ * command, and how a call ends. A bot is also called by its name in a message,
+ * by an answer to one of its messages or by anything written to it in private,
+ * which the instance reads from the message itself, so there is nothing to
+ * invoke for those. A bot's answer is an ordinary message; this port is the
+ * part that is not: the list, the command, the outcome that comes back to the
+ * person who called, and the refusals of the command.
  */
 
 export type BotOptionType = "string" | "integer" | "boolean";
@@ -34,6 +37,24 @@ export interface BotCommand {
   options: readonly BotCommandOption[];
 }
 
+/** A bot the reader can call in a channel, whichever way it is called. */
+export interface CallableBot extends BotIdentity {
+  installationId: string;
+  /** It answers to `@slug` and to an answer to one of its messages, not only to commands. */
+  mentions: boolean;
+  /** It is given the channel's recent messages when somebody calls it there. */
+  readsHistory: boolean;
+  /** One that is not connected stays listed, and answers nobody until it is back. */
+  online: boolean;
+}
+
+/** What the bots offer in a channel: their commands, and the bots themselves. */
+export interface ChannelCommands {
+  commands: readonly BotCommand[];
+  /** Empty on an instance that does not list them. */
+  bots: readonly CallableBot[];
+}
+
 /** A value of one option, in the type its option has. */
 export type BotArgument = string | number | boolean;
 
@@ -46,8 +67,18 @@ export interface BotInvocation {
   requestId: string;
 }
 
-/** The states an interaction can be in (the contract's section 5). */
-export type InteractionState = "pending" | "answered" | "declined" | "timeout" | "invalid";
+/**
+ * How a bot was called: by a command, by its name in a message, by an answer to
+ * its message, or by a message in the private conversation with it.
+ */
+export type InteractionKind = "command" | "mention" | "reply" | "direct";
+
+/**
+ * The states an interaction can be in (the contract's section 5). Only a
+ * message ends as `unavailable`: a command for a bot that is not there is
+ * refused when it is given.
+ */
+export type InteractionState = "pending" | "answered" | "declined" | "timeout" | "invalid" | "unavailable";
 
 /** The states it ends in. */
 export type InteractionOutcome = Exclude<InteractionState, "pending">;
@@ -67,12 +98,20 @@ export interface AcceptedInteraction {
  */
 export interface InteractionResult {
   interactionId: string;
-  channelId: string;
+  /** Where it was called; null when that was in private. */
+  channelId: string | null;
+  /** The private conversation it was called in, and null otherwise. */
+  conversationId: string | null;
   outcome: InteractionState;
   /** The bot's reply, when it answered. */
   messageId: string | null;
   /** The bot's own words for declining; literal text, which nothing translates. */
   reason: string | null;
+  kind: InteractionKind;
+  /** The message that called; null for a command. */
+  sourceMessageId: string | null;
+  /** Whom it was put to; null when the bot has left the server, or the instance does not say. */
+  bot: BotIdentity | null;
 }
 
 /** Which of the four 429s it was, when the instance says; otherwise `unknown`. */
@@ -104,8 +143,8 @@ export class BotCommandRefusedError extends Error {
 export type BotCommandsChange = "commands" | "permissions" | "access";
 
 export interface BotCommandsPort {
-  /** The commands the reader may invoke in the channel; refuses (not found) for one they cannot see. */
-  list(channelId: string, signal?: AbortSignal): Promise<BotCommand[]>;
+  /** What the reader may call in the channel; refuses (not found) for one they cannot see. */
+  list(channelId: string, signal?: AbortSignal): Promise<ChannelCommands>;
   /** Gives a command. Resolves at the 202; refuses with a `BotCommandRefusedError`. */
   invoke(channelId: string, invocation: BotInvocation): Promise<AcceptedInteraction>;
   /** How an interaction stands; for a client that missed its `CommandFinished`. */

@@ -201,6 +201,26 @@ async fn a_friend_is_still_told_when_strangers_may_not_message() {
     assert!(world.rows(message).await.iter().any(|row| row.status == "sent"));
 }
 
+#[tokio::test]
+async fn a_bots_answer_is_told_to_somebody_who_takes_no_private_messages_from_people() {
+    let world = World::new(&[]).await;
+    ada_with_everything(&world).await;
+    let (ada, server) = (world.ada, world.server);
+    let bot = world
+        .write(move |tx| {
+            tx.execute("UPDATE \"UserPreferences\" SET \"AllowDirectMessages\" = 0 WHERE \"UserId\" = ?1", [ada])?;
+            crate::integrations::create_author(tx, crate::integrations::Kind::Bot, server, Id::random(), "Helium")
+        })
+        .await;
+    let fake = FakePush::start(Behaviour::Status(201)).await;
+    let (_, message) = world.direct_message(bot, ada).await;
+
+    dispatch(&world.state, &wired_to(&world, &fake), soon()).await.unwrap();
+
+    assert_eq!(fake.seen().len(), 1);
+    assert!(world.rows(message).await.iter().any(|row| row.status == "sent"));
+}
+
 // ---- Calls on a whole channel
 
 /// What became of each row of a message, as (channel, status), mail first.

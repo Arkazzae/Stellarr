@@ -14,9 +14,13 @@ import {
   type AcceptedInteraction,
   type BotCommand,
   type BotCommandOption,
+  type BotIdentity,
   type BotInvocation,
   type BotRefusal,
   type BotWaitCause,
+  type CallableBot,
+  type ChannelCommands,
+  type InteractionKind,
   type InteractionResult,
   type InteractionState,
 } from "@/ports/botCommands";
@@ -37,7 +41,16 @@ export const BOT_COMMAND_EVENTS = Object.freeze({
 /** The problem code of a 503 for a bot that is not there. */
 export const BOT_UNAVAILABLE_CODE = "bot_unavailable";
 
-const STATES: readonly InteractionState[] = ["pending", "answered", "declined", "timeout", "invalid"];
+const STATES: readonly InteractionState[] = [
+  "pending",
+  "answered",
+  "declined",
+  "timeout",
+  "invalid",
+  "unavailable",
+];
+
+const KINDS: readonly InteractionKind[] = ["command", "mention", "reply", "direct"];
 
 function stateOf(value: unknown): InteractionState | null {
   return STATES.find((state) => state === value) ?? null;
@@ -47,6 +60,15 @@ function expectState(source: Record<string, unknown>, key: string, path: string)
   const state = stateOf(source[key]);
   if (state === null) throw new ApiError("malformed", `${path}: "${key}" is not a state of an interaction`);
   return state;
+}
+
+/** An instance that knows no other way to call a bot says nothing about it: it was a command. */
+function kindOf(source: Record<string, unknown>, path: string): InteractionKind {
+  const value = source["kind"];
+  if (value === undefined || value === null) return "command";
+  const kind = KINDS.find((known) => known === value);
+  if (kind === undefined) throw new ApiError("malformed", `${path}: "kind" is not a way to call a bot`);
+  return kind;
 }
 
 const parseOption: Parse<BotCommandOption> = (value, path) => {
@@ -63,16 +85,20 @@ const parseOption: Parse<BotCommandOption> = (value, path) => {
   };
 };
 
+const parseBot: Parse<BotIdentity> = (value, path) => {
+  const record = expectRecord(value, path);
+  return {
+    name: expectString(record, "name", path),
+    slug: expectString(record, "slug", path),
+    authorId: expectString(record, "authorId", path),
+  };
+};
+
 export const parseBotCommand: Parse<BotCommand> = (value, path) => {
   const record = expectRecord(value, path);
-  const bot = expectRecord(record["bot"], `${path}.bot`);
   return {
     installationId: expectString(record, "installationId", path),
-    bot: {
-      name: expectString(bot, "name", `${path}.bot`),
-      slug: expectString(bot, "slug", `${path}.bot`),
-      authorId: expectString(bot, "authorId", `${path}.bot`),
-    },
+    bot: parseBot(record["bot"], `${path}.bot`),
     name: expectString(record, "name", path),
     description: expectString(record, "description", path),
     options: expectArray(record["options"], `${path}.options`).map((option) =>
@@ -81,21 +107,42 @@ export const parseBotCommand: Parse<BotCommand> = (value, path) => {
   };
 };
 
+export const parseCallableBot: Parse<CallableBot> = (value, path) => {
+  const record = expectRecord(value, path);
+  return {
+    ...parseBot(record, path),
+    installationId: expectString(record, "installationId", path),
+    mentions: expectBoolean(record, "mentions", path),
+    readsHistory: expectBoolean(record, "readsHistory", path),
+    online: expectBoolean(record, "online", path),
+  };
+};
+
+/** The items this client can read, in order; one it cannot is left out. */
+function readable<T>(items: readonly unknown[], parse: Parse<T>, path: string): T[] {
+  return items.flatMap((item) => {
+    try {
+      return [parse(item, path)];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /**
  * The list as `GET /api/channels/{id}/commands` answers. A command this client
  * cannot read (an option of a type it does not know) is left out and the rest
- * are kept: one odd manifest must not take every other bot's commands away.
+ * are kept: one odd manifest must not take every other bot's commands away. A
+ * bot is read the same way. An instance that lists no bots lets them be called
+ * by command alone.
  */
-export const parseBotCommandList: Parse<BotCommand[]> = (value, path) => {
-  const commands: BotCommand[] = [];
-  for (const item of expectArray(expectRecord(value, path)["commands"], `${path}.commands`)) {
-    try {
-      commands.push(parseBotCommand(item, `${path}.commands[]`));
-    } catch {
-      // Left out: see above.
-    }
-  }
-  return commands;
+export const parseChannelCommands: Parse<ChannelCommands> = (value, path) => {
+  const record = expectRecord(value, path);
+  const bots = record["bots"];
+  return {
+    commands: readable(expectArray(record["commands"], `${path}.commands`), parseBotCommand, `${path}.commands[]`),
+    bots: Array.isArray(bots) ? readable(bots, parseCallableBot, `${path}.bots[]`) : [],
+  };
 };
 
 /** The 202 of an invocation. A repeat of a request can answer a state that is already an end. */
@@ -112,12 +159,20 @@ export const parseAccepted: Parse<AcceptedInteraction> = (value, path) => {
 /** The body of `GET /api/interactions/{id}`. */
 export const parseInteractionResult: Parse<InteractionResult> = (value, path) => {
   const record = expectRecord(value, path);
+  const bot = record["bot"];
+  const kind = kindOf(record, path);
+  // Each way to call happens in one kind of place, and the end says which one.
+  const direct = kind === "direct";
   return {
     interactionId: expectString(record, "interactionId", path),
-    channelId: expectString(record, "channelId", path),
+    channelId: direct ? null : expectString(record, "channelId", path),
+    conversationId: direct ? expectString(record, "conversationId", path) : null,
     outcome: expectState(record, "outcome", path),
     messageId: nullableString(record, "messageId", path),
     reason: nullableString(record, "reason", path),
+    kind,
+    sourceMessageId: nullableString(record, "sourceMessageId", path),
+    bot: bot === undefined || bot === null ? null : parseBot(bot, `${path}.bot`),
   };
 };
 
@@ -205,7 +260,7 @@ async function call<T>(
 }
 
 export interface BotCommandApiClient {
-  listBotCommands(channelId: string, signal?: AbortSignal): Promise<BotCommand[]>;
+  listBotCommands(channelId: string, signal?: AbortSignal): Promise<ChannelCommands>;
   invokeBotCommand(channelId: string, invocation: BotInvocation): Promise<AcceptedInteraction>;
   readInteraction(interactionId: string): Promise<InteractionResult>;
 }
@@ -213,7 +268,7 @@ export interface BotCommandApiClient {
 export function botCommandCalls(): BotCommandApiClient {
   return {
     listBotCommands: (channelId, signal) =>
-      call(route`/api/channels/${channelId}/commands`, { method: "GET", headers: ACCEPT_JSON }, parseBotCommandList, signal),
+      call(route`/api/channels/${channelId}/commands`, { method: "GET", headers: ACCEPT_JSON }, parseChannelCommands, signal),
     invokeBotCommand: (channelId, invocation) =>
       call(
         route`/api/channels/${channelId}/commands`,

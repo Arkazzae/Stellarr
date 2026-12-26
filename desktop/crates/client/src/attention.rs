@@ -64,6 +64,8 @@ pub struct Entry {
 pub enum News {
     /// Somebody called on the reader in this channel.
     Mention(String),
+    /// A bot answered the reader's message in this channel.
+    Answer(String),
     /// Something about this event.
     Event(Happening, String),
 }
@@ -111,7 +113,13 @@ impl Entry {
             return None;
         }
         match source.package_id.as_str() {
-            "stellarr.mention" => Some(News::Mention(target.channel_id.clone()?)),
+            "stellarr.mention" => {
+                let channel = target.channel_id.clone()?;
+                Some(match source.module_id.as_str() {
+                    "reply" => News::Answer(channel),
+                    _ => News::Mention(channel),
+                })
+            }
             "stellarr.events" => {
                 let what = match source.module_id.as_str() {
                     "reminder" => Happening::Reminder,
@@ -159,7 +167,10 @@ fn an_unread_entry_of_the_named_number_is_news() {
         "source":{"packageId":"stellarr.mention","moduleId":"Nils"},
         "target":{"type":"channel","channelId":"c"}
     });
-    assert_eq!(news(mention), Some(News::Mention("c".into())));
+    assert_eq!(news(mention.clone()), Some(News::Mention("c".into())));
+    let mut answer = mention;
+    answer["source"]["moduleId"] = "reply".into();
+    assert_eq!(news(answer), Some(News::Answer("c".into())));
     // The one before a deleted entry, one already read, another package's.
     assert_eq!(news(json!({"sequence":6})), None);
     assert_eq!(news(json!({"readAt":"2026-12-22T10:00:00Z"})), None);

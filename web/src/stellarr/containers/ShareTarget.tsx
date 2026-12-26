@@ -135,7 +135,8 @@ export function ShareTarget({ id, finish }: { id: string; finish(): void }) {
                 {directory.textChannels.filter(ch => allowed.includes(ch.id)).map(ch => <option key={ch.id} value={"channel:" + ch.id}># {ch.name}</option>)}
               </optgroup>
               <optgroup label={t("pwa.shareDm")}>
-                {friends.conversations.map(c => <option key={c.id} value={"dm:" + c.id}>{c.peer.displayName} (@{c.peer.username})</option>)}
+                {friends.conversations.filter(c => c.bot?.available !== false).map(c =>
+                  <option key={c.id} value={"dm:" + c.id}>{c.peer.displayName} (@{c.bot?.slug ?? c.peer.username})</option>)}
                 {friends.friends.filter(f => !friends.conversations.some(c => c.peer.id === f.user.id)).map(f =>
                   <option key={f.user.id} value={"friend:" + f.user.id}>{f.user.displayName} (@{f.user.username})</option>)}
               </optgroup>

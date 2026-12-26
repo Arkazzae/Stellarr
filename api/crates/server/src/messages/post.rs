@@ -190,14 +190,17 @@ pub fn post(
 }
 
 /// What marks a stored message as one an integration posted: a webhook's, a
-/// bot's reply with the member who invoked the command and its name, or what a
-/// bot sent on its own, with neither. The marker is stored with the message and shown with it; a member cannot set
-/// one.
+/// bot's reply with the member who invoked the command and its name, a bot's
+/// answer to a message that called it, with that member and the message it
+/// replies to, or what a bot sent on its own, with none of them. The marker is
+/// stored with the message and shown with it; a member cannot set one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
     pub kind: Kind,
     pub invoker: Option<Id>,
     pub command: Option<String>,
+    /// The message the posted one replies to, which is in the same channel.
+    pub answers: Option<Id>,
 }
 
 impl Marker {
@@ -207,6 +210,7 @@ impl Marker {
             kind: Kind::Webhook,
             invoker: None,
             command: None,
+            answers: None,
         }
     }
 
@@ -216,6 +220,17 @@ impl Marker {
             kind: Kind::Bot,
             invoker: Some(invoker),
             command: Some(command.to_string()),
+            answers: None,
+        }
+    }
+
+    /// A bot's answer to `message`, with which `invoker` called it.
+    pub fn answer(invoker: Id, message: Id) -> Marker {
+        Marker {
+            kind: Kind::Bot,
+            invoker: Some(invoker),
+            command: None,
+            answers: Some(message),
         }
     }
 
@@ -226,6 +241,7 @@ impl Marker {
             kind: Kind::Bot,
             invoker: None,
             command: None,
+            answers: None,
         }
     }
 }
@@ -274,7 +290,7 @@ pub fn post_integration(
     db.prepare_cached(
         "INSERT INTO \"Messages\" (\"Id\", \"ChannelId\", \"AuthorId\", \"IsSystem\", \"Content\", \"CreatedAt\", \"EditedAt\",
              \"PinnedAt\", \"ReplyToMessageId\", \"GroupMention\", \"IntegrationKind\", \"InvokerId\", \"CommandName\")
-         VALUES (?1, ?2, ?3, 0, ?4, ?5, NULL, NULL, NULL, 0, ?6, ?7, ?8)",
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, NULL, NULL, ?9, 0, ?6, ?7, ?8)",
     )?
     .execute(params![
         id,
@@ -284,7 +300,8 @@ pub fn post_integration(
         Timestamp::now(),
         marker.kind.code(),
         marker.invoker,
-        marker.command
+        marker.command,
+        marker.answers
     ])?;
     let message = dto::load(db, messages, &[id], None)?
         .into_iter()
@@ -696,8 +713,12 @@ pub async fn create(
     };
 
     // The message is stored by now, so a client that hangs up must not keep
-    // the others from hearing about it (the handler runs to its end).
-    announce(&state, server, caller.user, &stored).await?;
+    // the others from hearing about it (the handler runs to its end). A bot it
+    // calls is called after that, in a task of its own: the author waits for
+    // none of it, and no fault of it reaches them.
+    let announced = announce(&state, server, caller.user, &stored).await;
+    crate::bots::calls::consider(&state, server, caller.user, &stored.message);
+    announced?;
 
     let mut response = json_response(StatusCode::CREATED, &stored.message);
     if let Ok(location) = HeaderValue::from_str(&format!(

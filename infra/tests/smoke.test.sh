@@ -8,9 +8,10 @@
 # it with the operator's tool and a restart, signs in again, and runs `stellarr
 # status`. The webhook and bot legs go through the bundled nginx over HTTPS, as
 # a worker on the public address would. A sibling container on the instance's
-# Docker network then opens /hubs/bots over plain HTTP, which nginx serves to a
-# private peer, and is redirected everywhere else; a peer outside the private
-# ranges, and a peer listed as a trusted proxy, are redirected there too.
+# Docker network then opens /hubs/bots over plain HTTP, asks for what a bot
+# reads and for the connection of its sound, which nginx serves to a private
+# peer, and is redirected everywhere else; a peer outside the private ranges,
+# and a peer listed as a trusted proxy, are redirected there too.
 # A message written after the backup must be gone after the restore, so that a
 # restore that did nothing fails.
 #
@@ -322,6 +323,24 @@ expect_plain_gateway() {
   grep -q '"type":"ready"' <<<"$reply" || fail "The gateway sent no ready frame to the sibling: $(tail -c 300 <<<"$reply")"
 }
 
+# The sibling's read must reach the instance: it knows the token, and has no
+# interaction of that id.
+expect_plain_read() {
+  local reply
+  reply=$(sibling "$1" "$2" '' "Authorization: Bearer $3") || fail "A sibling could not run: $reply"
+  head -n 1 <<<"$reply" | grep -q ' 404 ' || fail "Plain $2 from a sibling did not reach the instance: $(head -c 300 <<<"$reply")"
+  grep -qi '^cache-control: no-store' <<<"$reply" || fail "The answer to $2 is not the instance's: $(head -c 300 <<<"$reply")"
+}
+
+# The upgrade for a bot's sound must reach the instance, which is asked for the
+# gateway's subprotocol there and takes none but the sound's own.
+expect_plain_sound() {
+  local reply
+  reply=$(sibling "$1" /hubs/bots/voice "$2") || fail "A sibling could not run: $reply"
+  head -n 1 <<<"$reply" | grep -q ' 400 ' || fail "Plain /hubs/bots/voice from a sibling did not reach the instance: $(head -c 300 <<<"$reply")"
+  grep -q 'stellarr.bot.voice.v1' <<<"$reply" || fail "The answer to /hubs/bots/voice is not the instance's: $(head -c 300 <<<"$reply")"
+}
+
 # Starts the instance; the arguments are more docker run options.
 start_instance() {
   docker run -d --name "$name" -v "$volume:/data/stellarr" --network "$network" \
@@ -455,9 +474,19 @@ grep -q OPEN "$work/bot" || fail "The bot's socket did not stay open."
 
 # A worker deployed beside the instance connects with instance "http://NAME"
 # and allowPlaintext: plain port 80, from a private address on the network.
-# Only the bot gateway is served that way; everything else is redirected.
+# Only the bot gateway, the connection of a bot's sound and what a bot reads
+# while it answers are served that way; everything else is redirected.
 step="opening /hubs/bots over plain HTTP from a sibling container"
 expect_plain_gateway "$network" /hubs/bots "$bot_token"
+
+step="the connection of a bot's sound over plain HTTP from a sibling container reaches the instance"
+expect_plain_sound "$network" "$bot_token"
+
+step="a bot's reads over plain HTTP from a sibling container reach the instance"
+reads=/api/bot/interactions/00000000-0000-4000-8000-000000000001
+expect_plain_read "$network" "$reads/messages" "$bot_token"
+expect_plain_read "$network" "$reads/messages?limit=40&before=00000000-0000-4000-8000-000000000002" "$bot_token"
+expect_plain_read "$network" "$reads/attachments/00000000-0000-4000-8000-000000000003?preview=1" "$bot_token"
 
 step="plain HTTP from a sibling container is redirected everywhere else"
 expect_plain_redirect "$network" /hubs/app "$bot_token"
@@ -465,11 +494,20 @@ expect_plain_redirect "$network" /hubs/bots/x "$bot_token"
 expect_plain_redirect "$network" /hubs/botsx "$bot_token"
 expect_plain_redirect "$network" '/hubs/bots?x=1' "$bot_token"
 expect_plain_redirect "$network" /hubs/bots/ "$bot_token"
+expect_plain_redirect "$network" /hubs/bots/voice/ "$bot_token"
+expect_plain_redirect "$network" '/hubs/bots/voice?x=1' "$bot_token"
+expect_plain_redirect "$network" "$reads" "$bot_token"
+expect_plain_redirect "$network" "$reads/messages/" "$bot_token"
+expect_plain_redirect "$network" "$reads/messages?before=%2e%2e" "$bot_token"
+expect_plain_redirect "$network" "$reads/../../../channels/messages" "$bot_token"
+expect_plain_redirect "$network" /api/health "$bot_token"
 expect_plain_redirect "$network" "$hook_path" '' '' POST
 expect_plain_redirect "$network" /
 
-step="plain HTTP from an address that is not private is redirected, even for /hubs/bots"
+step="plain HTTP from an address that is not private is redirected, even for a bot"
 expect_plain_redirect "$public_network" /hubs/bots "$bot_token"
+expect_plain_redirect "$public_network" /hubs/bots/voice "$bot_token"
+expect_plain_redirect "$public_network" "$reads/messages" "$bot_token"
 
 # A peer listed in STELLARR_TRUSTED_PROXIES is a proxy, not a worker: the
 # same instance and data, started again with the network's subnet listed,
@@ -485,6 +523,8 @@ start_instance -e "STELLARR_TRUSTED_PROXIES=$subnet"
 wait_healthy "$before"
 step="a trusted proxy's plain /hubs/bots is redirected, unless it forwards https"
 expect_plain_redirect "$network" /hubs/bots "$bot_token"
+expect_plain_redirect "$network" /hubs/bots/voice "$bot_token"
+expect_plain_redirect "$network" "$reads/messages" "$bot_token"
 expect_plain_gateway "$network" /hubs/bots "$bot_token" 'X-Forwarded-Proto: https'
 
 step="the first connection paired the bot"

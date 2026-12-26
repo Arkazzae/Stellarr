@@ -1,10 +1,17 @@
-//! The rows of `BotInteractions`: one invocation of a command, from its
-//! acceptance to the end that the endings package (B8) and the reply package
-//! (B7) give it (`sdk/BOT-CONTRACT.md`, section 5, *Interaction record*).
+//! The rows of `BotInteractions`: one invocation of a command, or one message
+//! that called a bot, from its acceptance to the end that the endings package
+//! (B8) and the reply package (B7) give it (`sdk/BOT-CONTRACT.md`, section 5,
+//! *Interaction record* and *Conversations*).
 //!
 //! This module reads and writes the row; it decides nothing. The routes in
-//! `invoke` accept an invocation and insert it; whoever ends one reads it here
-//! and changes `State` in the transaction of the end.
+//! `invoke` accept an invocation and insert it, `calls` does it for a message;
+//! whoever ends one reads it here and changes `State` in the transaction of the
+//! end.
+//!
+//! A message that called a bot has no command and no arguments: both columns
+//! are empty, `SourceMessageId` is the message, and the request id is made of it
+//! ([`request_of_message`]), so that one message calls a bot once. When it was
+//! written in private, `ChannelId` is the conversation.
 //!
 //! How the invoker's slow-mode time is recorded, for the package that gives it
 //! back (section 4.6): the acceptance writes the invoker's post time for the
@@ -13,9 +20,12 @@
 //! no post time in that channel. An end without a message gives the time back
 //! only while `ChannelPostTimes.LastPostedAt` still equals `WrotePostTime`: it
 //! then writes `ReplacedPostTime` back, or deletes the row of `ChannelPostTimes`
-//! when that is `NULL`. Both timestamps are the same value, bound once.
+//! when that is `NULL`. Both timestamps are the same value, bound once. A message
+//! that called a bot counted for slow mode by itself, so both are `NULL` then
+//! and nothing is given back.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
 
 use crate::int_enum;
 use crate::values::{Id, Timestamp};
@@ -39,6 +49,45 @@ impl State {
     }
 }
 
+int_enum! {
+    /// What the member did. Stored as the integers of
+    /// `bots/conversations.sql`; the last is a message in private.
+    pub enum Trigger { Command = 0, Mention = 1, Reply = 2, Direct = 3 }
+}
+
+impl Trigger {
+    /// The word the wire uses: `trigger` of `message.invoke` and `kind` of
+    /// `CommandFinished`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Trigger::Command => "command",
+            Trigger::Mention => "mention",
+            Trigger::Reply => "reply",
+            Trigger::Direct => "direct",
+        }
+    }
+
+    /// Whether a message called the bot, and not a command.
+    pub fn is_message(self) -> bool {
+        self != Trigger::Command
+    }
+}
+
+/// The bot of an interaction, as people know it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Named {
+    pub name: String,
+    pub slug: String,
+    pub author_id: Id,
+}
+
+/// The request id of an interaction that a message is. A client's request id
+/// has no space in it, so none can name this one.
+pub fn request_of_message(message: Id) -> String {
+    format!("message {message}")
+}
+
 /// A stored interaction.
 #[derive(Debug, Clone)]
 pub struct Interaction {
@@ -46,8 +95,15 @@ pub struct Interaction {
     pub server: Id,
     pub installation: Id,
     pub app: Id,
+    /// The channel, or for [`Trigger::Direct`] the conversation.
     pub channel: Id,
     pub invoker: Id,
+    pub trigger: Trigger,
+    /// The message that called the bot; none for a command.
+    pub source_message: Option<Id>,
+    /// The bot, while its installation is there: this is read with the row, not
+    /// stored on it.
+    pub bot: Option<Named>,
     pub request_id: String,
     pub command: String,
     pub arguments_digest: String,
@@ -66,7 +122,12 @@ pub struct Interaction {
 
 const COLUMNS: &str = "\"Id\", \"ServerId\", \"InstallationId\", \"AppId\", \"ChannelId\", \"InvokerId\",
     \"RequestId\", \"Command\", \"ArgumentsDigest\", \"State\", \"ExpiresAt\", \"CreatedAt\", \"EndedAt\",
-    \"JournalSeq\", \"WrotePostTime\", \"ReplacedPostTime\", \"MessageId\", \"ReplyDigest\", \"DeclineReason\"";
+    \"JournalSeq\", \"WrotePostTime\", \"ReplacedPostTime\", \"MessageId\", \"ReplyDigest\", \"DeclineReason\",
+    \"Kind\", \"SourceMessageId\",
+    (SELECT u.\"DisplayName\" FROM \"BotInstallations\" n JOIN \"Users\" u ON u.\"Id\" = n.\"AuthorId\"
+     WHERE n.\"Id\" = \"BotInteractions\".\"InstallationId\"),
+    (SELECT a.\"Slug\" FROM \"BotApps\" a WHERE a.\"Id\" = \"BotInteractions\".\"AppId\"),
+    (SELECT n.\"AuthorId\" FROM \"BotInstallations\" n WHERE n.\"Id\" = \"BotInteractions\".\"InstallationId\")";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Interaction> {
     Ok(Interaction {
@@ -89,6 +150,12 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Interaction> {
         message_id: row.get(16)?,
         reply_digest: row.get(17)?,
         decline_reason: row.get(18)?,
+        trigger: row.get(19)?,
+        source_message: row.get(20)?,
+        bot: match (row.get(21)?, row.get(22)?, row.get(23)?) {
+            (Some(name), Some(slug), Some(author_id)) => Some(Named { name, slug, author_id }),
+            _ => None,
+        },
     })
 }
 
@@ -136,13 +203,32 @@ pub fn pending_of_installation(db: &Connection, installation: Id) -> rusqlite::R
     collect(db, "WHERE \"InstallationId\" = ?1 AND \"State\" = 0", [installation])
 }
 
-/// The pending interactions of an installation in one channel.
+/// The pending interactions of an installation in one channel, or in one
+/// conversation.
 pub fn pending_in_channel(db: &Connection, installation: Id, channel: Id) -> rusqlite::Result<Vec<Interaction>> {
     collect(
         db,
         "WHERE \"InstallationId\" = ?1 AND \"ChannelId\" = ?2 AND \"State\" = 0",
         params![installation, channel],
     )
+}
+
+/// The pending interactions a message called for.
+pub fn pending_of_message(db: &Connection, message: Id) -> rusqlite::Result<Vec<Interaction>> {
+    collect(db, "WHERE \"SourceMessageId\" = ?1 AND \"State\" = 0", [message])
+}
+
+/// The message that called the bot last in a conversation, as far as a row still
+/// says so.
+pub fn last_source(db: &Connection, installation: Id, conversation: Id) -> rusqlite::Result<Option<Id>> {
+    db.query_row(
+        "SELECT \"SourceMessageId\" FROM \"BotInteractions\"
+         WHERE \"InstallationId\" = ?1 AND \"ChannelId\" = ?2 ORDER BY \"CreatedAt\" DESC, rowid DESC LIMIT 1",
+        params![installation, conversation],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
 }
 
 /// Every pending interaction, whatever its window.
@@ -221,13 +307,15 @@ pub struct Acceptance<'a> {
     pub app: Id,
     pub channel: Id,
     pub invoker: Id,
+    pub trigger: Trigger,
+    pub source_message: Option<Id>,
     pub request_id: &'a str,
     pub command: &'a str,
     pub arguments_digest: &'a str,
     pub accepted_at: Timestamp,
     pub expires_at: Timestamp,
     pub journal_seq: i64,
-    pub wrote_post_time: Timestamp,
+    pub wrote_post_time: Option<Timestamp>,
     pub replaced_post_time: Option<Timestamp>,
 }
 
@@ -236,8 +324,8 @@ pub fn insert(db: &Connection, row: &Acceptance<'_>) -> rusqlite::Result<()> {
     db.execute(
         "INSERT INTO \"BotInteractions\" (\"Id\", \"ServerId\", \"InstallationId\", \"AppId\", \"ChannelId\", \"InvokerId\",
              \"RequestId\", \"Command\", \"ArgumentsDigest\", \"State\", \"ExpiresAt\", \"CreatedAt\", \"JournalSeq\",
-             \"WrotePostTime\", \"ReplacedPostTime\")
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11, ?12, ?13, ?14)",
+             \"WrotePostTime\", \"ReplacedPostTime\", \"Kind\", \"SourceMessageId\")
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             row.id,
             row.server,
@@ -253,6 +341,8 @@ pub fn insert(db: &Connection, row: &Acceptance<'_>) -> rusqlite::Result<()> {
             row.journal_seq,
             row.wrote_post_time,
             row.replaced_post_time,
+            row.trigger,
+            row.source_message,
         ],
     )?;
     Ok(())

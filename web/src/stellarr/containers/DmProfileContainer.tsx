@@ -9,7 +9,8 @@ import { relationTo } from "./relationTo";
 import { switchView, useSafetyStanding } from "./useDmEncryption";
 
 /**
- * The profile of the person in the open conversation, in the roster's column.
+ * The profile of the person in the open conversation, in the roster's column,
+ * or what there is to say of the bot in it.
  *
  * Everything on it is already in the client: the conversation names the
  * person, the friends graph says what you are to each other and since when.
@@ -28,7 +29,7 @@ export function DmProfileContainer() {
   const code = useSafetyStanding(conversation?.id ?? null, view === "on" && ui.profilePanelOpen);
   if (conversation === null) return null;
 
-  const { peer } = conversation;
+  const { peer, bot } = conversation;
   const friend = friends.friends.find((entry) => entry.user.id === peer.id);
   const customStatus = peer.customStatus?.trim();
 
@@ -36,7 +37,8 @@ export function DmProfileContainer() {
     <DmProfilePanel
       open={ui.profilePanelOpen}
       person={toPerson(peer)}
-      username={peer.username}
+      username={bot?.slug ?? peer.username}
+      {...(bot === undefined ? {} : { bot })}
       {...(customStatus ? { customStatus } : {})}
       {...(friend === undefined ? {} : { friendsSince: formatDate(friend.since, locale) })}
       relation={relationTo(peer.id, user?.id, friends)}
@@ -45,7 +47,7 @@ export function DmProfileContainer() {
       onRemoveFriend={() => friends.remove(peer.id)}
       onBlock={() => friends.block(peer.id)}
       onUnblock={() => friends.unblock(peer.id)}
-      encryption={
+      encryption={bot !== undefined ? null : (
         <DmEncryptionRows
           peerName={peer.displayName}
           state={view}
@@ -59,7 +61,7 @@ export function DmProfileContainer() {
           onSwitch={(next) => (next ? encryption.switchOn(conversation) : encryption.switchOff(conversation))}
           onOpenCode={() => encryption.openDialog({ kind: "safety", conversationId: conversation.id })}
         />
-      }
+      )}
     />
   );
 }

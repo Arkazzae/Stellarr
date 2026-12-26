@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { BotCommandRefusedError, type BotCommand, type BotCommandsPort, type ConnectionPort } from "@/ports";
+import { BotCommandRefusedError, type BotCommandsPort, type ChannelCommands, type ConnectionPort } from "@/ports";
 
 /** How long a client waits, at most, before it reads the list again, so a server's members do not all ask at once. */
 export const REREAD_WINDOW_MS = 5_000;
@@ -19,7 +19,8 @@ const REAL_TIMING: RereadTiming = {
   clearTimer: (timer) => window.clearTimeout(timer as number),
 };
 
-const NONE: readonly BotCommand[] = [];
+/** A channel where nothing can be called, or whose list has not been read. */
+export const NO_CHANNEL_COMMANDS: ChannelCommands = { commands: [], bots: [] };
 
 interface Options {
   port: BotCommandsPort;
@@ -33,7 +34,7 @@ interface Options {
 }
 
 /**
- * The commands the bots offer in the open channel (C.1).
+ * The bots that can be called in the open channel and their commands (C.1).
  *
  * Read when the channel opens. Read again, after a random wait of up to five
  * seconds, when the instance says that the commands of the server may have
@@ -44,7 +45,7 @@ interface Options {
  *
  * A read that fails leaves the list as it was, since a bot that vanished for a
  * moment is not a reason to hide every command; a channel the reader cannot
- * see (the instance answers 404) has none.
+ * see (the instance answers 404) has nothing to call.
  */
 export function useChannelCommands({
   port,
@@ -52,8 +53,8 @@ export function useChannelCommands({
   channelId,
   connection,
   timing = REAL_TIMING,
-}: Options): readonly BotCommand[] {
-  const [read, setRead] = useState<{ channelId: string; commands: readonly BotCommand[] } | null>(null);
+}: Options): ChannelCommands {
+  const [read, setRead] = useState<{ channelId: string; list: ChannelCommands } | null>(null);
 
   useEffect(() => {
     if (channelId === null) return;
@@ -75,11 +76,11 @@ export function useChannelCommands({
           again = false;
           controller = new AbortController();
           try {
-            const commands = await port.list(channel, controller.signal);
-            if (live) setRead({ channelId: channel, commands });
+            const list = await port.list(channel, controller.signal);
+            if (live) setRead({ channelId: channel, list });
           } catch (error) {
             if (live && error instanceof BotCommandRefusedError && error.refusal.reason === "gone") {
-              setRead({ channelId: channel, commands: NONE });
+              setRead({ channelId: channel, list: NO_CHANNEL_COMMANDS });
             }
             // Anything else: the list stays, and the next piece of news reads it again.
           }
@@ -119,5 +120,5 @@ export function useChannelCommands({
     };
   }, [port, serverId, channelId, connection, timing]);
 
-  return read !== null && read.channelId === channelId ? read.commands : NONE;
+  return read !== null && read.channelId === channelId ? read.list : NO_CHANNEL_COMMANDS;
 }

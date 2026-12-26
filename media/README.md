@@ -41,6 +41,8 @@ cargo test
 - `tests/http.rs`: end-to-end tests of the HTTP control API and UDP media forwarding over ephemeral sockets.
 - `tests/downlink.rs`: receiver downlink congestion and allocation tests over simulated constrained links (rate cap, bounded queue, propagation delay, jitter, and seeded Markov burst loss from `tests/common/link.rs`) verifying audio priority, video `heldBack` hysteresis, and non-flapping steady-state recovery.
 
+- `tests/source.rs`: sound played into a room without a session, up to receivers with real UDP sockets: order, clock, silence, mute, moves, RED, limits, and that nothing of the room reaches it.
+
 For browser interoperability tests against headless Chromium, see [`smoke/README.md`](smoke/README.md):
 
 ```bash
@@ -50,6 +52,7 @@ cd smoke && npm ci && npm run smoke
 ## Crate layout
 
 - `src/core/`: sans-IO SFU state machine (rooms, sessions, `str0m::Rtc`, negotiation, and RTP forwarding). Performs no clock or socket I/O. `src/core/downlink.rs` tracks per-track bitrates and allocates receiver downlink budget across subscribed tracks in priority order.
+  `src/core/source.rs` plays what comes over the control API into a room, as one more published sound.
 - `src/server.rs`: single async event loop driving `core`, the UDP socket, the TCP media transport, and timers alongside the Axum HTTP server.
 - `src/http.rs`: control API routes and bearer authentication.
 - `src/config.rs`: environment configuration parser.

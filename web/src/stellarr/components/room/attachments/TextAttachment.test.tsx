@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { translateMessage } from "@/i18n";
 import { parseInline } from "@/lib/messages/parts";
 import { TextAttachment } from "./TextAttachment";
@@ -31,6 +31,21 @@ describe("message Markdown", () => {
     // A group the message was not stamped with stays text.
     expect(screen.queryByText("@obecni")).toBeNull();
     expect(pill.parentElement).toHaveTextContent("@wszyscy i @obecni");
+  });
+  it("opens a bot's card from its name, by the pointer and by the keyboard", () => {
+    const onOpenBot = vi.fn();
+    const bot = { slug: "helium", authorId: "a-helium", name: "Helium" };
+    render(<TextAttachment
+      locale="pl" t={(key, values) => translateMessage("pl", key, values)}
+      nodes={parseInline("@helium, co ustaliliśmy?", { bots: new Map([["helium", bot]]) })}
+      onOpenBot={onOpenBot}
+    />);
+    const pill = screen.getByRole("button", { name: "@helium" });
+
+    fireEvent.click(pill);
+    fireEvent.keyDown(pill, { key: "Enter" });
+
+    expect(onOpenBot.mock.calls).toEqual([[bot, pill], [bot, pill]]);
   });
   it("hides a spoiler until it is clicked or opened from the keyboard", () => {
     render(<TextAttachment

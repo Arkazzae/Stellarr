@@ -52,10 +52,14 @@ impl ChatScene {
             && p.editable()
     }
     /// The conversation whose field can schedule: a plain one, outside its
-    /// history. An encrypted one cannot hold a message for later.
+    /// history. An encrypted one cannot hold a message for later, and with a
+    /// bot it is not offered, as on the web.
     pub(crate) fn dm_schedule_place(&self) -> Option<&str> {
         let p = &self.social;
         let c = p.current().filter(|c| c.plain() && !p.history)?;
+        if c.bot().is_some() {
+            return None;
+        }
         self.dm_composing().then_some(c.id.as_str())
     }
     /// **Pokaż** on the bar over the field: the conversation's scheduled

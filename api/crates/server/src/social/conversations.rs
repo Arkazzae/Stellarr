@@ -103,12 +103,12 @@ pub struct SystemEntry {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
-    id: String,
+    pub id: Id,
     channel_id: String,
-    author: UserDto,
-    content: String,
-    created_at: String,
-    attachments: Vec<AttachmentDto>,
+    pub author: UserDto,
+    pub content: String,
+    pub created_at: Timestamp,
+    pub attachments: Vec<AttachmentDto>,
     embeds: Vec<()>,
     edited_at: Option<String>,
     pinned_at: Option<String>,
@@ -118,13 +118,6 @@ pub struct DirectMessage {
     poll: Option<()>,
     encrypted: Option<EncryptedPayload>,
     system: Option<SystemEntry>,
-}
-
-impl DirectMessage {
-    /// The message's id, as written in JSON.
-    pub fn id(&self) -> &str {
-        &self.id
-    }
 }
 
 /// The newest message of the conversation, or line about its encryption. A
@@ -220,11 +213,11 @@ pub fn message(
         _ => None,
     };
     let message = DirectMessage {
-        id: id.to_string(),
+        id,
         channel_id: conversation.to_string(),
         author: author_row.dto("online"),
         content,
-        created_at: created_at.to_wire_text(),
+        created_at,
         attachments,
         embeds: Vec::new(),
         edited_at: None,

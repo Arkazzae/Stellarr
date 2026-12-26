@@ -395,6 +395,9 @@ function sameOccupants(a: readonly VoiceOccupant[], b: readonly VoiceOccupant[])
         occupant.userId === other.userId &&
         occupant.displayName === other.displayName &&
         occupant.muted === other.muted &&
+        occupant.bot === other.bot &&
+        occupant.playing === other.playing &&
+        occupant.nowPlaying === other.nowPlaying &&
         (occupant.sharing === true) === (other.sharing === true) &&
         (occupant.camera === true) === (other.camera === true)
       );

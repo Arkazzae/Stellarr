@@ -26,8 +26,10 @@ import { fileURLToPath } from "node:url";
 
 import { Client, browserPath, engine, launch, servePage } from "./lib/browser.mjs";
 import { nearestColour, nearestTone, writeFixtures } from "./lib/fixtures.mjs";
-import { Hub, startMedia } from "./lib/media.mjs";
+import { Hub, Source, startMedia } from "./lib/media.mjs";
 import { LossyNat, OPUS_PT, RED_PT, TcpOnlyMediaRoute, isVoice } from "./lib/nat.mjs";
+
+import { OggReader } from "../../sdk/bots/opus.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -1519,6 +1521,88 @@ const SCENARIOS = {
       summary: `B's section ${section}: A -> C, ${taken}, ${sectionsAfter} sections; ${summarise(results)}`,
       results,
     };
+  },
+
+  /**
+   * A bot plays into the room without a session. Somebody who was there and
+   * somebody who comes later hear its tone as they would a microphone, and
+   * the people still hear each other. While the bot plays nothing or is
+   * muted, packets of silence keep coming, and when it goes its section is
+   * freed.
+   */
+  async u(s) {
+    const { control } = s.env.hub;
+    const A = await s.join("A");
+    // A second of 440 Hz, without its first packets, in which the tone begins.
+    const packets = new OggReader()
+      .push(readFileSync(join(here, "../../sdk/test/fixtures/tone.ogg")))
+      .slice(5, 45);
+    const bot = await Source.open(control, { roomId: s.room, userId: randomUUID(), streamId: randomUUID(), packets });
+    try {
+      const B = await s.join("B");
+      const heard = [];
+      const sections = new Map();
+      for (const person of [A, B]) {
+        const other = person === A ? B : A;
+        const snapshot = await waitFor(`the bot and ${other.name} in ${person.name}'s directory`, async () => {
+          const now = await person.snapshot();
+          return now.directory.length === 2 && now;
+        });
+        const named = snapshot.directory.find((t) => t.userId === bot.userId);
+        check(
+          named?.streamId === bot.streamId && named.kind === "audio",
+          `${person.name}'s directory has ${JSON.stringify(snapshot.directory)}`,
+        );
+        const theirs = snapshot.directory.find((t) => t.userId === other.userId).mid;
+        sections.set(person, named.mid);
+        await waitFor(`the bot's sound at ${person.name}`, async () =>
+          (await person.stats()).inbound[named.mid]?.packetsReceived > 50);
+        const before = (await person.stats()).inbound[named.mid];
+        await sleep(3000);
+        const after = (await person.stats()).inbound[named.mid];
+        const measured = await person.measure();
+        const bots = measured[named.mid];
+        check(
+          Math.abs(bots.peakHz - 440) < 15 && bots.peakDb > -60,
+          `${person.name} hears ${Math.round(bots.peakHz)} Hz at ${bots.peakDb} dB from the bot`,
+        );
+        check(
+          nearestTone(measured[theirs].peakHz).name === other.name,
+          `${person.name} hears ${Math.round(measured[theirs].peakHz)} Hz from ${other.name}`,
+        );
+        const packetsIn = after.packetsReceived - before.packetsReceived;
+        const concealed = after.concealedSamples - before.concealedSamples;
+        check(packetsIn > 140 && after.packetsLost === 0, `${person.name}: ${packetsIn} packets in 3 s, ${after.packetsLost} lost`);
+        check(concealed < 4800, `${person.name} concealed ${concealed} samples of the bot in 3 s`);
+        heard.push(`${person.name} ${Math.round(bots.peakHz)} Hz ${after.codec} ${packetsIn}p/3s, ${concealed} samples concealed`);
+      }
+
+      const quiet = async (what) => {
+        await sleep(1000);
+        const before = (await B.stats()).inbound[sections.get(B)];
+        await sleep(3000);
+        const after = (await B.stats()).inbound[sections.get(B)];
+        const { peakDb } = (await B.measure())[sections.get(B)];
+        const packetsIn = after.packetsReceived - before.packetsReceived;
+        check(!(peakDb > -80), `B hears ${peakDb} dB from the bot ${what}`);
+        check(packetsIn >= 6, `B got ${packetsIn} packets in 3 s from the bot ${what}`);
+        return `${what} ${packetsIn}p/3s`;
+      };
+      check((await bot.change({ muted: true })).status === 204, "the bot was not muted");
+      const silent = [await quiet("muted")];
+      await bot.change({ muted: false });
+      await waitFor("the bot's sound after its mute", async () =>
+        Math.abs((await B.measure())[sections.get(B)].peakHz - 440) < 15
+          && (await B.measure())[sections.get(B)].peakDb > -60);
+      bot.silence();
+      silent.push(await quiet("with nothing to play"));
+
+      await bot.close();
+      for (const person of [A, B]) await sectionFreed(person, sections.get(person));
+      return { summary: `${heard.join("; ")}; ${silent.join(", ")}` };
+    } finally {
+      await bot.close();
+    }
   },
 
   /**

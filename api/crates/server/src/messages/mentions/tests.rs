@@ -349,17 +349,6 @@ fn the_migration_gives_the_permission_to_owners_and_administrators_and_adds_the_
     let admins = world.role("Admins", 1, ADMINISTRATOR);
     // As they were stored before group mentions.
     world.set_permissions(world.owner_role, 0x1_ffff);
-    let reopen = |back: i64| {
-        let version: i64 = world.db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        world.db.pragma_update(None, "user_version", version - back).unwrap();
-        drop(
-            Database::open(&DatabaseSettings {
-                path: world.database.path().to_path_buf(),
-                busy_timeout: Duration::from_secs(30),
-            })
-            .unwrap(),
-        );
-    };
     let mask = |role: Id| -> i64 {
         world
             .db
@@ -368,14 +357,16 @@ fn the_migration_gives_the_permission_to_owners_and_administrators_and_adds_the_
     };
 
     // The step runs again on a file that has the column already, and so do
-    // the seventeen after it (the activity dates and update checks, the marker
-    // and settings columns, the webhook tables, the bot column and tables,
-    // the shared storage of activities, its files and their uploads, an
-    // account's own scope of it, the GIF provider's table, the switch for
-    // the files players' devices keep, and the tables of the messages bots
-    // post of their own accord), which change nothing they have not changed
-    // already. Add the entries a migration appends.
-    reopen(19);
+    // all those after it, which change nothing they have not changed already.
+    const BEFORE: i64 = 8;
+    world.db.pragma_update(None, "user_version", BEFORE).unwrap();
+    drop(
+        Database::open(&DatabaseSettings {
+            path: world.database.path().to_path_buf(),
+            busy_timeout: Duration::from_secs(30),
+        })
+        .unwrap(),
+    );
 
     assert_eq!(mask(world.owner_role), ALL);
     assert_eq!(mask(admins) & MENTION_EVERYONE, MENTION_EVERYONE);

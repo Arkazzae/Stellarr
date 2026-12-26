@@ -36,10 +36,12 @@ use stellarr_websocket::{self as websocket, HandshakeError};
 
 use super::connection;
 use super::lookup;
-use super::{DISABLED, MAX_FRAME_BYTES, SUBPROTOCOL, UNAUTHORIZED};
+use super::{DISABLED, MAX_WORKER_FRAME_BYTES, SUBPROTOCOL, UNAUTHORIZED};
 use crate::auth::tokens;
+use crate::database::DbError;
 use crate::http::{ApiError, ClientInfo, Problem};
 use crate::state::AppState;
+use crate::values::Id;
 
 /// The longest token the gateway looks at. The ones the instance makes are 43
 /// characters.
@@ -58,7 +60,7 @@ pub(super) fn router(state: AppState) -> Router {
 /// What a completed upgrade is for.
 enum Outcome {
     /// Serve the application whose credential has this hash.
-    Serve(crate::values::Id, String),
+    Serve(Id, String),
     /// Close at once with this code.
     Close(u16, &'static str),
 }
@@ -87,15 +89,11 @@ async fn connect(state: AppState, request: Request) -> Response {
     let presented = presented(&parts.headers);
     let Some(token) = presented.token else {
         failures.record(&address, presented.header);
-        let mut response = ApiError::unauthorized().into_response();
-        response
-            .headers_mut()
-            .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-        return response;
+        return unauthorized();
     };
 
     // 4. The subprotocol.
-    if !offers_bot_protocol(&parts.headers) {
+    if !offers(&parts.headers, SUBPROTOCOL) {
         return refuse(
             http_response(StatusCode::BAD_REQUEST),
             "Expected WebSocket subprotocol stellarr.bot.v1",
@@ -111,7 +109,7 @@ async fn connect(state: AppState, request: Request) -> Response {
     let looked_for = hash.clone();
     let found = match state
         .database()
-        .read(move |db| -> Result<_, crate::database::DbError> { Ok(lookup::find(db, &looked_for)?) })
+        .read(move |db| -> Result<_, DbError> { Ok(lookup::find(db, &looked_for)?) })
         .await
     {
         Ok(found) => found,
@@ -132,7 +130,7 @@ async fn connect(state: AppState, request: Request) -> Response {
     );
     tokio::spawn(async move {
         let config = websocket::Config {
-            max_message_size: MAX_FRAME_BYTES,
+            max_message_size: MAX_WORKER_FRAME_BYTES,
             ..websocket::Config::default()
         };
         let (sender, receiver) = match websocket::upgraded(on_upgrade, config).await {
@@ -150,14 +148,77 @@ async fn connect(state: AppState, request: Request) -> Response {
     handshake.map(|()| Body::empty())
 }
 
-struct Presented<'a> {
-    /// The whole `Authorization` value, for telling one attempt from another.
-    header: Option<&'a str>,
-    /// The token, when the header is one well-formed bearer.
-    token: Option<&'a str>,
+/// Why a request that carries a bot's credential to another route of the
+/// instance is not let in.
+#[derive(Debug)]
+pub(in crate::bots) enum Refused {
+    /// The address has had too many authentications fail.
+    Waiting(Duration),
+    /// No credential, or none that is anybody's now.
+    Unauthorized,
+    Disabled,
 }
 
-fn presented(headers: &HeaderMap) -> Presented<'_> {
+impl Refused {
+    pub(in crate::bots) fn answer(self, state: &AppState) -> Response {
+        match self {
+            Refused::Waiting(delay) => too_many(state, delay),
+            Refused::Unauthorized => unauthorized(),
+            Refused::Disabled => Problem::new(StatusCode::FORBIDDEN)
+                .with("code", "bot_disabled")
+                .into_response(),
+        }
+    }
+}
+
+/// The application whose credential a request to another route carries, by the
+/// rules of an upgrade: what fails here counts as a failed authentication of
+/// `address` as it does there.
+pub(in crate::bots) async fn application(
+    state: &AppState,
+    address: &str,
+    headers: &HeaderMap,
+) -> Result<Result<Id, Refused>, DbError> {
+    let failures = state.bot_gateway().failures();
+    if let Some(delay) = failures.waiting(address) {
+        return Ok(Err(Refused::Waiting(delay)));
+    }
+    let presented = presented(headers);
+    let found = match presented.token {
+        None => None,
+        Some(token) => {
+            let hash = tokens::hash(token);
+            state
+                .database()
+                .read(move |db| -> Result<_, DbError> { Ok(lookup::find(db, &hash)?) })
+                .await?
+        }
+    };
+    let refused = match found {
+        Some(found) if found.enabled => return Ok(Ok(found.app)),
+        Some(_) => Refused::Disabled,
+        None => Refused::Unauthorized,
+    };
+    failures.record(address, presented.header);
+    Ok(Err(refused))
+}
+
+pub(super) fn unauthorized() -> Response {
+    let mut response = ApiError::unauthorized().into_response();
+    response
+        .headers_mut()
+        .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    response
+}
+
+pub(super) struct Presented<'a> {
+    /// The whole `Authorization` value, for telling one attempt from another.
+    pub(super) header: Option<&'a str>,
+    /// The token, when the header is one well-formed bearer.
+    pub(super) token: Option<&'a str>,
+}
+
+pub(super) fn presented(headers: &HeaderMap) -> Presented<'_> {
     let mut values = headers.get_all(AUTHORIZATION).iter();
     let header = values.next().and_then(|value| value.to_str().ok());
     let token = match values.next() {
@@ -178,23 +239,23 @@ fn well_formed(value: &str) -> Option<&str> {
     usable.then_some(token)
 }
 
-/// Whether the client offers `stellarr.bot.v1`.
-fn offers_bot_protocol(headers: &HeaderMap) -> bool {
+/// Whether the client offers the subprotocol.
+pub(super) fn offers(headers: &HeaderMap, wanted: &str) -> bool {
     headers
         .get_all(SEC_WEBSOCKET_PROTOCOL)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
-        .any(|protocol| protocol.trim() == SUBPROTOCOL)
+        .any(|protocol| protocol.trim() == wanted)
 }
 
-fn http_response(status: StatusCode) -> axum::http::Response<()> {
+pub(super) fn http_response(status: StatusCode) -> axum::http::Response<()> {
     let mut response = axum::http::Response::new(());
     *response.status_mut() = status;
     response
 }
 
-fn refuse(response: axum::http::Response<()>, message: &'static str) -> Response {
+pub(super) fn refuse(response: axum::http::Response<()>, message: &'static str) -> Response {
     let mut response = response.map(|()| Body::from(message));
     response
         .headers_mut()
@@ -207,7 +268,7 @@ fn refuse(response: axum::http::Response<()>, message: &'static str) -> Response
 }
 
 /// 429 with how long to wait in whole seconds (at least one).
-fn too_many(state: &AppState, wait: Duration) -> Response {
+pub(in crate::bots) fn too_many(state: &AppState, wait: Duration) -> Response {
     let seconds = (wait.as_secs() + u64::from(wait.subsec_nanos() > 0)).max(1);
     let title = state
         .messages()
@@ -215,6 +276,7 @@ fn too_many(state: &AppState, wait: Duration) -> Response {
         .unwrap_or_else(|_| "Too many requests.".to_string());
     let mut response = Problem::new(StatusCode::TOO_MANY_REQUESTS)
         .title(title)
+        .with("code", "rate_limited")
         .into_response();
     response
         .headers_mut()

@@ -5,13 +5,15 @@ import { GROUP_MENTION_WORDS, GROUP_MENTIONS, groupWordFor, type GroupMention } 
 
 export interface MentionCandidate {
   id: string;
-  /** What is written after the `@`: a username, or a group's word. */
+  /** What is written after the `@`: a username, a group's word or a bot's id. */
   username: string;
-  /** A member's name, or what calling on a group does. */
+  /** A member's or a bot's name, or what calling on a group does. */
   displayName: string;
   avatarUrl?: string;
   /** Set on `@everyone` and `@here`, which call on a channel rather than a member. */
   group?: GroupMention;
+  /** Set on a bot, whose name in a message calls it. */
+  bot?: { readsHistory: boolean; online: boolean };
 }
 
 /** The `@name` being typed at the caret. */
@@ -24,6 +26,8 @@ export interface ActiveMention {
 }
 
 const MAX_SUGGESTIONS = 8;
+/** Slots of their own, or a server with enough members would never show that it has bots. */
+const MAX_BOTS = 4;
 
 /** An `@` that opens a word, followed by the characters a username can hold. */
 const MENTION_BEFORE_CARET = /(?:^|\s)@([\p{L}\p{N}_.-]{0,32})$/u;
@@ -55,13 +59,15 @@ export function groupMentionCandidates(
 
 /**
  * Groups whose word, in either language, starts with the query come first;
- * then usernames that start with it, then display-name matches.
+ * then usernames that start with it, then display-name matches. The bots come
+ * after the people, in the same order, and those that are away after the rest.
  */
 export function matchMentions(
   candidates: readonly MentionCandidate[],
   query: string,
   locale: InterfaceLocale,
   groups: readonly MentionCandidate[] = [],
+  bots: readonly MentionCandidate[] = [],
 ): MentionCandidate[] {
   const needle = query.toLocaleLowerCase();
   const startsWith = (candidate: MentionCandidate) =>
@@ -72,17 +78,23 @@ export function matchMentions(
       GROUP_MENTION_WORDS[candidate.group].some((word) => word.startsWith(query.toLowerCase())),
   );
 
-  const members = candidates
-    .filter(
-      (candidate) =>
-        startsWith(candidate) || candidate.displayName.toLocaleLowerCase().includes(needle),
-    )
-    .sort(
-      (left, right) =>
-        Number(startsWith(right)) - Number(startsWith(left)) ||
-        left.username.localeCompare(right.username, locale),
-    );
-  return [...groupMatches, ...members].slice(0, MAX_SUGGESTIONS);
+  const away = (candidate: MentionCandidate) => Number(candidate.bot?.online === false);
+  const matching = (among: readonly MentionCandidate[]) =>
+    among
+      .filter(
+        (candidate) =>
+          startsWith(candidate) || candidate.displayName.toLocaleLowerCase().includes(needle),
+      )
+      .sort(
+        (left, right) =>
+          away(left) - away(right) ||
+          Number(startsWith(right)) - Number(startsWith(left)) ||
+          left.username.localeCompare(right.username, locale),
+      );
+  return [
+    ...[...groupMatches, ...matching(candidates)].slice(0, MAX_SUGGESTIONS),
+    ...matching(bots).slice(0, MAX_BOTS),
+  ];
 }
 
 /** Replaces the typed `@query` with `@username`, followed by a space if none follows. */

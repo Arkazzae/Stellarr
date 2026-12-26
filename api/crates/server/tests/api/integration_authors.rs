@@ -208,6 +208,8 @@ async fn webhook_and_bot_author_rows_are_absent_or_refused_everywhere_a_person_i
             (Method::POST, "/api/admin/members/{userId}/ban", format!("/api/admin/members/{id}/ban"), Some(json!({ "reason": "integration" }))),
             (Method::DELETE, "/api/admin/members/{userId}", format!("/api/admin/members/{id}"), None),
             (Method::DELETE, "/api/admin/bans/{userId}", format!("/api/admin/bans/{id}"), None),
+            (Method::PUT, "/api/admin/channels/{channelId}/bots/{userId}/mute", format!("/api/admin/channels/{}/bots/{id}/mute", w.voice), None),
+            (Method::DELETE, "/api/admin/channels/{channelId}/bots/{userId}/mute", format!("/api/admin/channels/{}/bots/{id}/mute", w.voice), None),
             (Method::DELETE, "/api/admin/channels/{channelId}/members/{userId}", format!("/api/admin/channels/{}/members/{id}", w.voice), None),
             (Method::PATCH, "/api/admin/channels/{channelId}/members/{userId}", format!("/api/admin/channels/{}/members/{id}", w.voice), Some(json!({ "targetChannelId": w.voice }))),
         ] {
@@ -342,7 +344,10 @@ async fn the_card_of_an_integration_is_for_the_members_of_its_server() {
     assert_eq!(hook.status, 200, "{}", hook.text());
     assert_eq!(
         hook.json::<Value>(),
-        json!({ "id": w.webhook.id.to_string(), "kind": "webhook", "name": "Deploy notices", "slug": null, "operator": null, "active": true })
+        json!({
+            "id": w.webhook.id.to_string(), "kind": "webhook", "name": "Deploy notices", "slug": null,
+            "operator": null, "active": true, "mentions": false, "readsHistory": false, "direct": false
+        })
     );
     // And a bot's, with who runs it. Nothing names the installation yet in
     // this package, so it is not active.
@@ -352,7 +357,8 @@ async fn the_card_of_an_integration_is_for_the_members_of_its_server() {
         bot.json::<Value>(),
         json!({
             "id": w.bot.id.to_string(), "kind": "bot", "name": "Dice", "slug": "dice",
-            "operator": { "name": "Dice Club", "url": "https://dice.example" }, "active": false
+            "operator": { "name": "Dice Club", "url": "https://dice.example" }, "active": false,
+            "mentions": false, "readsHistory": false, "direct": false
         })
     );
 

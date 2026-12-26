@@ -225,6 +225,18 @@ describe("FriendsRoomContainer with a conversation", () => {
     });
   });
 
+  it("tells the room that the other side is a bot", () => {
+    mocks.friends = fakeFriends({
+      active: {
+        ...conversation,
+        bot: { slug: "helium", operator: { name: "Example Labs", url: null }, available: true },
+      },
+    });
+    render(<FriendsRoomContainer />);
+
+    expect(room().bot).toBe(true);
+  });
+
   it("shows the messages until you are in the call, and then the call", () => {
     mocks.friends = fakeFriends({
       active: { ...conversation, callParticipants: ["u-ada"] },

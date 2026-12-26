@@ -69,6 +69,8 @@ function settled(invocation: Invocation, result: InteractionResult): Invocation 
       return { ...invocation, phase: { kind: "declined", reason: result.reason }, putBack: false };
     case "timeout":
       return { ...invocation, phase: { kind: "timeout" }, putBack: true };
+    // A command for a bot that is not there is refused when it is given, so only a message ends this way.
+    case "unavailable":
     case "invalid":
       return { ...invocation, phase: { kind: "invalid" }, putBack: true };
   }

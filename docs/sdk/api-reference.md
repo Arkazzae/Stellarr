@@ -1,6 +1,6 @@
 # API and CLI reference
 
-Complete technical reference for `@stellarr/sdk` (`0.6.4`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
+Complete technical reference for `@stellarr/sdk` (`0.7.1`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
 
 ---
 
@@ -205,7 +205,7 @@ stellarr bot validate <file>
 - *Since `0.6.3`*, `stellarr dev` puts its tools behind a pill in a corner of the page. They list issues (refused calls, thrown errors, manifest changes), the room and its limits, players (up to four side by side in one tab, **Make host**, **Remove**), the look the frame hears (theme, accent, language, device size), the network (delay, offline, lost messages), devices, the save, shared storage and assets, the manifest and package, full screen with the dock, and the host version the frame meets. An edit to the folder reloads every frame as you save; a changed `stellarr.json` needs a restart.
 - *Since `0.6.3`*, `connect()` listens for errors the activity throws and promise rejections nobody handles, from the moment the SDK loads. Where the host asks for them (an `open` reply with `devIssues: true`, which `stellarr dev` sends and Stellarr instances do not), it sends each to the host for the Issues panel: kind, message (up to `512` characters), file, line, column and stack (up to `2 KiB`), at most `10` a second, and up to `20` thrown before the session opened. Elsewhere it keeps and sends nothing. It never changes how the activity runs and never rejects into it.
 - `stellarr dev` frames the activity as a default instance does: under `/_activity/<key>/` on the simulator's own address, with an opaque origin, the instance's `sandbox`, `allow`, CSP and headers, and a console notice that browser storage is unavailable there. `--dedicated-origin` frames it on `game-<hash>.localhost` instead, as an instance with `STELLARR_ACTIVITY_DOMAIN` does (that variant does not check the instance's per-launch cookie, so a `fetch` with `credentials: "omit"` succeeds there and gets `403` on an instance). `stellarr dev --instance` previews always use a dedicated preview origin.
-- `stellarr bot validate <file>` takes exactly one file and no other option. A valid manifest prints `<id> <version> · <n> command(s)`, with `posts messages of its own` in the line when it asks for `messages.send`, and exits `0`. Each fault prints to stderr as `<file>: <path>: <problem>` and the exit status is `1`, as it is for a file that cannot be read or a wrong command line. The rules are in [Writing a bot](bots.md#the-manifest).
+- `stellarr bot validate <file>` takes exactly one file and no other option. A valid manifest prints `<id> <version> · <n> command(s)`, followed by what else it asks for (`answers mentions and replies`, `reads recent messages when it is called`, `plays in the voice channel it is called from`, `posts messages of its own`), and exits `0`. Each fault prints to stderr as `<file>: <path>: <problem>` and the exit status is `1`, as it is for a file that cannot be read or a wrong command line. The rules are in [Writing a bot](bots.md#the-manifest).
 - `stellarr validate`, `stellarr pack` and `stellarr dev --instance` print each file or folder they leave out with the reason, and the published files whose extension has no type of its own.
 
 ---
@@ -215,22 +215,27 @@ stellarr bot validate <file>
 The server-side entry point for [bot workers](bots.md). It needs Node.js `22+`, runs in a program of yours and not in a browser, and has no dependencies.
 
 ```ts
-import { connectBot, decline, escapeText, SendError, splitText } from "@stellarr/sdk/bots";
+import { connectBot, decline, escapeText, ReadError, SendError, splitText, VoiceError } from "@stellarr/sdk/bots";
 import type {
-  Bot, BotArgument, BotLogger, BotManifest, BotState, CommandContext, CommandHandler, ConnectBotOptions, Decline,
-  Destination, SendErrorCode, SendOptions, SentMessage,
+  Bot, BotArgument, BotLogger, BotManifest, BotState, Call, CallHandler, ChannelMessage, CommandContext, CommandHandler,
+  ConnectBotOptions, Decline, Destination, HistoryPage, Joining, LeftReason, MessageAttachment, MessageAuthor, PlayOptions,
+  ReadErrorCode, Reading, SendErrorCode, SendOptions, SentMessage, Sound, VoiceErrorCode, VoiceSession,
 } from "@stellarr/sdk/bots";
 ```
 
-What is marked **new** in this section needs `0.6.4` or later.
+For private messages with `direct.respond`, [see the bot guide](./bots#private-messages). The call has `trigger: "direct"`, a `conversationId` and a null `channelId`.
+
+What is marked **new** in this section needs `0.6.4` or later. What belongs to conversations (`onCall`, `Call`, `Reading`, `ReadError`, `say`) and to playing in a voice channel (`Joining`, `VoiceSession`, `VoiceError`, `instance.voice`) needs `0.7.1`, and an instance of version `0.8.1` or later.
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `connectBot` | `connectBot(options: ConnectBotOptions): Promise<Bot>` | Connects to the instance's bot gateway (`/hubs/bots`) and serves `options.commands`. Rejects, before any request, for an address or an option the SDK refuses. Otherwise resolves after the first connection has settled: after `ready`, or when the instance refused the credential (`4401`) or reported the bot disabled (`4403`). While the instance cannot be reached it does not settle and retries until `signal` aborts. |
-| `decline` | `decline(reason?: string): Decline` | Returned by a handler instead of text: ends the invocation with no message. `reason`: up to `200` UTF-16 units without control characters, shown to the member who used the command alone; otherwise it is dropped with a warning. |
+| `connectBot` | `connectBot(options: ConnectBotOptions): Promise<Bot>` | Connects to the instance's bot gateway (`/hubs/bots`) and serves `options.commands` and `options.onCall`. Rejects, before any request, for an address or an option the SDK refuses. Otherwise resolves after the first connection has settled: after `ready`, or when the instance refused the credential (`4401`) or reported the bot disabled (`4403`). While the instance cannot be reached it does not settle and retries until `signal` aborts. |
+| `decline` | `decline(reason?: string): Decline` | Returned by a handler instead of text: ends the invocation with no message. `reason`: up to `200` UTF-16 units without control characters, shown to the member who called the bot alone; otherwise it is dropped with a warning. |
 | `splitText` | `splitText(text: string, limit?: number): string[]` | **New.** Cuts a text into parts of at most `limit` UTF-16 units (`2,000` by default): at a line end when that leaves a part at least half full, then at white space, never inside a character. Parts are trimmed and never blank; a blank text has none. |
 | `escapeText` | `escapeText(text: string): string` | **New.** Puts a backslash before every character that would format `text`, so that a message shows it as it is. Use it before `splitText`. |
 | `SendError` | `class SendError extends Error` | **New.** What `bot.send` rejects with. See [Sending a message](#sending-a-message). |
+| `ReadError` | `class ReadError extends Error` | What `history` and `attachment` reject with. See [Calls and reading](#calls-and-reading). |
+| `VoiceError` | `class VoiceError extends Error` | What `joinVoice` rejects with, and `play` for a source that is no such sound. See [Playing in a voice channel](#playing-in-a-voice-channel). |
 
 ### `ConnectBotOptions`
 
@@ -239,7 +244,8 @@ What is marked **new** in this section needs `0.6.4` or later.
 | `instance` | `string` | The instance's origin, `https://` or `wss://`. `http://` and `ws://` only with `allowPlaintext: true` and a loopback address, a private address (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `::1`, `fc00::/7`, `fe80::/10`) or a host name of one label. No path, query, fragment or credentials. |
 | `token` | `string` | The bot's credential: non-empty, without white space. Sent in `Authorization: Bearer` to this origin only; a redirect is never followed. |
 | `commands?` | `Record<string, CommandHandler>` | Handlers by command name, across every revision the worker serves. Optional (**new**): a bot may have none. |
-| `manifests?` | `(BotManifest \| string \| Uint8Array)[]` | The manifests the worker serves. Rejects before connecting when one is invalid (the rules of `stellarr bot validate`) or declares a command with no handler, and logs each revision in `ready.revisions.pinned` it has no manifest for. |
+| `onCall?` | `CallHandler` | Answers a member who mentioned the bot or replied to it. Needs the permission `mentions.respond`. |
+| `manifests?` | `(BotManifest \| string \| Uint8Array)[]` | The manifests the worker serves. Rejects before connecting when one is invalid (the rules of `stellarr bot validate`), declares a command with no handler or asks for `mentions.respond` with no `onCall`, and logs each revision in `ready.revisions.pinned` it has no manifest for. |
 | `allowPlaintext?` | `boolean` | Default `false`. |
 | `ca?` | `string \| Uint8Array \| (string \| Uint8Array)[]` | PEM certificate or authority for an instance whose certificate no public authority signed. The instance is then verified against it alone, and no option turns verification off. It relies on Node's global `WebSocket` using the plain `Agent` dispatcher (Node 22 and 24, as measured); where that does not hold, `connectBot` rejects instead of connecting unverified. |
 | `logger?` | `BotLogger` | `{ info?, warn?, error?, log? }`, each taking `(...parts)`. `log` is used for a level the logger has no method for. Default `console`. |
@@ -255,7 +261,7 @@ What is marked **new** in this section needs `0.6.4` or later.
 | `closed` | `Promise<number>` | Resolves with the close code when the SDK stops for good: `4001` (superseded), `4401` (credential refused), or `1000` after `close()`. |
 | `close()` | `() => Promise<number>` | Stops the worker (no reconnection, no more retries) and resolves like `closed`. |
 | `state` | `BotState` | **New.** `"connecting"`, `"ready"`, `"disabled"` (`4403`, tried again once a minute) or `"closed"` (for good). |
-| `features` | `readonly string[]` | **New.** What the instance of the last connection lists in `ready.features`. Has `"messages.send"` where `send` works. Empty before the first connection is ready. |
+| `features` | `readonly string[]` | **New.** What the instance of the last connection lists in `ready.features`. Has `"messages.send"` where `send` works, `"conversations"` where members can call the bot and it can read, and `"voice.play"` where it can play in voice channels. Empty before the first connection is ready. |
 | `destinations` | `readonly Destination[]` | **New.** `{ installationId, channelId }` of every channel the bot may post in now. A new list each time it changes. |
 | `send(options)` | `(options: SendOptions) => Promise<SentMessage>` | **New.** Posts a message no command asked for. Needs the permission `messages.send` and a channel the server's owner has chosen for it. |
 
@@ -297,18 +303,75 @@ A handler returns the reply (`1` to `2,000` UTF-16 units after trimming white sp
 | `manifestVersion` | `string` | The revision the installation is on: the exact shape of `args`. |
 | `name` | `string` | The command's name. |
 | `args` | `Record<string, BotArgument>` | `BotArgument` is `string \| number \| boolean`, validated by the instance. An omitted optional option is absent. |
-| `expiresAt` | `string` | UTC, RFC 3339. End of the 15-second window. |
+| `expiresAt` | `string` | UTC, RFC 3339. End of the window: `15 s`, or `5 min` for a bot with `history.read`. |
 | `ttlMs` | `number` | Milliseconds left when the instance wrote the frame. |
+| `signal`, `history`, `attachment` | `Reading` | What the bot may read while it answers, with the permission `history.read`. See [Calls and reading](#calls-and-reading). |
+| `voice`, `joinVoice` | `Joining` | The voice channel of whoever called the bot, with the permission `voice.play`. See [Playing in a voice channel](#playing-in-a-voice-channel). |
 | `[field: string]` | `unknown` | A field a later version of the instance adds appears here too. |
 
+### Calls and reading
+
+```ts
+type CallHandler = (call: Call) => string | Decline | Promise<string | Decline>;
+```
+
+As a `CommandHandler`, except that the answer may have `20,000` UTF-16 units, and up to `100,000` when what is over that is fenced code. The guide is [Conversations](bots.md#conversations).
+
+A `Call` has `interactionId`, `installationId`, `serverId`, `channelId`, `actorId`, `manifestVersion`, `expiresAt` and `ttlMs` as a `CommandContext` does, and
+
+| `Call` field | Type | Description |
+| --- | --- | --- |
+| `messageId` | `string` | The message that called the bot. The answer replies to it. |
+| `trigger` | `"mention" \| "reply" \| string` | Whether the message names the bot or only replies to it. |
+| `message` | `ChannelMessage \| null` | The message that called the bot, once `history` has read the first page. |
+| `repliedTo` | `ChannelMessage \| null` | The message that one replies to, once `history` has read the first page. |
+
+Both contexts have `Reading`:
+
+| `Reading` member | Type | Description |
+| --- | --- | --- |
+| `history(options?)` | `({ limit?, before? }) => Promise<HistoryPage>` | The messages of the channel back from the call, oldest first: `{ messages, more, repliedTo, channel: { name }, server: { name } }`. `limit` is `1` to `100`, by default `50`; `before` is the id of the oldest message read so far. |
+| `attachment(file, options?)` | `(MessageAttachment \| string, { preview? }) => Promise<{ bytes: Uint8Array; type: string }>` | The bytes of a file of a message that `history` has shown. `preview: true` gives a smaller picture or a still when the instance has one. |
+| `signal` | `AbortSignal` | Aborts when the interaction can no longer be answered or the bot was closed. |
+
+`ChannelMessage` is `{ id, author, text, createdAt, editedAt, replyTo, attachments }`, `MessageAuthor` is `{ id, kind: "member" | "bot" | "self" | "webhook", name, handle }`, and `MessageAttachment` is `{ id, name, type, size, width, height }`.
+
+Both reads always reject with a `ReadError`, whose `code` is `interaction_ended`, `not_permitted`, `not_found`, `attachment_limit`, `rate_limited` (with `retryAfterMs`), `invalid_request`, `unauthorized`, `bot_disabled`, `unsupported`, `failed` or `closed`. [What each means](bots.md#reading).
+
 `BotManifest` is the parsed `stellarr.bot.json`: `{ protocol: 1; id; version; name; description; author: { name; url }; permissions: string[]; commands: { name; description; options: { name; description; type: "string" | "integer" | "boolean"; required: boolean }[] }[] }`.
+
+### Playing in a voice channel
+
+The guide is [Playing in a voice channel](bots.md#playing-in-a-voice-channel). A `CommandContext` and a `Call` have `Joining`:
+
+| `Joining` member | Type | Description |
+| --- | --- | --- |
+| `voice?` | `{ channelId: string } \| null` | The voice channel of this server the member sat in when they called. Absent when the bot may not play there. |
+| `joinVoice()` | `() => Promise<VoiceSession>` | Joins the voice channel they sit in now, until a minute after the answer. The same session when the bot is there already. Always rejects with a `VoiceError`. |
+
+| `VoiceSession` member | Type | Description |
+| --- | --- | --- |
+| `play(source, options?)` | `(source: Sound, options?: PlayOptions) => Promise<boolean>` | Plays a source in place of the one that is played now. `true` when all of it was played, `false` when it was cut short. Rejects with the source's error, or with a `VoiceError` of code `invalid_sound`. `PlayOptions` is `{ nowPlaying?: string \| null; signal?: AbortSignal }`. |
+| `pause()`, `resume()`, `stop()` | `() => void` | Stops and starts the clock; drops what is played. |
+| `setNowPlaying(text)` | `(text: string \| null) => void` | One line for the channel, cut to `128` UTF-16 units. |
+| `leave()` | `() => Promise<void>` | Leaves the channel. |
+| `installationId`, `channelId` | `string` | Where the bot is. A moderator may move it. |
+| `active`, `muted`, `paused` | `boolean` | Whether the bot is still there, whether a moderator has muted it for everybody, and whether it is paused. |
+| `listeners`, `position` | `number` | How many people are in the channel, and how many milliseconds of the source have been played. |
+| `on(event, listener)` | `() => void` | `"left"` (`LeftReason`: `left`, `kicked`, `empty`, `revoked`, `error`), `"listeners"` (`number`) or `"drained"`. Returns what takes the listener away. |
+
+`Sound` is `AsyncIterable<Uint8Array> | Iterable<Uint8Array> | ReadableStream<Uint8Array> | Uint8Array`: an Ogg Opus file or stream in pieces of any size, or one Opus packet in each piece. Packets of one frame of `20 ms`, mono or stereo, at most `1,275` bytes each and `256 kbit/s`.
+
+`VoiceError` has a `code`: `not_in_voice`, `not_permitted`, `busy`, `unknown_interaction`, `rate_limited` (with `retryAfterMs`), `unavailable`, `unsupported`, `timeout`, `closed` or `invalid_sound`. [What each means](bots.md#joining).
 
 ### Behavior and limits
 
 | Behavior | Value |
 | --- | --- |
-| Frame size | Up to `32 KiB` (`maxFrameBytes` in `ready`). A reply that does not fit is declined and logged. |
-| Time to answer | `15 s` from acceptance. A reply computed after the window is not sent. |
+| Frame size | Up to `maxFrameBytes` in `ready`: `640 KiB`, or `32 KiB` before `0.8.1`. A reply that does not fit is declined and logged. |
+| Time to answer | `15 s` from acceptance for a command, `5 min` for a mention, a reply and any call of a bot with `history.read`. A reply computed after the window is not sent. |
+| Reading | `200` messages and `100 MiB` of files for one interaction, and `600` requests a minute for each bot. The SDK waits the rate out within the window. |
+| Playing | A source is read `8 s` ahead. A connection of the sound that breaks is opened again and goes on where it was. The bot leaves after `2 min` without a listener, and `30 s` after its program was lost. |
 | Reconnection | Exponential backoff with jitter from about `500 ms` to `30 s`, reset by `ready`. A connection attempt gives up after `10 s`. |
 | Liveness | The SDK answers the instance's `{"type":"ping"}` with `{"type":"pong"}` and treats a connection silent for twice `pingIntervalMs` (`20 s` by default) as lost. |
 | `4001`, `4401` | Terminal: `closed` resolves and nothing reconnects. |
@@ -321,16 +384,19 @@ Close codes in full are in [Writing a bot](bots.md#close-codes). The instance's 
 
 ### Testing (`@stellarr/sdk/bots/testing`)
 
-**New.** `startTestInstance({ manifest, channels? }): Promise<TestInstance>` starts an instance for a bot's tests in the test's own process, on a free loopback port, with the bot installed. It keeps the rules of the protocol and has no members, no rate limit of its own and no storage.
+**New.** `startTestInstance({ manifest, channels? }): Promise<TestInstance>` starts an instance for a bot's tests in the test's own process, on a free loopback port, with the bot installed. It keeps the rules of the protocol and has no rate limit of its own and no storage.
 
 | `TestInstance` member | Type | Description |
 | --- | --- | --- |
 | `connection` | `{ instance, token, allowPlaintext: true }` | Spread it into the options of `connectBot`. |
 | `installationId`, `channelIds` | `string`, `string[]` | The installation, and the channels the bot may post in: `channels` of them, `1` by default. |
 | `messages` | `TestMessage[]` | What the bot has posted with `send`, oldest first: `{ messageId, installationId, channelId, key, text }`. |
-| `invoke(name, args?)` | `Promise<{ text } \| { declined: true, reason? }>` | Runs a command as a member would. Rejects for a command or arguments the manifest does not have. |
+| `invoke(name, args?, { voice? })` | `Promise<{ text } \| { declined: true, reason? }>` | Runs a command as a member would, one who sits in the voice channel with `voice: true`. Rejects for a command or arguments the manifest does not have. |
+| `say({ text?, author?, attachments?, replyTo?, voice? })` | `Promise<{ text, messageId } \| { declined: true, reason? } \| null>` | Says something in the channel as a member. Resolves with the bot's answer when the message calls it, and with `null` when it does not. |
+| `transcript` | `TestChannelMessage[]` | Everything said in the channel, oldest first: `{ messageId, author, text, replyTo }`. |
 | `allow(channelIds)` | `void` | Makes these the channels the bot may post in, and tells it. |
 | `refuse(code, retryAfterMs?)` | `void` | Refuses the next message with that code. |
+| `voice` | `TestVoice` | The voice channel. `advance(ms)` plays on for so long and resolves with how much there was to play; `packets` are the Opus packets played so far; `channelId`, `joined`, `nowPlaying` and `paused` say what is there. `listen(count)`, `mute(muted)`, `remove(reason?)`, `refuse(code)` and `disconnect()` do what people, moderators, the instance and the network do. |
 | `disconnect()` | `void` | Cuts the connection. The bot connects again by itself. |
 | `close()` | `Promise<void>` | Stops the instance. |
 

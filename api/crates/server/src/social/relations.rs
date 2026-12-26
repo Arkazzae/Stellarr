@@ -3,10 +3,12 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use rusqlite::params;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{announce, pair};
 use crate::auth::Caller;
+use crate::bots::interactions::Interaction;
+use crate::bots::{hooks, private};
 use crate::database::DbError;
 use crate::http::{ApiError, ApiResult, Path};
 use crate::state::AppState;
@@ -49,6 +51,9 @@ pub async fn remove_friend(
 /// Blocks somebody: the friendship and any pending request between the two go,
 /// in both directions, and a call between them ends. Blocking again changes
 /// nothing.
+///
+/// A bot can be blocked by whoever has a conversation with it, which ends what
+/// they wait for there.
 pub async fn block(
     State(state): State<AppState>,
     caller: Caller,
@@ -59,11 +64,16 @@ pub async fn block(
         return Err(ApiError::not_found());
     }
     let (a, b) = pair(me, other);
-    let done = state
+    let ended = state
         .database()
-        .write(move |tx| -> Result<bool, DbError> {
-            if !super::is_reachable(tx, other)? {
-                return Ok(false);
+        .write(move |tx| -> Result<Option<Vec<Interaction>>, DbError> {
+            let conversation = if private::is_bot(tx, other)? {
+                conversation_between(tx, a, b)?
+            } else {
+                None
+            };
+            if conversation.is_none() && !super::is_reachable(tx, other)? {
+                return Ok(None);
             }
             tx.execute(
                 "DELETE FROM \"Friendships\" WHERE \"UserAId\" = ?1 AND \"UserBId\" = ?2",
@@ -78,16 +88,28 @@ pub async fn block(
                 "INSERT OR IGNORE INTO \"UserBlocks\" (\"BlockerId\", \"BlockedId\", \"CreatedAt\") VALUES (?1, ?2, ?3)",
                 params![me, other, Timestamp::now()],
             )?;
-            Ok(true)
+            Ok(Some(match conversation {
+                Some(conversation) => private::blocked(tx, other, conversation)?,
+                None => Vec::new(),
+            }))
         })
-        .await?;
-    if !done {
-        return Err(ApiError::not_found());
-    }
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    hooks::tell_invokers(&state, &ended);
     // The call between the two ends, and the people in it are told.
     crate::voice::end_direct_call(&state, a, b, me).await;
     announce(&state, &[me, other]);
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// The conversation of two people, given in stored order.
+fn conversation_between(db: &Connection, a: Id, b: Id) -> rusqlite::Result<Option<Id>> {
+    db.query_row(
+        "SELECT \"Id\" FROM \"DirectConversations\" WHERE \"UserAId\" = ?1 AND \"UserBId\" = ?2",
+        params![a, b],
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 pub async fn unblock(

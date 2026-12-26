@@ -154,6 +154,15 @@
     height: 16px;
   }
 
+  .integration-card-write {
+    padding: 12px 16px 16px;
+  }
+
+  .integration-card-write .ui-button {
+    width: 100%;
+    gap: var(--sp-2);
+  }
+
   .mp-name {
     font-size: var(--text-20);
     font-weight: 700;

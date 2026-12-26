@@ -5,6 +5,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -16,6 +17,7 @@ import type { TranscriptSectionVM } from "@/components/room/transcript/Transcrip
 import { useCustomGifLink } from "@/hooks/useGifConfig";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { buildThreadTranscript, buildTranscript } from "@/lib/format/format";
+import { botMentionTargets, sameBotMentionTargets } from "@/lib/messages/botMentions";
 import { findFirstUnreadGroup } from "@/lib/messages/unread";
 import type {
   Message,
@@ -25,6 +27,7 @@ import type {
 } from "@/ports";
 
 import { useAccountContext } from "./AccountProvider";
+import { useChannelCommandsContext } from "./ChannelCommandsProvider";
 import { chatReducer, EMPTY_CHAT_DATA } from "./chat/chatStore";
 import {
   createTranscriptPresenter,
@@ -354,6 +357,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     () => mentionTargets(members, user?.id),
     [members, user?.id],
   );
+  // The bots' list is read again whenever one of them comes or goes, and new
+  // targets parse every message again, so the old ones stay while they name
+  // the same bots.
+  const { bots } = useChannelCommandsContext();
+  const namedBots = useMemo(() => botMentionTargets(bots, members), [bots, members]);
+  const [botTargets, setBotTargets] = useState(namedBots);
+  if (!sameBotMentionTargets(namedBots, botTargets)) setBotTargets(namedBots);
   // Known once the instance has answered; messages shown before then are parsed again.
   const customGifLink = useCustomGifLink();
   const view = useMemo<PresentationContext>(() => {
@@ -364,12 +374,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       faces,
       customEmoji,
       mentions,
+      bots: botTargets,
       pinnedIds,
       reactionsOf: (messageId) => ports.messageActions.getReactions(messageId),
       extFallback: t("attachment.extFallback"),
       customGifLink,
     };
-  }, [ports, reactionEpoch, user?.id, server, faces, customEmoji, mentions, pinnedIds, t, customGifLink]);
+  }, [ports, reactionEpoch, user?.id, server, faces, customEmoji, mentions, botTargets, pinnedIds, t, customGifLink]);
 
   const present = useMemo(() => createTranscriptPresenter(), []);
   const sections = useMemo(

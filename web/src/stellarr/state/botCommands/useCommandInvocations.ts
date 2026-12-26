@@ -47,8 +47,12 @@ export function useCommandInvocations({ port, connection, now = () => new Date()
     pending.current = state.items.filter((item) => item.phase.kind === "pending");
   }, [state.items]);
 
+  // The ends of messages that called a bot come by the same event and are not this line's; see `useBotCalls`.
   useEffect(
-    () => port.onCommandFinished((result) => dispatch({ type: "finished", result })),
+    () =>
+      port.onCommandFinished((result) => {
+        if (result.kind === "command") dispatch({ type: "finished", result });
+      }),
     [port],
   );
 

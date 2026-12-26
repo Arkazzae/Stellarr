@@ -175,6 +175,9 @@ const decodeVoiceParticipants: HubDecoder<"VoiceParticipantChanged"> = (payload)
           userId,
           displayName: typeof displayName === "string" ? displayName : userId,
           muted: muted === true,
+          ...(item.bot === true
+            ? { bot: true, playing: item.playing === true, nowPlaying: typeof item.nowPlaying === "string" ? item.nowPlaying : null }
+            : {}),
           ...(sharing === true ? { sharing: true } : {}),
           ...(camera === true ? { camera: true } : {}),
         },

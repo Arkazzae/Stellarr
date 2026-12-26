@@ -142,6 +142,9 @@ enum Ready {
     Blocked,
     /// The other person takes no request from this one.
     Declined,
+    /// The other one is a bot, which has no keys: what is written to it is for
+    /// its operator to read.
+    Bot,
     KeyMissing,
     Go,
 }
@@ -161,6 +164,9 @@ async fn switch(state: AppState, caller: Caller, id: Id, action: Action) -> ApiR
             if crate::social::is_blocked(db, user, peer)? {
                 return Ok(Ready::Blocked);
             }
+            if crate::bots::private::is_bot(db, peer)? {
+                return Ok(Ready::Bot);
+            }
             // A request reaches the other person like a message does:
             // somebody who takes direct messages only from friends takes
             // requests only from them too.
@@ -176,6 +182,7 @@ async fn switch(state: AppState, caller: Caller, id: Id, action: Action) -> ApiR
     match ready {
         Ready::NotFound => return Err(ApiError::not_found()),
         Ready::Blocked | Ready::Declined => return Err(ApiError::forbidden()),
+        Ready::Bot => return Err(not_allowed(&state, MessageKey::EncryptionWithBot)),
         Ready::KeyMissing => return Err(problems::account_key_missing(&state)),
         Ready::Go => {}
     }

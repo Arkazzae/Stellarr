@@ -423,6 +423,7 @@ impl ChatScene {
                     gifs: &self.gifs,
                     emoji: &self.images.emoji,
                     people: &self.people,
+                    bots: None,
                     translations: &self.translations,
                 };
                 r.rows = rows

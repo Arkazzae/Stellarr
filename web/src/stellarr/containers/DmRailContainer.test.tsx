@@ -96,6 +96,21 @@ describe("DmRailContainer", () => {
     ).toBeInTheDocument();
   });
 
+  it("labels the conversation with a bot, which has no presence", () => {
+    setConversations([
+      conversation("helium", "Helium", {
+        bot: { slug: "helium", operator: { name: "Example Labs", url: null }, available: true },
+      }),
+      conversation("ola", "Ola"),
+    ]);
+    render(<DmRailContainer />);
+
+    expect(within(rowOf("Helium")).getByRole("button", { name: /Helium.*Bot/ })).toBeInTheDocument();
+    expect(within(rowOf("Helium")).queryByText("W sieci")).toBeNull();
+    expect(within(rowOf("Ola")).getByText("W sieci")).toBeInTheDocument();
+    expect(within(rowOf("Ola")).queryByText("Bot")).toBeNull();
+  });
+
   it("opens a conversation, and starts a new one from the header", async () => {
     setConversations([conversation("ola", "Ola")]);
     const user = userEvent.setup();
