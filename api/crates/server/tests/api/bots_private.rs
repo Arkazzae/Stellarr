@@ -423,7 +423,7 @@ async fn a_bot_that_answers_in_private_is_installed_without_a_channel_and_no_oth
         .as_array()
         .unwrap_or_else(|| panic!("{listed}"))
         .iter()
-        .map(|bot| (bot["slug"].as_str().unwrap_or_default(), bot["installation"]["state"].as_str().unwrap_or_default()))
+        .map(|bot| (bot["app"]["slug"].as_str().unwrap_or_default(), bot["installation"]["state"].as_str().unwrap_or_default()))
         .collect();
     assert_eq!(states, [("helium", "active"), ("krypton", "active")], "{listed}");
 
@@ -527,7 +527,7 @@ async fn nothing_of_any_other_conversation_or_of_a_channel_is_reached_from_a_pri
 
 #[tokio::test]
 async fn whoever_leaves_the_server_can_read_the_conversation_and_nothing_more_until_they_are_back() {
-    let s = Scene::new().await;
+    let s = Scene::with(&[MANY, DISK, ("Testing__Workers", "realtime-sessions")]).await;
     let mut helium = s.private("helium").await;
     let conversation = s.open(&s.ada, &helium.author).await;
     s.tell(&s.ada, &conversation, "hello").await;
@@ -643,20 +643,24 @@ async fn a_member_blocks_a_bot_which_ends_what_they_wait_for_and_lets_it_back() 
     assert_eq!(s.read(&helium.token, &asked, "messages").await.status, 410);
     assert_eq!(s.try_write(&s.ada, &conversation, json!({ "content": "hello?" })).await.status, 403);
     assert_eq!(s.try_open(&s.ada, &helium.author).await.status, 403);
-    assert!(!s.available(&s.ada, &conversation).await);
+    let state = s.ada.client.get("/api/social").await.json::<Value>();
+    assert!(state["conversations"].as_array().unwrap().iter().all(|c| c["id"] != conversation));
+    assert_eq!(state["blocked"][0]["id"], helium.author);
     let card = async |who: &Person| who.client.get(&format!("/api/integrations/{}", helium.author)).await.json::<Value>()["direct"].clone();
     assert_eq!((card(&s.ada).await, card(&s.ben).await), (json!(false), json!(true)), "it is hers alone");
-    assert_eq!(s.written(&s.ada, &conversation).await.len(), 1);
+    let history = s.ada.client.get(&format!("/api/social/conversations/{conversation}/messages")).await;
+    assert_eq!(history.status, 404);
 
     assert_eq!(s.block(&s.ada, Method::DELETE, &helium.author).await, 204);
     assert!(s.available(&s.ada, &conversation).await);
+    assert_eq!(s.written(&s.ada, &conversation).await.len(), 1);
     s.tell(&s.ada, &conversation, "hello again").await;
     called(&mut helium.bot).await;
 }
 
 #[tokio::test]
 async fn the_conversation_outlives_the_server_and_still_says_who_the_bot_was() {
-    let s = Scene::new().await;
+    let s = Scene::with(&[MANY, DISK, ("Testing__Workers", "realtime-sessions")]).await;
     let mut helium = s.private("helium").await;
     let conversation = s.open(&s.ada, &helium.author).await;
     s.tell(&s.ada, &conversation, "hello").await;
