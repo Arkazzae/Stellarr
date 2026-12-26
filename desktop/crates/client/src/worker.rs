@@ -1215,7 +1215,12 @@ impl Chat<'_> {
                     self.out.emit(Event::Changed(std::mem::take(&mut changes))).await;
                     continue;
                 }
-                _ = sleep_until(bots_at.unwrap_or_else(Instant::now)), if bots_at.is_some() => {
+                // A change of access also invalidates the bot list. Wait for
+                // the new layout before asking for commands in the open room.
+                // A failed check is replayed as Retrying and clears the timer.
+                _ = sleep_until(bots_at.unwrap_or_else(Instant::now)), if bots_at.is_some()
+                    && !self.offline && !self.recheck.reading() && !self.recheck.waiting()
+                    && !matches!(replay, Some(Update::Retrying)) => {
                     bots_at = None;
                     changes.commands = true;
                     notify_at.get_or_insert_with(Instant::now);
