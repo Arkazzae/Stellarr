@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { IntegrationCard } from "@/components/profile/IntegrationCard";
 import type { IntegrationCard as IntegrationCardData } from "@/ports";
-import { usePorts, useProfile } from "@/state/hooks";
+import { useFriends, usePorts, useProfile } from "@/state/hooks";
 
 type Answer =
   | { authorId: string; state: "ready"; card: IntegrationCardData }
@@ -18,6 +18,7 @@ type Answer =
 export function IntegrationCardContainer() {
   const { integrations } = usePorts();
   const { integration, close } = useProfile();
+  const { messagePerson } = useFriends();
   const [answer, setAnswer] = useState<Answer | null>(null);
   const authorId = integration?.authorId ?? null;
 
@@ -49,6 +50,10 @@ export function IntegrationCardContainer() {
       name={integration.name}
       card={mine?.state === "ready" ? mine.card : null}
       state={mine === null ? "loading" : mine.state}
+      onWrite={() => {
+        messagePerson(integration.authorId);
+        close();
+      }}
     />
   );
 }

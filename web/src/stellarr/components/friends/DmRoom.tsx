@@ -2,6 +2,7 @@ import { useState, type ReactNode, type Ref } from "react";
 
 import { Icon } from "@stellarr/icons";
 import { Avatar } from "@/components/primitives/Avatar";
+import { BotTag } from "@/components/primitives/BotTag";
 import { ErrorNotice } from "@/components/primitives/ErrorNotice";
 import type { PersonVM } from "@/components/view-models";
 import { PRESENCE_LABEL } from "@/ports";
@@ -12,6 +13,8 @@ const MAX_UNREAD_SHOWN = 99;
 
 export interface DmRoomProps {
   peer: PersonVM;
+  /** The other side is a bot: labelled, with no presence and nobody to call. */
+  bot?: boolean;
   /** What the person says about themselves, beside the presence word in the header. */
   status?: string;
   railOpen: boolean;
@@ -55,9 +58,13 @@ export interface DmRoomProps {
  * their profile instead of tools for a channel. During the call the room is
  * the call's, and the header's last button brings the messages beside it in
  * place of the profile, which the face and name still open.
+ *
+ * A bot's room says that it is one where a person's says how reachable they
+ * are, and offers no call.
  */
 export function DmRoom({
   peer,
+  bot = false,
   status,
   railOpen,
   onToggleRail,
@@ -81,6 +88,7 @@ export function DmRoom({
   const name = peer.displayName;
   const presence = t(PRESENCE_LABEL[peer.presence]);
   const topic = status ? `${presence} · ${status}` : presence;
+  const panelLabel = t(bot ? "dm.aboutBot" : "common.profile");
 
   const callTitle = inCall ? t("dm.inCall") : t(callActive ? "dm.joinCall" : "dm.startCall");
   const callLabel = inCall
@@ -124,10 +132,10 @@ export function DmRoom({
               initials={peer.initials}
               avatarUrl={peer.avatarUrl}
               size="xs"
-              presence={peer.presence}
-              title={presence}
+              {...(bot ? {} : { presence: peer.presence, title: presence })}
             />
             <span className="dm-who-name">{name}</span>
+            {bot ? <BotTag /> : null}
             {encrypted ? (
               <span className="dm-lock" title={t("e2ee.lock")}>
                 <Icon name="lock" size={14} />
@@ -136,31 +144,35 @@ export function DmRoom({
             ) : null}
           </button>
         </h2>
-        <span className="topic">{topic}</span>
+        {bot ? null : <span className="topic">{topic}</span>}
 
         <div className="pill-bar auto" role="toolbar" aria-label={t("dm.toolbar")}>
-          <button
-            type="button"
-            className={inCall ? "pill-btn on" : "pill-btn"}
-            title={blocked ? callBlocked : callTitle}
-            aria-label={callLabel}
-            aria-pressed={inCall}
-            {...blockedProps}
-            onClick={blocked ? refuse : onCall}
-          >
-            <Icon name="phone" size={16} />
-          </button>
-          <button
-            type="button"
-            className={videoOn ? "pill-btn on" : "pill-btn"}
-            title={blocked ? callBlocked : cameraLabel}
-            aria-label={cameraLabel}
-            aria-pressed={videoOn}
-            {...blockedProps}
-            onClick={blocked ? refuse : onVideoCall}
-          >
-            <Icon name="camera" size={16} />
-          </button>
+          {bot ? null : (
+            <>
+              <button
+                type="button"
+                className={inCall ? "pill-btn on" : "pill-btn"}
+                title={blocked ? callBlocked : callTitle}
+                aria-label={callLabel}
+                aria-pressed={inCall}
+                {...blockedProps}
+                onClick={blocked ? refuse : onCall}
+              >
+                <Icon name="phone" size={16} />
+              </button>
+              <button
+                type="button"
+                className={videoOn ? "pill-btn on" : "pill-btn"}
+                title={blocked ? callBlocked : cameraLabel}
+                aria-label={cameraLabel}
+                aria-pressed={videoOn}
+                {...blockedProps}
+                onClick={blocked ? refuse : onVideoCall}
+              >
+                <Icon name="camera" size={16} />
+              </button>
+            </>
+          )}
           {notificationButton}
           {inCall ? (
             <button
@@ -184,8 +196,8 @@ export function DmRoom({
             <button
               type="button"
               className="pill-btn dm-profile-toggle"
-              title={t("common.profile")}
-              aria-label={t("common.profile")}
+              title={panelLabel}
+              aria-label={panelLabel}
               aria-pressed={profilePanelOpen}
               onClick={onToggleProfilePanel}
             >

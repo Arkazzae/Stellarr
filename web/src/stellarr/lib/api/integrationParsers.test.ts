@@ -66,6 +66,9 @@ describe("the card of a webhook or a bot", () => {
           slug: "dice",
           operator: { name: "Dice Club", url: "https://dice.example" },
           active: true,
+          mentions: true,
+          readsHistory: true,
+          direct: true,
         },
         "card",
       ),
@@ -76,6 +79,9 @@ describe("the card of a webhook or a bot", () => {
       slug: "dice",
       operator: { name: "Dice Club", url: "https://dice.example" },
       active: true,
+      mentions: true,
+      readsHistory: true,
+      direct: true,
     });
   });
 
@@ -88,6 +94,14 @@ describe("the card of a webhook or a bot", () => {
     expect(parseIntegrationCard({ id: "a3", kind: "bot", name: "Dice", active: true }, "card")).toMatchObject({
       slug: null,
       operator: null,
+    });
+  });
+
+  it("reads a card that says nothing of calls as one of a bot that takes none, as an older server sends it", () => {
+    expect(parseIntegrationCard({ id: "a1", kind: "bot", name: "Dice", active: true }, "card")).toMatchObject({
+      mentions: false,
+      readsHistory: false,
+      direct: false,
     });
   });
 

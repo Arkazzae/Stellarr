@@ -146,6 +146,18 @@ describe("notification rows", () => {
     expect(screen.queryByText("ignored")).toBeNull();
   });
 
+  it("words a bot's answer in the reader's language from the bot's name", () => {
+    inbox({
+      items: [{
+        ...CHANNEL_ROW,
+        title: "ignored",
+        source: { type: "system", packageId: "stellarr.mention", packageName: "Stellarr", moduleId: "reply", moduleName: "Helium" },
+      }],
+    });
+
+    expect(screen.getByText("Helium: odpowiedź na Twoją wiadomość")).toBeInTheDocument();
+  });
+
   it("names the package and its module when they differ", () => {
     inbox({
       items: [{ ...CHANNEL_ROW, source: { ...CHANNEL_ROW.source, moduleName: "Alerts" } }],

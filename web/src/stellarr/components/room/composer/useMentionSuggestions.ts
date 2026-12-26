@@ -10,16 +10,18 @@ import {
 } from "@/lib/messages/composerMentions";
 import { isGroupWord } from "@/lib/messages/groupMentions";
 
-const NO_GROUPS: readonly MentionCandidate[] = [];
+const NONE: readonly MentionCandidate[] = [];
 
 interface Options {
   text: string;
   candidates: readonly MentionCandidate[];
   /**
    * `@everyone` and `@here`, offered before the members, for whoever may call
-   * on the channel; without them the list offers members alone.
+   * on the channel; without them the list starts with the members.
    */
   groups?: readonly MentionCandidate[];
+  /** The bots that can be called by their name, offered after the members. */
+  bots?: readonly MentionCandidate[];
   locale: InterfaceLocale;
   /** False while the draft is code, where an @ is just a character. */
   enabled: boolean;
@@ -31,8 +33,8 @@ interface Options {
 }
 
 /**
- * The suggestion list for the `@name` under the caret: which members match,
- * which one is highlighted, and whether Escape has put the list away.
+ * The suggestion list for the `@name` under the caret: who matches, which one
+ * is highlighted, and whether Escape has put the list away.
  *
  * The caret is state here rather than read from the field, because the list
  * has to re-evaluate when the caret moves without the text changing.
@@ -40,7 +42,8 @@ interface Options {
 export function useMentionSuggestions({
   text,
   candidates,
-  groups = NO_GROUPS,
+  groups = NONE,
+  bots = NONE,
   locale,
   enabled,
   whole = false,
@@ -63,8 +66,8 @@ export function useMentionSuggestions({
     [candidates, whole],
   );
   const matches = useMemo(
-    () => (query === undefined ? [] : matchMentions(named, query, locale, groups)),
-    [named, groups, query, locale],
+    () => (query === undefined ? [] : matchMentions(named, query, locale, groups, bots)),
+    [named, groups, bots, query, locale],
   );
   const open = mention !== null && mention.key !== dismissedKey && matches.length > 0;
 

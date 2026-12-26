@@ -17,6 +17,8 @@
   }
   .comp-reply-txt b{color:var(--text);font-weight:600;flex:none}
   .comp-reply-txt i{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  /* What the answer does stays readable when a long quote is cut short. */
+  .comp-reply-calls{flex:none;font-size:var(--text-12);color:var(--text-muted)}
   .comp-reply-x{
     width:24px;height:24px;border-radius:var(--radius-sm);flex:none;
     display:inline-flex;align-items:center;justify-content:center;color:var(--text-faint);
@@ -85,6 +87,14 @@
   .mention-copy{min-width:0;display:flex;flex-direction:column;line-height:1.25}
   .mention-copy b{overflow:hidden;text-overflow:ellipsis;font-size:var(--text-13);font-weight:600}
   .mention-copy small{color:var(--text-faint);font-size:var(--text-11)}
+  .mention-bot{display:flex;align-items:center;gap:6px;min-width:0}
+  .mention-bot b{min-width:0;white-space:nowrap}
+  .mention-tag{
+    flex:none;padding:0 5px;border-radius:5px;background:var(--surface-overlay);
+    color:var(--text-faint);font-size:var(--text-10);font-weight:600;
+  }
+  .mention-suggestions > button:hover .mention-tag,
+  .mention-suggestions > button.selected .mention-tag{background:var(--surface-raised)}
   .composer-box.voice-mode{
     align-items:center;padding:8px 10px;background:var(--surface-field);
   }

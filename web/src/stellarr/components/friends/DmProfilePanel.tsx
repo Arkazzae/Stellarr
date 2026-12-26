@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
 
 import { Icon, type IconName } from "@stellarr/icons";
-import { blockPerson, personSubject, removeFriend } from "@/components/confirmations";
+import { blockBot, blockPerson, personSubject, removeFriend } from "@/components/confirmations";
 import { Avatar } from "@/components/primitives/Avatar";
+import { BotTag } from "@/components/primitives/BotTag";
 import { useConfirm, type ConfirmRequest } from "@/components/primitives/ConfirmDialog";
 import { IconButton } from "@/components/primitives/IconButton";
 import type { PersonVM, ProfileRelation } from "@/components/view-models";
+import { safeHttpUrl } from "@/lib/format/safeUrl";
+import type { ConversationBot } from "@/ports";
 import { useLanguage } from "@/state/LanguageProvider";
 
 export interface ProfileActionProps {
@@ -68,6 +71,11 @@ export interface DmProfilePanelProps {
   person: PersonVM;
   /** Without the "@". */
   username: string;
+  /**
+   * The other side is a bot, which is nobody's account: the panel then says
+   * who runs it, and has no profile to open and no friendship to speak of.
+   */
+  bot?: Pick<ConversationBot, "operator">;
   customStatus?: string;
   /** Formatted date the friendship began; absent for anyone who is not a friend. */
   friendsSince?: string;
@@ -96,6 +104,7 @@ export function DmProfilePanel({
   open,
   person,
   username,
+  bot,
   customStatus,
   friendsSince,
   relation,
@@ -109,6 +118,9 @@ export function DmProfilePanel({
   const { t } = useLanguage();
   const confirm = useConfirm();
   const name = person.displayName;
+  const heading = t(bot === undefined ? "common.profile" : "dm.aboutBot");
+  const closeLabel = t(bot === undefined ? "dm.closeProfile" : "common.close");
+  const operatorUrl = bot?.operator.url ? safeHttpUrl(bot.operator.url) : undefined;
 
   const confirmThen = (request: ConfirmRequest, act: () => void) => {
     void confirm(request).then((confirmed) => {
@@ -118,18 +130,18 @@ export function DmProfilePanel({
 
   return (
     // `inert` is how a closed panel is hidden, as on the roster.
-    <aside className="roster dm-profile" aria-label={t("common.profile")} inert={!open}>
+    <aside className="roster dm-profile" aria-label={heading} inert={!open}>
       <div className="roster-inner">
         <div className="roster-head">
           <span className="glyph" aria-hidden="true">
-            <Icon name="user" size={18} />
+            <Icon name={bot === undefined ? "user" : "bot"} size={18} />
           </span>
-          <h3>{t("common.profile")}</h3>
+          <h3>{heading}</h3>
           <IconButton
             icon="x"
             size={17}
-            label={t("dm.closeProfile")}
-            title={t("dm.closeProfile")}
+            label={closeLabel}
+            title={closeLabel}
             onClick={onClose}
           />
         </div>
@@ -142,9 +154,10 @@ export function DmProfilePanel({
               initials={person.initials}
               avatarUrl={person.avatarUrl}
               size="xl"
-              presence={person.presence}
+              {...(bot === undefined ? { presence: person.presence } : {})}
             />
             <h4>{name}</h4>
+            {bot === undefined ? null : <BotTag />}
             <span className="pp-handle">@{username}</span>
             {customStatus === undefined ? null : <p className="pp-status">{customStatus}</p>}
           </div>
@@ -158,9 +171,29 @@ export function DmProfilePanel({
             </dl>
           )}
 
+          {bot === undefined ? null : (
+            <dl className="pp-facts">
+              <div>
+                <dt>{t("integration.card.operator")}</dt>
+                <dd>
+                  <bdi>{bot.operator.name}</bdi>
+                </dd>
+                {operatorUrl === undefined ? null : (
+                  <dd>
+                    <a className="fld-link" href={operatorUrl} target="_blank" rel="noopener noreferrer">
+                      {operatorUrl}
+                    </a>
+                  </dd>
+                )}
+              </div>
+            </dl>
+          )}
+
           <div className="pp-actions">
             {encryption}
-            <ProfileAction icon="user" label={t("dm.fullProfile")} onClick={onOpenProfile} />
+            {bot === undefined ? (
+              <ProfileAction icon="user" label={t("dm.fullProfile")} onClick={onOpenProfile} />
+            ) : null}
             {relation === "friend" ? (
               <ProfileAction
                 icon="userMinus"
@@ -175,7 +208,14 @@ export function DmProfilePanel({
                 icon="ban"
                 label={t("common.block")}
                 danger
-                onClick={() => confirmThen(blockPerson(t, personSubject({ ...person, username })), onBlock)}
+                onClick={() =>
+                  confirmThen(
+                    bot === undefined
+                      ? blockPerson(t, personSubject({ ...person, username }))
+                      : blockBot(t, personSubject({ ...person, username })),
+                    onBlock,
+                  )
+                }
               />
             )}
           </div>

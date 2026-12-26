@@ -107,6 +107,23 @@ describe("Composer sending later", () => {
     expect(onSchedule).toHaveBeenCalledExactlyOnceWith("plan", new Date("2026-11-27T08:00:00Z"));
   });
 
+  it("says nothing of a bot the message would call: one that is sent later calls none", async () => {
+    const helium = { id: "bot:n7", username: "helium", displayName: "Helium", bot: { readsHistory: false, online: true } };
+    const { user, field } = setup({
+      botMentions: [helium],
+      replyingTo: { id: "m1", authorName: "Helium", preview: "Rolled 7", callsBot: true },
+    });
+    expect(screen.getByText("Odpowiedź zawoła bota")).toBeInTheDocument();
+
+    await user.type(field, "/zaplanuj ");
+    await user.type(screen.getByRole("textbox", { name: "kiedy" }), "jutro 9:00{Enter}");
+    await nextFrame();
+
+    expect(screen.queryByText("Odpowiedź zawoła bota")).toBeNull();
+    await user.type(field, "@hel");
+    expect(screen.queryByRole("option")).toBeNull();
+  });
+
   it("says why a typed time cannot be read, and Enter waits", async () => {
     const { user, field } = setup();
 

@@ -25,12 +25,12 @@ import type {
   VideoEmbedPart,
   VideoPart,
 } from "./partTypes";
-import type { MentionTarget } from "./inline";
+import type { BotMentionTarget, MentionTarget } from "./inline";
 
 export { tokenizeCode } from "./codeLanguages";
 export type { CodeLanguageId, CodeToken } from "./codeLanguages";
 export { inlineDescendants, parseInline } from "./inline";
-export type { InlineNode, MentionTarget, ParseInlineOptions } from "./inline";
+export type { BotMentionTarget, InlineNode, MentionTarget, ParseInlineOptions } from "./inline";
 export type {
   AttachmentCallbacks,
   AudioPart,
@@ -213,6 +213,8 @@ export interface ToPartsOptions {
   emoji?: ReadonlyMap<string, string>;
   /** Lower-cased username to the member a mention resolves to. */
   mentions?: ReadonlyMap<string, MentionTarget>;
+  /** Lower-cased id to the bot it calls in the message's channel. */
+  bots?: ReadonlyMap<string, BotMentionTarget>;
   /** What the badge of a file with no extension says. Without one, the page's language decides. */
   extFallback?: string;
   /**
@@ -271,6 +273,7 @@ export function toParts(message: Message, options: ToPartsOptions = {}): Message
     const inline = {
       emoji: options.emoji,
       mentions: options.mentions,
+      bots: options.bots,
       groups: stampedGroups(message),
       ...(marked ? { marked } : {}),
     };

@@ -1,5 +1,5 @@
 import type { MessageKey, Translator } from "@/i18n";
-import { ANSWERS, POSTS } from "@/ports";
+import { ANSWERS, DIRECT, MENTIONS, POSTS, READS } from "@/ports";
 import type { BotApp, BotChange, BotChangeWhat, BotInstallation, ManifestCommand, BotInstallationState, ManifestOptionType, BotParty } from "@/ports";
 
 /**
@@ -17,12 +17,20 @@ export function sameParty(a: BotParty, b: BotParty): boolean {
 }
 
 /** What each state of an installation means for the owner, and what they can do about it. */
-export const STATE_EXPLANATION: Readonly<Record<BotInstallationState, MessageKey>> = {
+const STATE_EXPLANATION: Readonly<Record<BotInstallationState, MessageKey>> = {
   active: "srv.bots.explain.active",
   "needs-channel": "srv.bots.explain.needsChannel",
   "awaiting-revision": "srv.bots.explain.awaitingRevision",
   "awaiting-operator": "srv.bots.explain.awaitingOperator",
 };
+
+/** The state in a sentence. A bot that answers in private works without a channel, and then there is none to speak of. */
+export function stateExplanation({ state, permissions, channelIds, messageChannelIds }: BotInstallation): MessageKey {
+  const channels = channelIds.length + messageChannelIds.length;
+  return state === "active" && channels === 0 && permissions.includes(DIRECT)
+    ? "srv.bots.explain.activeDirect"
+    : STATE_EXPLANATION[state];
+}
 
 /** The state of an installation in a word or two, for the list. */
 export const STATE_LABEL: Readonly<Record<BotInstallationState, MessageKey>> = {
@@ -68,6 +76,49 @@ const CHANGE: Readonly<Record<Exclude<BotChangeWhat, "description">, MessageKey>
   other: "srv.bots.change.other",
 };
 
+/** Whether members can call it in a channel, whichever way: what the first list of channels is for. */
+export function canBeCalled(permissions: readonly string[]): boolean {
+  return permissions.includes(ANSWERS) || permissions.includes(MENTIONS);
+}
+
+/** What answering a call other than a command takes, in the words every client uses. */
+const CALL_PERMISSION: Readonly<Record<string, MessageKey>> = {
+  [MENTIONS]: "srv.bots.permission.mentions",
+  [READS]: "srv.bots.permission.history",
+  [DIRECT]: "srv.bots.permission.direct",
+};
+
+/** Whether there is anything for `CallPermissions` to name. */
+export function hasCallPermissions(permissions: readonly string[]): boolean {
+  return permissions.some((name) => CALL_PERMISSION[name] !== undefined);
+}
+
+/** What a bot asks for, or has, so that members can talk to it. `slug` is what they write after the `@`. */
+export function CallPermissions({
+  permissions,
+  slug,
+  label,
+  t,
+}: {
+  permissions: readonly string[];
+  slug: string;
+  label: string;
+  t: Translator;
+}) {
+  return (
+    <>
+      <p className="set-note">{label}</p>
+      <ul className="set-note ss-points" aria-label={label}>
+        {Object.entries(CALL_PERMISSION)
+          .filter(([name]) => permissions.includes(name))
+          .map(([name, key]) => (
+            <li key={name}>{t(key, { id: slug })}</li>
+          ))}
+      </ul>
+    </>
+  );
+}
+
 /** A permission that came or went, for the ones this client knows, in words that say what it lets the bot do. */
 const PERMISSION_CHANGE: Readonly<Record<string, MessageKey>> = {
   [`permission.added ${ANSWERS}`]: "srv.bots.change.mayAnswer",
@@ -76,8 +127,8 @@ const PERMISSION_CHANGE: Readonly<Record<string, MessageKey>> = {
   [`permission.removed ${POSTS}`]: "srv.bots.change.mayNotPost",
 };
 
-/** One difference between two revisions, worded for a person. */
-export function describeChange(t: Translator, change: BotChange): string {
+/** One difference between two revisions of the bot called `slug`, worded for a person. */
+export function describeChange(t: Translator, change: BotChange, slug: string): string {
   const command = isolate(`/${change.command ?? ""}`);
   const option = isolate(change.option ?? "");
   if (change.what === "description") {
@@ -85,6 +136,13 @@ export function describeChange(t: Translator, change: BotChange): string {
     return change.option === null
       ? t("srv.bots.change.descriptionCommand", { command })
       : t("srv.bots.change.descriptionOption", { command, option });
+  }
+  const calls = CALL_PERMISSION[change.permission ?? ""];
+  if (calls !== undefined && (change.what === "permission.added" || change.what === "permission.removed")) {
+    return t(
+      change.what === "permission.added" ? "srv.bots.change.permissionGained" : "srv.bots.change.permissionLost",
+      { permission: t(calls, { id: slug }) },
+    );
   }
   return t(PERMISSION_CHANGE[`${change.what} ${change.permission}`] ?? CHANGE[change.what], { command, option });
 }

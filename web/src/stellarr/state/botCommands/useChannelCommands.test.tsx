@@ -2,16 +2,19 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/api/errors";
-import { BotCommandRefusedError } from "@/ports";
-import { botCommand, fakeBotCommands, fakeConnection, steppedTiming } from "@/test/botCommands";
+import { BotCommandRefusedError, type ChannelCommands } from "@/ports";
+import { botCommand, callableBot, fakeBotCommands, fakeConnection, steppedTiming } from "@/test/botCommands";
 
 import { REREAD_WINDOW_MS, useChannelCommands } from "./useChannelCommands";
 
 const RZUT = botCommand();
+const HELIUM = callableBot();
 const STATUS = botCommand({ installationId: "n5", name: "status", bot: { name: "Stats", slug: "stats", authorId: "a-stats" } });
+/** What a channel nobody is called in has. */
+const NOTHING = { commands: [], bots: [] };
 
 function setup(channelId: string | null = "c1", commands = [RZUT]) {
-  const hub = fakeBotCommands(commands);
+  const hub = fakeBotCommands(commands, [HELIUM]);
   const wait = steppedTiming(0.5);
   const link = fakeConnection();
   const view = renderHook(
@@ -28,11 +31,11 @@ function setup(channelId: string | null = "c1", commands = [RZUT]) {
   return { hub, wait, link, ...view };
 }
 
-describe("a channel's bot commands", () => {
+describe("a channel's bot commands and its bots", () => {
   it("are read when a text channel opens, at once", async () => {
     const { hub, result } = setup();
 
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
+    await waitFor(() => expect(result.current).toEqual({ commands: [RZUT], bots: [HELIUM] }));
     expect(hub.port.list).toHaveBeenCalledTimes(1);
     expect(hub.port.list.mock.calls[0]?.[0]).toBe("c1");
   });
@@ -40,34 +43,34 @@ describe("a channel's bot commands", () => {
   it("are none while no channel is open, and nothing is read", () => {
     const { hub, result } = setup(null);
 
-    expect(result.current).toEqual([]);
+    expect(result.current).toEqual(NOTHING);
     expect(hub.port.list).not.toHaveBeenCalled();
   });
 
   it("are dropped when the channel closes, and read again for the one that opens", async () => {
     const { hub, wait, result, rerender } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
-    hub.port.list.mockResolvedValueOnce([STATUS]);
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
+    hub.port.list.mockResolvedValueOnce({ commands: [STATUS], bots: [] });
 
     rerender({ channelId: "c2" });
 
     // Nothing of the first channel shows in the second, not even for a moment.
-    expect(result.current).toEqual([]);
-    await waitFor(() => expect(result.current).toEqual([STATUS]));
+    expect(result.current).toEqual(NOTHING);
+    await waitFor(() => expect(result.current.commands).toEqual([STATUS]));
     expect(hub.port.list.mock.calls.map(([id]) => id)).toEqual(["c1", "c2"]);
     // The first channel's news is no longer listened for.
     expect(hub.listeners()).toBe(1);
     expect(wait.waiting()).toBe(0);
 
     rerender({ channelId: null });
-    expect(result.current).toEqual([]);
+    expect(result.current).toEqual(NOTHING);
     expect(hub.listeners()).toBe(0);
   });
 
   it("are read again on ChannelCommandsChanged for the server, after a wait of up to five seconds", async () => {
     const { hub, wait, result } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
-    hub.port.list.mockResolvedValueOnce([RZUT, STATUS]);
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
+    hub.port.list.mockResolvedValueOnce({ commands: [RZUT, STATUS], bots: [] });
 
     act(() => hub.news("s1", "commands"));
 
@@ -76,13 +79,13 @@ describe("a channel's bot commands", () => {
     expect(wait.asked).toEqual([Math.floor(0.5 * REREAD_WINDOW_MS)]);
     expect(REREAD_WINDOW_MS).toBe(5000);
     act(() => wait.fire());
-    await waitFor(() => expect(result.current).toEqual([RZUT, STATUS]));
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT, STATUS]));
     expect(hub.port.list).toHaveBeenCalledTimes(2);
   });
 
   it("are read again on PermissionsChanged and on ChannelAccessChanged, each after its wait", async () => {
     const { hub, wait, result } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
 
     act(() => hub.news("s1", "permissions"));
     act(() => wait.fire());
@@ -111,7 +114,7 @@ describe("a channel's bot commands", () => {
 
   it("make news that arrives while a wait is running the same wait", async () => {
     const { hub, wait, result } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
 
     act(() => {
       hub.news("s1", "commands");
@@ -126,24 +129,24 @@ describe("a channel's bot commands", () => {
 
   it("are read once more after a read that was under way when news came", async () => {
     const { hub, wait, result } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
-    let finish: (commands: (typeof RZUT)[]) => void = () => {};
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
+    let finish: (list: ChannelCommands) => void = () => {};
     hub.port.list.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
-    hub.port.list.mockResolvedValueOnce([STATUS]);
+    hub.port.list.mockResolvedValueOnce({ commands: [STATUS], bots: [] });
 
     act(() => hub.news("s1"));
     act(() => wait.fire());
     act(() => hub.news("s1"));
     act(() => wait.fire());
-    await act(async () => finish([RZUT]));
+    await act(async () => finish({ commands: [RZUT], bots: [] }));
 
-    await waitFor(() => expect(result.current).toEqual([STATUS]));
+    await waitFor(() => expect(result.current.commands).toEqual([STATUS]));
     expect(hub.port.list).toHaveBeenCalledTimes(3);
   });
 
   it("are not read again for another server's news", async () => {
     const { hub, wait, result } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
 
     act(() => hub.news("s9", "commands"));
 
@@ -153,7 +156,7 @@ describe("a channel's bot commands", () => {
 
   it("are not read after the channel closed, when a wait was still running", async () => {
     const { hub, wait, result, rerender } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
     act(() => hub.news("s1"));
 
     rerender({ channelId: null });
@@ -165,7 +168,7 @@ describe("a channel's bot commands", () => {
 
   it("are read again after the socket came back, which may have missed the news", async () => {
     const { hub, wait, link, result } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
 
     act(() => link.set("reconnecting"));
     expect(wait.waiting()).toBe(0);
@@ -177,17 +180,17 @@ describe("a channel's bot commands", () => {
 
   it("stay as they were when a read fails, and go when the channel turns out to be out of sight", async () => {
     const { hub, wait, result } = setup();
-    await waitFor(() => expect(result.current).toEqual([RZUT]));
+    await waitFor(() => expect(result.current.commands).toEqual([RZUT]));
 
     hub.port.list.mockRejectedValueOnce(new ApiError("network", "offline", 0));
     act(() => hub.news("s1"));
     act(() => wait.fire());
     await waitFor(() => expect(hub.port.list).toHaveBeenCalledTimes(2));
-    expect(result.current).toEqual([RZUT]);
+    expect(result.current.commands).toEqual([RZUT]);
 
     hub.port.list.mockRejectedValueOnce(new BotCommandRefusedError({ reason: "gone" }));
     act(() => hub.news("s1"));
     act(() => wait.fire());
-    await waitFor(() => expect(result.current).toEqual([]));
+    await waitFor(() => expect(result.current).toEqual(NOTHING));
   });
 });

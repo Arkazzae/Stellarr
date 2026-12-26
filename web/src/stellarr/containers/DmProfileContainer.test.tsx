@@ -44,4 +44,34 @@ describe("DmProfileContainer", () => {
     await user.click(screen.getByRole("button", { name: "Zamknij profil" }));
     expect(stubs.ui.setProfilePanelOpen).toHaveBeenCalledWith(false);
   });
+
+  it("says who runs the bot in the open conversation, offers nothing of an account, and blocks it", async () => {
+    setStubs({
+      ui: { profilePanelOpen: true },
+      friends: {
+        active: {
+          id: "dm-helium",
+          peer: { id: "a-helium", username: "bot:n7", displayName: "Helium", presence: "offline" },
+          bot: { slug: "helium", operator: { name: "Example Labs", url: "https://labs.example" }, available: true },
+          unread: 0,
+          updatedAt: SINCE,
+        },
+      },
+    });
+    const user = userEvent.setup();
+    renderWithConfirm(<DmProfileContainer />);
+
+    const panel = screen.getByRole("complementary", { name: "O tym bocie" });
+    expect(panel).toHaveTextContent("@helium");
+    expect(panel).toHaveTextContent("Example Labs");
+    expect(panel).not.toHaveTextContent("bot:n7");
+    expect(screen.getByRole("link", { name: "https://labs.example" })).toHaveAttribute("href", "https://labs.example");
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pełny profil" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Zablokuj" }));
+    expect(screen.getByRole("heading", { name: "Zablokować tego bota?" })).toBeInTheDocument();
+    await answerConfirm(user, "Zablokuj");
+    expect(stubs.friends.block).toHaveBeenCalledWith("a-helium");
+  });
 });

@@ -310,6 +310,24 @@ describe("parseSocialState", () => {
     expect(conversation && "lastMessage" in conversation).toBe(false);
   });
 
+  it("reads the bot a conversation is with, and none for a person or from a server that has no others", () => {
+    const [first, second] = state.conversations;
+    const bot = {
+      slug: "helium",
+      operator: { name: "Example Labs", url: "https://labs.example" },
+      available: true,
+    };
+    const withBots = (...bots: unknown[]) =>
+      parseSocialState({ ...state, conversations: bots.map((value) => ({ ...first, bot: value })) }).conversations;
+
+    expect(withBots(bot, { ...bot, operator: { name: "Example Labs", url: null }, available: false }).map((item) => item.bot)).toEqual([
+      bot,
+      { slug: "helium", operator: { name: "Example Labs", url: null }, available: false },
+    ]);
+    expect(withBots(null)[0]?.bot).toBeUndefined();
+    expect(parseSocialState({ ...state, conversations: [second] }).conversations[0]?.bot).toBeUndefined();
+  });
+
   it("requires all four lists", () => {
     for (const key of ["friends", "requests", "blocked", "conversations"]) {
       expectMalformed(() => parseSocialState({ ...state, [key]: undefined }));

@@ -5,7 +5,7 @@
  */
 
 import type { CodeLanguageId, CodeToken } from "./codeLanguages";
-import type { InlineNode } from "./inline";
+import type { BotMentionTarget, InlineNode } from "./inline";
 
 export interface TextPart {
   kind: "text";
@@ -166,4 +166,6 @@ export interface AttachmentCallbacks {
   onPlayVideo?(part: VideoPart): void;
   onOpenEmbed?(part: EmbedPart): void;
   onCopyCode?(part: CodePart): void;
+  /** Opens the card of a bot the message names, beside the name that was pressed. */
+  onOpenBot?(bot: BotMentionTarget, anchor: HTMLElement): void;
 }

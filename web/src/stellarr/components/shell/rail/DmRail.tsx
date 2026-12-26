@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 
 import { Icon } from "@stellarr/icons";
 import { Avatar } from "@/components/primitives/Avatar";
+import { BotTag } from "@/components/primitives/BotTag";
 import type { DmConversationVM } from "@/components/view-models";
 import { PRESENCE_LABEL } from "@/ports";
 import { useLanguage } from "@/state/hooks";
@@ -44,11 +45,11 @@ interface ConversationRowProps {
 /**
  * A row shows the last message rather than a status, so the presence dot is
  * the only sign of whether the person is around. It needs a word behind it for
- * anyone who cannot see the colour.
+ * anyone who cannot see the colour. A bot has no presence, and is labelled.
  */
 function ConversationRow({ conversation, current, onSelect }: ConversationRowProps) {
   const { t } = useLanguage();
-  const { peer, unread, time } = conversation;
+  const { peer, bot = false, unread, time } = conversation;
   const presence = t(PRESENCE_LABEL[peer.presence]);
 
   return (
@@ -64,8 +65,7 @@ function ConversationRow({ conversation, current, onSelect }: ConversationRowPro
           displayName={peer.displayName}
           initials={peer.initials}
           avatarUrl={peer.avatarUrl}
-          presence={peer.presence}
-          title={presence}
+          {...(bot ? {} : { presence: peer.presence, title: presence })}
         />
         <span className="dm-txt">
           {/* The name line also holds whatever marks the conversation itself
@@ -78,7 +78,7 @@ function ConversationRow({ conversation, current, onSelect }: ConversationRowPro
               </span>
             ) : null}
             <b className="dm-name">{peer.displayName}</b>
-            <span className="sr-only">{presence}</span>
+            {bot ? <BotTag /> : <span className="sr-only">{presence}</span>}
             {time === undefined ? null : (
               <time className="dm-time" dateTime={time.iso}>
                 {time.text}

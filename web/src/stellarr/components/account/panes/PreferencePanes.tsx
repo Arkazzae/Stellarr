@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Button } from "@stellarr/ui";
 import { Avatar } from "@/components/primitives/Avatar";
 import { Switch } from "@/components/primitives/Switch";
+import { isBotUsername } from "@/lib/format/authorRow";
 import type { UserPreferences } from "@/ports";
 import { useLanguage } from "@/state/hooks";
 
@@ -165,7 +166,7 @@ function BlockedCard({ people, onUnblock }: BlockedPeopleProps) {
                 />
                 <span className="acc-security-copy">
                   <b>{person.displayName || person.username}</b>
-                  <small>@{person.username}</small>
+                  <small>{isBotUsername(person.username) ? t("integration.tag.bot") : `@${person.username}`}</small>
                 </span>
                 <Button
                   type="button"

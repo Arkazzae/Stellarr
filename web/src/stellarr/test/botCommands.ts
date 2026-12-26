@@ -6,6 +6,8 @@ import type {
   BotCommandsChange,
   BotCommandsPort,
   BotInvocation,
+  CallableBot,
+  ChannelCommands,
   ConnectionPort,
   ConnectionStatus,
   InteractionResult,
@@ -23,6 +25,20 @@ export function botCommand(overrides: Partial<BotCommand> = {}): BotCommand {
   };
 }
 
+/** Helium, which answers to its name and reads what was said before it. */
+export function callableBot(overrides: Partial<CallableBot> = {}): CallableBot {
+  return {
+    installationId: "n7",
+    name: "Helium",
+    slug: "helium",
+    authorId: "a-helium",
+    mentions: true,
+    readsHistory: true,
+    online: true,
+    ...overrides,
+  };
+}
+
 export const ACCEPTED: AcceptedInteraction = {
   interactionId: "q9",
   state: "pending",
@@ -34,9 +50,13 @@ export function finished(overrides: Partial<InteractionResult> = {}): Interactio
   return {
     interactionId: "q9",
     channelId: "c1",
+    conversationId: null,
     outcome: "answered",
     messageId: "m5",
     reason: null,
+    kind: "command",
+    sourceMessageId: null,
+    bot: botCommand().bot,
     ...overrides,
   };
 }
@@ -46,11 +66,11 @@ export function finished(overrides: Partial<InteractionResult> = {}): Interactio
  * play the hub: `news` says the list may have changed, `end` says a command
  * ended. A test replaces a call to make it refuse.
  */
-export function fakeBotCommands(commands: readonly BotCommand[] = []) {
+export function fakeBotCommands(commands: readonly BotCommand[] = [], bots: readonly CallableBot[] = []) {
   const changed = new Set<{ serverId: string; handler: (change: BotCommandsChange) => void }>();
   const ended = new Set<(result: InteractionResult) => void>();
   const port = {
-    list: vi.fn(async (_channelId: string, _signal?: AbortSignal): Promise<BotCommand[]> => [...commands]),
+    list: vi.fn(async (_channelId: string, _signal?: AbortSignal): Promise<ChannelCommands> => ({ commands, bots })),
     invoke: vi.fn(
       async (_channelId: string, _invocation: BotInvocation): Promise<AcceptedInteraction> => ACCEPTED,
     ),

@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { IntegrationCard } from "@/ports";
@@ -16,6 +16,9 @@ const DICE: IntegrationCard = {
   slug: "dice",
   operator: { name: "Dice Club", url: "https://dice.example" },
   active: true,
+  mentions: false,
+  readsHistory: false,
+  direct: false,
 };
 
 function open(kind: "bot" | "webhook", name: string, card: () => Promise<IntegrationCard>) {
@@ -59,12 +62,31 @@ describe("the card of a webhook or a bot", () => {
     );
   });
 
-  it("offers no message field and no invite, as a person's card does", async () => {
+  it("says how a bot that answers to its name is called, and that it reads the channel then", async () => {
+    open("bot", "Dice", async () => ({ ...DICE, mentions: true, readsHistory: true }));
+    await show();
+
+    const card = screen.getByRole("dialog", { name: "Integracja: Dice" });
+    expect(card).toHaveTextContent("Napisz @dice albo odpowiedz na jego wiadomość, żeby go zawołać.");
+    expect(card).toHaveTextContent("Czyta ostatnie wiadomości, gdy go zawołasz");
+  });
+
+  it("opens the private conversation with a bot that may be written to, and closes", async () => {
+    open("bot", "Dice", async () => ({ ...DICE, direct: true }));
+    await show();
+
+    fireEvent.click(screen.getByRole("button", { name: "Napisz wiadomość" }));
+
+    expect(stubs.friends.messagePerson).toHaveBeenCalledExactlyOnceWith("a-dice");
+    expect(stubs.profile.close).toHaveBeenCalledOnce();
+  });
+
+  it("offers no message and no invite, as a person's card does", async () => {
     open("bot", "Dice", async () => DICE);
     await show();
 
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: /zaproszenie|Wyślij/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /zaproszenie|Wyślij|Napisz/ })).toBeNull();
     expect(screen.queryByRole("dialog", { name: /^Profil:/ })).toBeNull();
   });
 
@@ -98,10 +120,12 @@ describe("the card of a webhook or a bot", () => {
   });
 
   it("reads a bot whose installation has not said who runs it", async () => {
-    open("bot", "Dice", async () => ({ ...DICE, slug: null, operator: null, active: false }));
+    open("bot", "Dice", async () => ({ ...DICE, slug: null, operator: null, active: false, mentions: true, readsHistory: true }));
     await show();
 
     expect(screen.getByText("Nie jest już skonfigurowany na tym serwerze.")).toBeInTheDocument();
+    // Nothing is said of calling one that is gone.
+    expect(screen.queryByText(/zawołasz|zawołać/)).toBeNull();
     expect(stubs.profile.integration?.kind).toBe("bot");
   });
 });

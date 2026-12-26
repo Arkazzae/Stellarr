@@ -10,6 +10,8 @@ import { inlineSource } from "@/lib/messages/inline";
 import {
   inlineDescendants,
   parseInline,
+  type AttachmentCallbacks,
+  type BotMentionTarget,
   type InlineNode,
   type MentionTarget,
 } from "@/lib/messages/parts";
@@ -33,6 +35,7 @@ export interface TranslatedTextAttachmentProps {
   priority?: boolean;
   /** A webhook or a bot wrote it: its translation is read without mentions or labelled links. */
   marked?: boolean;
+  onOpenBot?: AttachmentCallbacks["onOpenBot"];
 }
 
 /** Two letters in a row once links are removed; numbers and emoji alone are left as they are. */
@@ -41,8 +44,8 @@ function isTranslatable(text: string): boolean {
 }
 
 /**
- * Parses the translation with the mentions, groups and emoji of the original,
- * so they stay resolved, and keeps the "(edited)" mark the translator never saw.
+ * Parses the translation with the mentions, bots, groups and emoji of the
+ * original, so they stay resolved, and keeps the "(edited)" mark the translator never saw.
  */
 function translatedNodesOf(
   nodes: readonly InlineNode[],
@@ -52,10 +55,14 @@ function translatedNodesOf(
   const descendants = inlineDescendants(nodes);
   const emoji = new Map<string, string>();
   const mentions = new Map<string, MentionTarget>();
+  const bots = new Map<string, BotMentionTarget>();
   const groups = new Set<GroupMention>();
   for (const node of descendants) {
     if (node.kind === "emoji") emoji.set(node.shortcode, node.src);
     if (node.kind === "group-mention") groups.add(node.group);
+    if (node.kind === "bot-mention") {
+      bots.set(node.slug.toLowerCase(), { slug: node.slug, authorId: node.authorId, name: node.name });
+    }
     if (node.kind === "mention") {
       mentions.set(node.username.toLocaleLowerCase(), {
         userId: node.userId,
@@ -66,12 +73,13 @@ function translatedNodesOf(
     }
   }
 
-  // Only the mentions, groups and emoji the original resolved can resolve
+  // Only the mentions, bots, groups and emoji the original resolved can resolve
   // again, so an escaped `\\@name` written back as `@name` cannot start
   // calling anyone.
   const parsed = parseInline(translated, {
     ...(emoji.size > 0 ? { emoji } : {}),
     ...(mentions.size > 0 ? { mentions } : {}),
+    ...(bots.size > 0 ? { bots } : {}),
     ...(groups.size > 0 ? { groups } : {}),
     // A translator may unescape what the source escaped: the rules of the
     // original decide, so a labelled link cannot come back to hide its address.
@@ -86,6 +94,7 @@ export function TranslatedTextAttachment({
   translation,
   priority = false,
   marked = false,
+  onOpenBot,
 }: TranslatedTextAttachmentProps) {
   const enabled = translation?.enabled === true;
   const autoTranslate = translation?.autoTranslate === true;
@@ -115,7 +124,7 @@ export function TranslatedTextAttachment({
   );
 
   if (!enabled || !translatable) {
-    return <TextAttachment nodes={nodes} locale={locale} t={t} />;
+    return <TextAttachment nodes={nodes} locale={locale} t={t} onOpenBot={onOpenBot} />;
   }
 
   const translatedVisible = trigger && differs && !showOriginal;
@@ -140,6 +149,7 @@ export function TranslatedTextAttachment({
         nodes={translatedVisible ? translatedNodes : nodes}
         locale={locale}
         t={t}
+        onOpenBot={onOpenBot}
       />
       <div className="msg-translation-foot">
         {loading ? (

@@ -34,6 +34,10 @@ export const parseIntegrationCard: Parse<IntegrationCard> = (value, path) => {
         ? { name: operatorName, url: operatorUrl }
         : null,
     active: record["active"] !== false,
+    // An instance that does not say so has no bot that does either.
+    mentions: record["mentions"] === true,
+    readsHistory: record["readsHistory"] === true,
+    direct: record["direct"] === true,
   };
 };
 

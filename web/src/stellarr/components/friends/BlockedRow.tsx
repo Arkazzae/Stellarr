@@ -10,15 +10,15 @@ export interface BlockedRowProps {
   onOpenProfile: (anchor: HTMLElement) => void;
 }
 
-/** Someone you blocked. The only thing to do with them is undo it. */
+/** Someone you blocked, or a bot. The only thing to do with them is undo it. */
 export function BlockedRow({ entry, onUnblock, onOpenProfile }: BlockedRowProps) {
   const { t } = useLanguage();
   return (
     <li className="fr-row offline">
       <FriendIdentity
         person={entry.person}
-        username={entry.username}
-        state={t("friends.blockedDetail")}
+        username={entry.bot ? null : entry.username}
+        state={t(entry.bot ? "friends.blockedBot" : "friends.blockedDetail")}
         onOpenProfile={onOpenProfile}
       />
       <span className="fr-acts">

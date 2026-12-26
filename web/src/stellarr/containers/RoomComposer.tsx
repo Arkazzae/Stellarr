@@ -12,6 +12,7 @@ import {
 } from "@/components/room/composer/Composer";
 import { useGifConfig, useGiphyAccess } from "@/hooks/useGifConfig";
 import type { MessageKey, Translator } from "@/i18n";
+import { botMentionCandidates } from "@/lib/messages/botMentions";
 import { groupMentionCandidates } from "@/lib/messages/composerMentions";
 import type { GroupMention } from "@/lib/messages/groupMentions";
 import { captureMicrophone, MicCaptureError } from "@/lib/voice/capture/micPipeline";
@@ -36,7 +37,7 @@ interface RoomComposerProps {
   channelName: string;
   /** The thread being answered, or null for the channel itself. */
   threadRootId: string | null;
-  /** The bots' commands of the open channel; without them the composer offers none. */
+  /** The bots of the open channel and their commands; without them the composer offers none. */
   commands?: RoomCommands;
 }
 
@@ -132,6 +133,16 @@ export function RoomComposer({ channelName, threadRootId, commands }: RoomCompos
     [canMentionEveryone, locale, t],
   );
 
+  // A thread offers no bot, by name as by command, so it is not told of any.
+  const callable = inThread ? undefined : commands?.callable;
+  const botMentions = useMemo(
+    () => (callable === undefined ? undefined : botMentionCandidates(callable, members)),
+    [callable, members],
+  );
+  /** Whether answering this author's message calls it: a bot that listens for that and is there. */
+  const answersCall = (authorId: string) =>
+    callable?.some((bot) => bot.authorId === authorId && bot.mentions && bot.online) === true;
+
   // As in the member menu, nobody kicks or bans themselves.
   const selfId = user?.id;
   const others = useMemo(
@@ -218,6 +229,7 @@ export function RoomComposer({ channelName, threadRootId, commands }: RoomCompos
         customEmoji={customEmoji}
         mentionCandidates={members}
         {...(groupMentions === undefined ? {} : { groupMentions })}
+        {...(botMentions === undefined ? {} : { botMentions })}
         commandHost={commandHost}
         {...(scheduling === undefined ? {} : { scheduling })}
         {...(gifsOffered ? { onGif: chat.sendGif } : {})}
@@ -237,7 +249,12 @@ export function RoomComposer({ channelName, threadRootId, commands }: RoomCompos
               replyingTo:
                 reply === null
                   ? null
-                  : { id: reply.id, authorName: reply.authorName, preview: reply.preview },
+                  : {
+                      id: reply.id,
+                      authorName: reply.authorName,
+                      preview: reply.preview,
+                      callsBot: answersCall(reply.authorId),
+                    },
               onCancelReply: chat.cancelReply,
             })}
       />

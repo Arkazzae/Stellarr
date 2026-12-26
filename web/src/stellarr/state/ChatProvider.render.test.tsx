@@ -73,7 +73,7 @@ const BYSTANDERS = [
   "CallStage",
   "VoiceControlBar",
   "ThreadPanel",
-  "RoomTyping",
+  "TypingLine",
 ];
 
 /** Which of `names` rendered in `commits`, once for each time. */
@@ -183,11 +183,11 @@ describe("what a chat event renders", () => {
     const log = await mountServerView();
 
     act(() => h.emit.typing("ch-general", ["Ada"]));
-    expect(log.take()).toEqual([["RoomTyping", "Typing"]]);
+    expect(log.take()).toEqual([["TypingLine", "Typing"]]);
     expect(screen.getByText("Ada pisze…")).toBeInTheDocument();
 
     act(() => h.emit.typing("ch-random", ["Bob"]));
     act(() => h.emit.typing("ch-general", []));
-    expect(log.take()).toEqual([["RoomTyping", "Typing"]]);
+    expect(log.take()).toEqual([["TypingLine", "Typing"]]);
   });
 });

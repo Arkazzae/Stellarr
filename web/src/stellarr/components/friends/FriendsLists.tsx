@@ -215,7 +215,11 @@ export function FriendsLists({
               key={entry.person.id}
               entry={entry}
               onUnblock={() => onUnblock(entry.person.id)}
-              onOpenProfile={(anchor) => onOpenProfile(entry.person.id, anchor)}
+              onOpenProfile={(anchor) =>
+                entry.bot
+                  ? onOpenProfile(entry.person.id, anchor, { kind: "bot", name: entry.person.displayName })
+                  : onOpenProfile(entry.person.id, anchor)
+              }
             />
           ))}
         </FriendsSection>

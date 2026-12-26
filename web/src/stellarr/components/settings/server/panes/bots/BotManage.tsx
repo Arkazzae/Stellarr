@@ -3,12 +3,22 @@ import { useState } from "react";
 import { Button } from "@stellarr/ui";
 import { formatShortDate } from "@/components/settings/paneFormat";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { ANSWERS, POSTS, type BotAcceptance, type BotChannels, type BotEntry } from "@/ports";
+import { POSTS, type BotAcceptance, type BotChannels, type BotEntry } from "@/ports";
 import { useLanguage } from "@/state/hooks";
 
 import { Fact } from "./BotInstallReview";
 import { ChannelPicker } from "./ChannelPicker";
-import { PartyLine, STATE_EXPLANATION, connection, describeChange, isolate, sameParty } from "./botText";
+import {
+  CallPermissions,
+  PartyLine,
+  canBeCalled,
+  connection,
+  describeChange,
+  hasCallPermissions,
+  isolate,
+  sameParty,
+  stateExplanation,
+} from "./botText";
 
 type Installed = BotEntry & { installation: NonNullable<BotEntry["installation"]> };
 
@@ -66,9 +76,9 @@ function ChannelsCard({ title, help, empty, channels, saved, busy, onSave }: Cha
 }
 
 /**
- * What one installed bot is doing and what its owner can do about it: the
- * channels it answers in and posts in, a newer revision or a new operator that wait to be
- * accepted, and removing it.
+ * What one installed bot is doing and what its owner can do about it: what it
+ * may do when members call it, the channels it answers in and posts in, a newer
+ * revision or a new operator that wait to be accepted, and removing it.
  */
 export function BotManage({ entry, channels, busy, onChannels, onAccept, onUninstall, onBack }: BotManageProps) {
   const { locale, t } = useLanguage();
@@ -81,7 +91,7 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
     <>
       <SettingsSection title={isolate(app.name)} bodyClassName="sec-list ss-list">
         <p className="acc-security-item acc-security-empty" role="status">
-          {t(STATE_EXPLANATION[installation.state])}
+          {t(stateExplanation(installation))}
         </p>
         {app.enabled ? null : (
           <p className="acc-security-item acc-security-empty" role="status">
@@ -151,7 +161,7 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
           <p className="set-note">{t("srv.bots.revision.differences")}</p>
           <ul className="set-note ss-points" aria-label={t("srv.bots.revision.differencesLabel")}>
             {pending.difference.changes.map((change, index) => (
-              <li key={index}>{describeChange(t, change)}</li>
+              <li key={index}>{describeChange(t, change, app.slug)}</li>
             ))}
           </ul>
           <div className="sec-row ss-foot">
@@ -169,9 +179,20 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
         </SettingsSection>
       )}
 
-      {installation.permissions.includes(ANSWERS) ? (
+      {hasCallPermissions(installation.permissions) ? (
+        <SettingsSection title={t("srv.bots.review.callsTitle")}>
+          <CallPermissions
+            permissions={installation.permissions}
+            slug={app.slug}
+            label={t("srv.bots.manage.callsMay")}
+            t={t}
+          />
+        </SettingsSection>
+      ) : null}
+
+      {canBeCalled(installation.permissions) ? (
         <ChannelsCard
-          key={`answers ${installation.channelIds.join(",")}`}
+          key={`called ${installation.channelIds.join(",")}`}
           title={t("srv.bots.channels")}
           help={t("srv.bots.manage.channelsHelp")}
           empty={t("srv.bots.manage.channelsEmpty")}

@@ -4,12 +4,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 
 import type { InterfaceLocale, Translator } from "@/i18n";
 
-import type { InlineNode } from "@/lib/messages/parts";
+import type { AttachmentCallbacks, InlineNode } from "@/lib/messages/parts";
 
 /** Eight lines show enough context without letting one message take the room. */
 const COLLAPSED_LINES = 8;
@@ -22,6 +23,8 @@ const WRAPPING_TAGS = { strong: "strong", emphasis: "em", strike: "del" } as con
 interface Rendering {
   locale: InterfaceLocale;
   t: Translator;
+  /** Opens the card of a bot the text names; without it the name is only styled. */
+  onOpenBot?: AttachmentCallbacks["onOpenBot"];
 }
 
 /** What the reader sees as characters; emoji count as their shortcode. */
@@ -43,6 +46,19 @@ function estimateLines(nodes: readonly InlineNode[]): number {
     );
 }
 
+/**
+ * Enter and Space on a run of the text that acts as a button. It is not a
+ * `button`, because a browser leaves the text of one out of what is selected
+ * and copied.
+ */
+function pressedBy(press: (target: HTMLElement) => void) {
+  return (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    press(event.currentTarget);
+  };
+}
+
 /** Hidden until the reader chooses to see it; a click or Enter reveals it for good. */
 function Spoiler({ label, children }: { label: string; children: ReactNode }) {
   const [revealed, setRevealed] = useState(false);
@@ -60,13 +76,40 @@ function Spoiler({ label, children }: { label: string; children: ReactNode }) {
         event.stopPropagation();
         setRevealed(true);
       }}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        setRevealed(true);
-      }}
+      onKeyDown={pressedBy(() => setRevealed(true))}
     >
       <span aria-hidden="true">{children}</span>
+    </span>
+  );
+}
+
+/** `@id` of a bot, drawn as a member's mention is. Its name leads to its card. */
+function BotMention({
+  bot,
+  onOpen,
+}: {
+  bot: Extract<InlineNode, { kind: "bot-mention" }>;
+  onOpen: AttachmentCallbacks["onOpenBot"];
+}) {
+  if (onOpen === undefined) {
+    return (
+      <span className="msg-mention" title={bot.name}>
+        {bot.text}
+      </span>
+    );
+  }
+  const open = (anchor: HTMLElement) => onOpen({ slug: bot.slug, authorId: bot.authorId, name: bot.name }, anchor);
+  return (
+    <span
+      className="msg-mention opens"
+      role="button"
+      tabIndex={0}
+      aria-haspopup="dialog"
+      title={bot.name}
+      onClick={(event) => open(event.currentTarget)}
+      onKeyDown={pressedBy(open)}
+    >
+      {bot.text}
     </span>
   );
 }
@@ -130,6 +173,8 @@ function renderNodes(nodes: readonly InlineNode[], view: Rendering): ReactNode[]
             {node.text}
           </span>
         );
+      case "bot-mention":
+        return <BotMention key={index} bot={node} onOpen={view.onOpenBot} />;
       case "edited":
         return (
           <span
@@ -168,7 +213,7 @@ export interface TextAttachmentProps extends Rendering {
   nodes: readonly InlineNode[];
 }
 
-export function TextAttachment({ nodes, locale, t }: TextAttachmentProps) {
+export function TextAttachment({ nodes, locale, t, onOpenBot }: TextAttachmentProps) {
   const contentId = useId();
   const content = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -209,7 +254,7 @@ export function TextAttachment({ nodes, locale, t }: TextAttachmentProps) {
             : "msg-text-content"
         }
       >
-        {renderNodes(nodes, { locale, t })}
+        {renderNodes(nodes, { locale, t, onOpenBot })}
       </div>
       {collapsible ? (
         <button

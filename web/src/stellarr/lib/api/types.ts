@@ -873,9 +873,21 @@ export interface SocialFriendRequest {
   sentAt: string;
 }
 
+/** What a private conversation says of the bot it is with. */
+export interface ConversationBot {
+  slug: string;
+  /** Whoever runs it, and so receives what is written there; the address may be unknown. */
+  operator: { name: string; url: string | null };
+  /** False once it may no longer be written to. A bot that is only not connected stays available. */
+  available: boolean;
+}
+
 export interface SocialConversation {
   id: string;
+  /** With a bot, its author row: its id and name, and nothing of an account. */
   peer: User;
+  /** Absent for a conversation with a person, and from a server that has no others. */
+  bot?: ConversationBot;
   lastMessage?: Message;
   unread: number;
   updatedAt: string;
