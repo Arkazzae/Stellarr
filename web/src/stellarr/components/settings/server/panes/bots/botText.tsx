@@ -1,5 +1,5 @@
 import type { MessageKey, Translator } from "@/i18n";
-import { ANSWERS, DIRECT, MENTIONS, POSTS, READS } from "@/ports";
+import { ANSWERS, DIRECT, MENTIONS, POSTS, READS, VOICE } from "@/ports";
 import type { BotApp, BotChange, BotChangeWhat, BotInstallation, ManifestCommand, BotInstallationState, ManifestOptionType, BotParty } from "@/ports";
 
 /**
@@ -86,6 +86,7 @@ const CALL_PERMISSION: Readonly<Record<string, MessageKey>> = {
   [MENTIONS]: "srv.bots.permission.mentions",
   [READS]: "srv.bots.permission.history",
   [DIRECT]: "srv.bots.permission.direct",
+  [VOICE]: "srv.bots.permission.voice",
 };
 
 /** Whether there is anything for `CallPermissions` to name. */

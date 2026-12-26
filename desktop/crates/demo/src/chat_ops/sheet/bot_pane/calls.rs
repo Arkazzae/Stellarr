@@ -1,7 +1,7 @@
 //! What a bot asks for, or has, so that members can talk to it: to answer its
 //! name and replies to it, and to read what was said before.
 use super::*;
-use stellarr_client::chat_ops::admin::bots::{DIRECT, HISTORY, MENTIONS};
+use stellarr_client::chat_ops::admin::bots::{DIRECT, HISTORY, MENTIONS, VOICE};
 
 /// Such a permission in the words every client uses; none for any other.
 /// `slug` is what a member writes after the `@`.
@@ -18,6 +18,7 @@ fn permission(name: &str, slug: &str) -> Option<String> {
             "Die letzten Nachrichten des Kanals lesen, wenn ihn dort jemand ruft, mit Namen, Zeiten und Anhängen"
         )
         .into(),
+        VOICE => web!("srv.bots.permission.voice").into(),
         DIRECT => tr!(
             "Odpowiadać członkom, którzy napiszą do niego prywatnie",
             "Answer members who write to it in private",
@@ -48,7 +49,7 @@ pub(super) fn difference(c: &Difference, slug: &str) -> Option<String> {
 
 /// `CallPermissions`: those of `held` under a `label`, if there are any.
 fn list(held: &[String], slug: &str, label: &str) -> Option<Prose> {
-    let named = [MENTIONS, HISTORY, DIRECT].into_iter();
+    let named = [MENTIONS, HISTORY, DIRECT, VOICE].into_iter();
     let named = named.filter(|name| held.iter().any(|held| held == name));
     let mut said = named.filter_map(|name| permission(name, slug)).peekable();
     said.peek()?;
@@ -106,6 +107,9 @@ pub(super) fn review(app: &App, b: &mut Vec<Block>) {
             "Everyone who can read the channel sees its answer.",
             "Seine Antwort sehen alle, die den Kanal lesen können."
         ));
+    }
+    if app.asks(VOICE) {
+        notes = notes.note(web!("srv.bots.review.voice"));
     }
     if app.asks(DIRECT) {
         notes = notes.note(tr_fmt!(

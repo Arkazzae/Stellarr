@@ -22,6 +22,9 @@ export interface PersonVM {
   sharing?: boolean;
   /** Someone on a voice channel has their camera on, as the server lists them. */
   camera?: boolean;
+  bot?: boolean;
+  playing?: boolean;
+  nowPlaying?: string | null;
   /** Overrides the id-derived colour when the server supplies one. */
   color?: string;
   /** In an encrypted call: their sound or picture arrives but does not decrypt. */

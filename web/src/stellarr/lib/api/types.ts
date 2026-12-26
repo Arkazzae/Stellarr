@@ -719,6 +719,9 @@ export interface VoiceOccupant {
   sharing?: boolean;
   /** Their camera is on. Absent from servers that predate it. */
   camera?: boolean;
+  bot?: boolean;
+  playing?: boolean;
+  nowPlaying?: string | null;
 }
 
 export interface IceServerConfig {

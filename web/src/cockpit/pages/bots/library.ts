@@ -348,6 +348,7 @@ const POSTS = "messages.send";
 const MENTIONS = "mentions.respond";
 const READS = "history.read";
 const DIRECT = "direct.respond";
+const VOICE = "voice.play";
 
 /**
  * A permission as a sentence, with what an owner should know before approving
@@ -359,6 +360,7 @@ export function permissionLabel(name: string, slug: string): { label: string; mo
     return { label: t("bots.permission.mentions", { id: slug }), more: t("bots.permission.mentionsMore") };
   }
   if (name === READS) return { label: t("bots.permission.history"), more: t("bots.permission.historyMore") };
+  if (name === VOICE) return { label: t("bots.permission.voice"), more: t("bots.permission.voiceMore") };
   if (name === DIRECT) return { label: t("bots.permission.direct"), more: t("bots.permission.directMore") };
   if (name === POSTS) return { label: t("bots.permission.send"), more: t("bots.permission.sendMore") };
   return { label: name, more: null };
@@ -418,7 +420,7 @@ export function describeChange(change: BotChange, slug: string): string {
       ? t("bots.change.descriptionCommand", { command })
       : t("bots.change.descriptionOption", { command, option });
   }
-  if (change.permission === MENTIONS || change.permission === READS || change.permission === DIRECT) {
+  if (change.permission === MENTIONS || change.permission === READS || change.permission === DIRECT || change.permission === VOICE) {
     const { label: permission } = permissionLabel(change.permission, slug);
     if (change.what === "permission.added") return t("bots.change.permissionGained", { permission });
     if (change.what === "permission.removed") return t("bots.change.permissionLost", { permission });

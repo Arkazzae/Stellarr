@@ -209,7 +209,7 @@ async fn a_bots_answer_is_told_to_somebody_who_takes_no_private_messages_from_pe
     let bot = world
         .write(move |tx| {
             tx.execute("UPDATE \"UserPreferences\" SET \"AllowDirectMessages\" = 0 WHERE \"UserId\" = ?1", [ada])?;
-            Ok(crate::integrations::create_author(tx, crate::integrations::Kind::Bot, server, Id::random(), "Helium")?)
+            crate::integrations::create_author(tx, crate::integrations::Kind::Bot, server, Id::random(), "Helium")
         })
         .await;
     let fake = FakePush::start(Behaviour::Status(201)).await;

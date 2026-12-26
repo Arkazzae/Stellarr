@@ -1821,6 +1821,7 @@ macro_rules! web {
     ("srv.bots.operator.title") => { tr!("Nowy operator czeka na przyjęcie", "New operator waiting", "Neuer Betreiber wartet auf Annahme") };
     ("srv.bots.option.optional") => { tr!("opcjonalna", "optional", "optional") };
     ("srv.bots.option.required") => { tr!("wymagana", "required", "erforderlich") };
+    ("srv.bots.permission.voice") => { tr!("Odtwarzać dźwięk na kanale głosowym osoby, która go zawoła", "Play sound in the voice channel of the member who calls it", "Ton im Sprachkanal des Mitglieds abspielen, das ihn ruft") };
     ("srv.bots.review.channelsHelp") => { tr!("Wybierz kanały, na których bot może odpowiadać. Kanały dodane później nie są uwzględnione, dopóki ich nie wybierzesz.", "Choose the channels the bot may answer in. Channels you add later are not included until you choose them.", "Wählen Sie die Kanäle, in denen der Bot antworten darf. Später hinzugefügte Kanäle gehören erst dazu, wenn Sie sie wählen.") };
     ("srv.bots.review.madeAndRunBy") => { tr!("Autor i operator", "Made and run by", "Entwickelt und betrieben von") };
     ("srv.bots.review.madeBy") => { tr!("Autor", "Made by", "Entwickelt von") };
@@ -1834,6 +1835,7 @@ macro_rules! web {
     ("srv.bots.review.sendsNot") => { tr!("Nie otrzymuje nazwy ani profilu członka, jego ról ani żadnej innej wiadomości. Identyfikator członka jest inny na każdym serwerze i zmienia się po ponownym zainstalowaniu bota.", "It does not receive the member's name or profile, their roles, or any other message. The identifier for a member differs on every server, and it differs again if the bot is reinstalled.", "Es erhält weder den Namen oder das Profil des Mitglieds noch seine Rollen oder andere Nachrichten. Die Kennung eines Mitglieds ist auf jedem Server anders und ändert sich noch einmal, wenn der Bot neu installiert wird.") };
     ("srv.bots.review.sendsTitle") => { tr!("Co wysyła polecenie", "What a command sends", "Was ein Befehl sendet") };
     ("srv.bots.review.version") => { tr!("Wersja", "Revision", "Version") };
+    ("srv.bots.review.voice") => { tr!("Bot widzi kanał i liczbę słuchaczy. Nikogo nie słyszy.", "The bot sees the channel and the number of listeners. It cannot hear anyone.", "Der Bot sieht den Kanal und die Anzahl der Zuhörer. Er kann niemanden hören.") };
     ("srv.bots.revision.differences") => { tr!("W porównaniu z wersją, którą przyjęto, nowsza:", "Compared with the revision you accepted, the newer one:", "Verglichen mit der Version, die Sie angenommen haben, gilt für die neuere:") };
     ("srv.bots.state.active") => { tr!("Zainstalowany", "Installed", "Installiert") };
     ("srv.bots.state.awaitingOperator") => { tr!("Czeka na przyjęcie nowego operatora", "Waiting for a new operator to be accepted", "Wartet auf die Annahme eines neuen Betreibers") };

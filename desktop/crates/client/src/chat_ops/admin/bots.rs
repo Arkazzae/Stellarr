@@ -15,6 +15,7 @@ pub const COMMANDS: &str = "commands.respond";
 pub const MENTIONS: &str = "mentions.respond";
 pub const HISTORY: &str = "history.read";
 pub const DIRECT: &str = "direct.respond";
+pub const VOICE: &str = "voice.play";
 pub const MESSAGES: &str = "messages.send";
 
 /// What a bot does in a channel, which its server's owner allows apart.

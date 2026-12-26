@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 
 import { Button } from "@stellarr/ui";
 import { SettingsSection } from "@/components/settings/SettingsSection";
-import { ANSWERS, DIRECT, MENTIONS, POSTS, READS, type BotApp, type BotChannels } from "@/ports";
+import { ANSWERS, DIRECT, MENTIONS, POSTS, READS, VOICE, type BotApp, type BotChannels } from "@/ports";
 import { useLanguage } from "@/state/hooks";
 
 import { ChannelPicker } from "./ChannelPicker";
@@ -155,6 +155,7 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
           {direct ? (
             <p className="set-note">{t("srv.bots.review.direct", { operator: isolate(app.operator.name) })}</p>
           ) : null}
+          {app.permissions.includes(VOICE) ? <p className="set-note">{t("srv.bots.review.voice")}</p> : null}
           {called || posts ? null : foot}
         </SettingsSection>
       ) : null}
