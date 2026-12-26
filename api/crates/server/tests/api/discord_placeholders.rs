@@ -26,7 +26,8 @@ use discord::guild::{Ch, FakeGuild, ID};
 const AUTHOR: &str = "1";
 
 /// Every route with a person's id in its path, which the walk below covers.
-pub(crate) const ROUTES_NAMING_A_PERSON: [&str; 14] = [
+pub(crate) const ROUTES_NAMING_A_PERSON: [&str; 15] = [
+    "/api/admin/channels/{channelId}/bots/{userId}/mute",
     "/api/admin/bans/{userId}",
     "/api/admin/channels/{channelId}/members/{userId}",
     "/api/admin/invites/{invite_id}/members/{user_id}",
@@ -223,6 +224,8 @@ async fn a_placeholder_is_absent_or_refused_everywhere_a_person_is_found_or_acte
         (Method::DELETE, "/api/admin/members/{userId}", format!("/api/admin/members/{id}"), None),
         (Method::DELETE, "/api/admin/bans/{userId}", format!("/api/admin/bans/{id}"), None),
         // Removing or moving somebody out of a voice room: nobody sits there.
+        (Method::PUT, "/api/admin/channels/{channelId}/bots/{userId}/mute", format!("/api/admin/channels/{}/bots/{id}/mute", w.voice), None),
+        (Method::DELETE, "/api/admin/channels/{channelId}/bots/{userId}/mute", format!("/api/admin/channels/{}/bots/{id}/mute", w.voice), None),
         (Method::DELETE, "/api/admin/channels/{channelId}/members/{userId}", format!("/api/admin/channels/{}/members/{id}", w.voice), None),
         (Method::PATCH, "/api/admin/channels/{channelId}/members/{userId}", format!("/api/admin/channels/{}/members/{id}", w.voice), Some(json!({ "targetChannelId": w.voice }))),
     ] {

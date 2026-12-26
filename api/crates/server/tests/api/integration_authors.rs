@@ -208,6 +208,8 @@ async fn webhook_and_bot_author_rows_are_absent_or_refused_everywhere_a_person_i
             (Method::POST, "/api/admin/members/{userId}/ban", format!("/api/admin/members/{id}/ban"), Some(json!({ "reason": "integration" }))),
             (Method::DELETE, "/api/admin/members/{userId}", format!("/api/admin/members/{id}"), None),
             (Method::DELETE, "/api/admin/bans/{userId}", format!("/api/admin/bans/{id}"), None),
+            (Method::PUT, "/api/admin/channels/{channelId}/bots/{userId}/mute", format!("/api/admin/channels/{}/bots/{id}/mute", w.voice), None),
+            (Method::DELETE, "/api/admin/channels/{channelId}/bots/{userId}/mute", format!("/api/admin/channels/{}/bots/{id}/mute", w.voice), None),
             (Method::DELETE, "/api/admin/channels/{channelId}/members/{userId}", format!("/api/admin/channels/{}/members/{id}", w.voice), None),
             (Method::PATCH, "/api/admin/channels/{channelId}/members/{userId}", format!("/api/admin/channels/{}/members/{id}", w.voice), Some(json!({ "targetChannelId": w.voice }))),
         ] {
