@@ -302,7 +302,7 @@ fn a_change_nobody_could_look_at_withholds_what_it_may_have_taken() {
     // The old room must not ask for commands before access is known.
     let checking = live.server.accept();
     std::thread::sleep(Duration::from_millis(5200));
-    drop(checking);
+    live.server.respond_nothing(checking, "GET /api/bootstrap");
     // Any room may be gone, so none is shown and none is lost.
     let Event::Withheld(layout) = live.next() else {
         panic!("still shown")
