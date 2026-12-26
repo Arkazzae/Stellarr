@@ -9,6 +9,7 @@ mod bots_conversations;
 mod bots_dispatch;
 mod bots_endings;
 mod bots_messages;
+mod bots_private;
 mod bots_replies;
 mod bots_sdk;
 mod bots_installations;

@@ -1,5 +1,5 @@
 // @stellarr/sdk/bots: the server-side end of sdk/BOT-CONTRACT.md, sections 5 and 6.
-import { checkBotManifest, mentionPermission } from "../dev/bot-manifest.js";
+import { checkBotManifest, directPermission, mentionPermission } from "../dev/bot-manifest.js";
 import { gatewayAddress, subprotocol } from "./address.js";
 import { diagnose } from "./diagnose.js";
 import { Outbox, sendFeature } from "./outbox.js";
@@ -290,7 +290,7 @@ class Worker {
     if (this.posts && !sends)
       this.log.warn("this instance is older than messages a bot sends on its own: bot.send() is refused with \"unsupported\" until it is updated.");
     if (this.onCall && !link.features.has(conversationFeature))
-      this.log.warn("this instance is older than bots people can talk to: a mention or a reply calls nobody there until it is updated.");
+      this.log.warn("this instance is older than bots people can talk to: a message calls nobody there until it is updated.");
     this.outbox.up(sends);
     // Where the bot may post follows at once, and the worker counts as connected when it knows.
     if (!sends) this.finishOpened();
@@ -529,8 +529,8 @@ export async function connectBot(options) {
       .filter(name => !Object.hasOwn(commands, name));
     if (missing.length)
       throw new Error(`connectBot: no handler for the declared command${missing.length > 1 ? "s" : ""} ${missing.map(name => `"${name}"`).join(", ")}.`);
-    if (!onCall && manifests.some(manifest => manifest.permissions.includes(mentionPermission)))
-      throw new Error(`connectBot: the manifest asks for "${mentionPermission}", and there is no \`onCall\` to answer with.`);
+    const called = [mentionPermission, directPermission].find(name => manifests.some(manifest => manifest.permissions.includes(name)));
+    if (!onCall && called) throw new Error(`connectBot: the manifest asks for "${called}", and there is no \`onCall\` to answer with.`);
   }
   if (signal?.aborted) throw signal.reason;
   const dialer = createDialer({ protocols: [subprotocol], ca });

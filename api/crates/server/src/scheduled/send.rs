@@ -46,7 +46,7 @@ impl Message {
                 json_response(status, &**message),
                 format!(
                     "/api/social/conversations/{conversation}/messages/{}",
-                    message.id()
+                    message.id
                 ),
             ),
         };
@@ -197,8 +197,11 @@ async fn to_conversation(
         })
         .await?;
     match posted {
-        direct::Posted::Stored { message, peer } => {
+        direct::Posted::Stored { message, peer, to_bot } => {
             direct::announce(state, author, peer, &message);
+            if to_bot {
+                crate::bots::private::consider(state, conversation, Some(message.id));
+            }
             Ok(Attempt::Sent(Message::Conversation {
                 conversation,
                 message: Box::new(message),

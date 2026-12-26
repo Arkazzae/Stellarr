@@ -23,18 +23,18 @@ use crate::uploads::{Form, JPEG, MP4, PNG};
 
 const COOKIE: &str = "stellarr-dev-session";
 const SERVER_HEADER: &str = "X-Stellarr-Server";
-const OPERATOR_URL: &str = "https://helium.example";
+pub const OPERATOR_URL: &str = "https://helium.example";
 const SEND_MESSAGES: i64 = 1 << 9;
 const VIEW_CHANNEL: i64 = 1 << 14;
 /// How long a test listens before it says that nothing came.
-const QUIET: Duration = Duration::from_millis(500);
+pub const QUIET: Duration = Duration::from_millis(500);
 /// More calls in ten seconds than the contract lets one member make.
-const MANY: (&str, &str) = ("Testing__BotInvocationRate", "1000");
+pub const MANY: (&str, &str) = ("Testing__BotInvocationRate", "1000");
 /// Uploads whatever the disk of the machine that runs the tests has left.
-const DISK: (&str, &str) = ("Uploads__MinimumFreeDataRootBytes", "0");
+pub const DISK: (&str, &str) = ("Uploads__MinimumFreeDataRootBytes", "0");
 
 /// A bot that answers people and reads the channel to do it.
-const TALKS: &[&str] = &["mentions.respond", "history.read"];
+pub const TALKS: &[&str] = &["mentions.respond", "history.read"];
 
 fn title(slug: &str) -> String {
     let (first, rest) = slug.split_at(1);
@@ -43,7 +43,7 @@ fn title(slug: &str) -> String {
 
 /// A bot with the permissions given, and the command `status` when it may
 /// answer one.
-fn manifest(slug: &str, version: &str, permissions: &[&str]) -> String {
+pub fn manifest(slug: &str, version: &str, permissions: &[&str]) -> String {
     let commands = if permissions.contains(&"commands.respond") {
         json!([{ "name": "status", "description": "Say how it is.", "options": [] }])
     } else {
@@ -58,11 +58,11 @@ fn manifest(slug: &str, version: &str, permissions: &[&str]) -> String {
     .to_string()
 }
 
-fn id(text: &str) -> Id {
+pub fn id(text: &str) -> Id {
     Id::parse(text).unwrap_or_else(|| panic!("not an id: {text}"))
 }
 
-async fn call(client: &Client, method: Method, path: &str, server: &str, body: Option<Value>) -> Response {
+pub async fn call(client: &Client, method: Method, path: &str, server: &str, body: Option<Value>) -> Response {
     let mut request = Request::new(method, path).header(SERVER_HEADER, server);
     if let Some(body) = body {
         request = request.json(&body);
@@ -72,37 +72,37 @@ async fn call(client: &Client, method: Method, path: &str, server: &str, body: O
 
 /// An instance with its owner; `maya`, who owns Orbit; `ada` and `ben`, members
 /// of it.
-struct Scene {
-    server: Server,
-    owner: Person,
-    maya: Person,
-    ada: Person,
-    ben: Person,
-    orbit: String,
+pub struct Scene {
+    pub server: Server,
+    pub owner: Person,
+    pub maya: Person,
+    pub ada: Person,
+    pub ben: Person,
+    pub orbit: String,
     /// Channels of Orbit: `lobby` and `quiet`, in slow mode, where the bots of
     /// the tests may be called; `secret`, where they may too and which only
     /// `ada` and the owner see; and `other`, where they may not.
-    lobby: String,
-    quiet: String,
-    secret: String,
-    other: String,
+    pub lobby: String,
+    pub quiet: String,
+    pub secret: String,
+    pub other: String,
 }
 
 /// A bot admitted, with its worker connected and installed on Orbit.
-struct Talker {
-    app: String,
-    token: String,
-    installation: String,
-    author: String,
-    bot: BotClient,
+pub struct Talker {
+    pub app: String,
+    pub token: String,
+    pub installation: String,
+    pub author: String,
+    pub bot: BotClient,
 }
 
 impl Scene {
-    async fn new() -> Scene {
+    pub async fn new() -> Scene {
         Scene::with(&[MANY, DISK]).await
     }
 
-    async fn with(extra: &[(&str, &str)]) -> Scene {
+    pub async fn with(extra: &[(&str, &str)]) -> Scene {
         let server = Server::start_with(extra).await;
         let owner = server.found("owner").await;
         let maya = server.register("maya").await;
@@ -153,7 +153,7 @@ impl Scene {
     }
 
     /// Makes the person a member of Orbit.
-    async fn join(&self, person: &Person) {
+    pub async fn join(&self, person: &Person) {
         let invite = call(&self.maya.client, Method::POST, "/api/admin/invites", &self.orbit, Some(json!({}))).await;
         assert_eq!(invite.status, 201, "{}", invite.text());
         let code = invite.json::<Value>()["url"].as_str().unwrap().rsplit('/').next().unwrap().to_string();
@@ -193,7 +193,7 @@ impl Scene {
 
     // ---- the bot
 
-    async fn cockpit(&self, method: Method, path: &str, body: Option<Value>) -> Response {
+    pub async fn cockpit(&self, method: Method, path: &str, body: Option<Value>) -> Response {
         let mut request = Request::new(method, path);
         if let Some(body) = body {
             request = request.json(&body);
@@ -202,7 +202,7 @@ impl Scene {
     }
 
     /// Admits a bot of this name and installs it on Orbit in `channels`.
-    async fn talker_in(&self, slug: &str, permissions: &[&str], channels: &[&str]) -> Talker {
+    pub async fn talker_in(&self, slug: &str, permissions: &[&str], channels: &[&str]) -> Talker {
         let admitted = self
             .cockpit(
                 Method::POST,
@@ -241,7 +241,7 @@ impl Scene {
     }
 
     /// A bot of this name in `lobby`, `quiet` and `secret`.
-    async fn talker(&self, slug: &str, permissions: &[&str]) -> Talker {
+    pub async fn talker(&self, slug: &str, permissions: &[&str]) -> Talker {
         self.talker_in(slug, permissions, &[&self.lobby, &self.quiet, &self.secret]).await
     }
 
@@ -258,7 +258,7 @@ impl Scene {
     }
 
     /// A read of the bot's: `rest` is what follows the interaction in the path.
-    async fn read(&self, token: &str, interaction: &str, rest: &str) -> Response {
+    pub async fn read(&self, token: &str, interaction: &str, rest: &str) -> Response {
         self.server
             .anonymous()
             .send(
@@ -269,7 +269,7 @@ impl Scene {
     }
 
     /// The page of messages that `query` asks for.
-    async fn page(&self, talker: &Talker, interaction: &str, query: &str) -> Value {
+    pub async fn page(&self, talker: &Talker, interaction: &str, query: &str) -> Value {
         let page = self.read(&talker.token, interaction, &format!("messages{query}")).await;
         assert_eq!(page.status, 200, "{}", page.text());
         assert_eq!(page.header("cache-control"), Some("no-store"));
@@ -283,7 +283,7 @@ impl Scene {
     }
 
     /// Posts and answers the message's id.
-    async fn send(&self, who: &Person, channel: &str, body: Value) -> String {
+    pub async fn send(&self, who: &Person, channel: &str, body: Value) -> String {
         let response = self.post(who, channel, body).await;
         assert_eq!(response.status, 201, "{}", response.text());
         response.json::<Value>()["id"].as_str().unwrap().to_string()
@@ -299,7 +299,7 @@ impl Scene {
         interaction(&talker.bot.frame_of("message.invoke").await)
     }
 
-    async fn upload(&self, who: &Person, form: Form) -> String {
+    pub async fn upload(&self, who: &Person, form: Form) -> String {
         let response = who.client.send(form.post("/api/uploads/images")).await;
         assert_eq!(response.status, 201, "{}", response.text());
         response.json::<Value>()["id"].as_str().unwrap().to_string()
@@ -321,19 +321,19 @@ impl Scene {
     }
 
     /// A connection of `who` that follows Orbit, quiet.
-    async fn hub(&self, who: &Person) -> HubClient {
+    pub async fn hub(&self, who: &Person) -> HubClient {
         let cookie = format!("{COOKIE}={}", who.client.cookie(COOKIE).expect("signed in"));
         let mut hub = HubClient::connect_to(self.server.address(), &format!("?serverId={}", self.orbit), &cookie).await;
         hub.quiet_for(Duration::from_millis(400)).await;
         hub
     }
 
-    fn total(&self, sql: &str) -> i64 {
+    pub fn total(&self, sql: &str) -> i64 {
         self.server.database().query_row(sql, [], |row| row.get(0)).unwrap()
     }
 }
 
-fn interaction(frame: &Value) -> String {
+pub fn interaction(frame: &Value) -> String {
     frame["interactionId"].as_str().unwrap_or_else(|| panic!("no interaction: {frame}")).to_string()
 }
 
@@ -344,28 +344,28 @@ async fn answered(bot: &mut BotClient, frame: Value) -> Value {
     bot.frame_where(|frame| frame["type"].as_str().is_some_and(|kind| kind.starts_with("interaction."))).await
 }
 
-async fn reply(bot: &mut BotClient, interaction: &str, text: &str) -> Value {
+pub async fn reply(bot: &mut BotClient, interaction: &str, text: &str) -> Value {
     answered(bot, json!({ "type": "interaction.reply", "interactionId": interaction, "text": text })).await
 }
 
-async fn decline(bot: &mut BotClient, interaction: &str) {
+pub async fn decline(bot: &mut BotClient, interaction: &str) {
     let answer = answered(bot, json!({ "type": "interaction.decline", "interactionId": interaction })).await;
     assert_eq!(answer["type"], "interaction.result", "{answer}");
 }
 
-fn message_of(answer: &Value) -> String {
+pub fn message_of(answer: &Value) -> String {
     assert_eq!(answer["type"], "interaction.result", "{answer}");
     answer["messageId"].as_str().unwrap_or_else(|| panic!("no messageId: {answer}")).to_string()
 }
 
 /// The calls among what the worker is sent while the test listens.
-async fn calls(bot: &mut BotClient) -> Vec<Value> {
+pub async fn calls(bot: &mut BotClient) -> Vec<Value> {
     bot.frames_for(QUIET).await.into_iter().filter(|frame| frame["type"] == "message.invoke").collect()
 }
 
 /// The bodies of the events of this name among what a connection is told
 /// within `wait`.
-async fn told(hub: &mut HubClient, name: &str, wait: Duration) -> Vec<Value> {
+pub async fn told(hub: &mut HubClient, name: &str, wait: Duration) -> Vec<Value> {
     hub.quiet_for(wait)
         .await
         .into_iter()
@@ -374,16 +374,16 @@ async fn told(hub: &mut HubClient, name: &str, wait: Duration) -> Vec<Value> {
         .collect()
 }
 
-fn code_of(response: &Response) -> String {
+pub fn code_of(response: &Response) -> String {
     response.json::<Value>()["code"].as_str().unwrap_or_default().to_string()
 }
 
 /// The texts of a page, in its order.
-fn texts(page: &Value) -> Vec<&str> {
+pub fn texts(page: &Value) -> Vec<&str> {
     page["messages"].as_array().unwrap().iter().map(|message| message["text"].as_str().unwrap()).collect()
 }
 
-fn keys(value: &Value) -> Vec<&str> {
+pub fn keys(value: &Value) -> Vec<&str> {
     let mut keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
     keys
@@ -456,7 +456,7 @@ async fn a_member_names_the_bot_and_it_reads_the_channel_and_answers_under_the_m
 
     // The caller alone is told how it ended, and can ask again.
     let end = json!({
-        "interactionId": interaction, "channelId": s.lobby, "outcome": "answered", "messageId": answer, "reason": null,
+        "interactionId": interaction, "channelId": s.lobby, "conversationId": null, "outcome": "answered", "messageId": answer, "reason": null,
         "kind": "mention", "sourceMessageId": source, "installationId": helium.installation,
         "bot": { "name": "Helium", "slug": "helium", "authorId": helium.author }
     });
@@ -663,7 +663,7 @@ async fn a_bot_that_cannot_be_called_now_costs_the_message_nothing_and_the_calle
     assert_eq!(
         *end,
         json!({
-            "interactionId": refused, "channelId": s.lobby, "outcome": "unavailable", "messageId": null, "reason": null,
+            "interactionId": refused, "channelId": s.lobby, "conversationId": null, "outcome": "unavailable", "messageId": null, "reason": null,
             "kind": "mention", "sourceMessageId": sources[5], "installationId": helium.installation,
             "bot": { "name": "Helium", "slug": "helium", "authorId": helium.author }
         })

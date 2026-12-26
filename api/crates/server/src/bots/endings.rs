@@ -19,8 +19,8 @@ use serde::Serialize;
 use tokio::time::Instant;
 
 use super::gateway;
-use super::interactions::{self, Interaction, Named, State};
-use super::journal;
+use super::interactions::{self, Interaction, Named, State, Trigger};
+use super::{journal, private};
 use crate::database::DbError;
 use crate::events::{Audience, Event};
 use crate::state::AppState;
@@ -124,6 +124,25 @@ pub fn give_back(tx: &Connection, row: &Interaction) -> rusqlite::Result<()> {
 /// offline, had stopped answering, or a limit was reached. No row has it.
 pub const UNAVAILABLE: &str = "unavailable";
 
+/// Where an interaction is: a channel, or a member's conversation with the bot.
+/// The other is `null`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    pub channel_id: Option<Id>,
+    pub conversation_id: Option<Id>,
+}
+
+impl Place {
+    pub fn of(trigger: Trigger, id: Id) -> Place {
+        let private = trigger == Trigger::Direct;
+        Place {
+            channel_id: (!private).then_some(id),
+            conversation_id: private.then_some(id),
+        }
+    }
+}
+
 /// The body of `CommandFinished` (Appendix C.3), which is also what
 /// `GET /api/interactions/{interactionId}` answers. `messageId` and `reason`
 /// are `null` when the outcome has none, and `sourceMessageId` for a command.
@@ -133,7 +152,8 @@ pub const UNAVAILABLE: &str = "unavailable";
 #[serde(rename_all = "camelCase")]
 pub struct Finished {
     pub interaction_id: Id,
-    pub channel_id: Id,
+    #[serde(flatten)]
+    pub place: Place,
     pub outcome: &'static str,
     pub message_id: Option<Id>,
     pub reason: Option<String>,
@@ -148,7 +168,7 @@ impl Finished {
     pub fn of(row: &Interaction) -> Finished {
         Finished {
             interaction_id: row.id,
-            channel_id: row.channel,
+            place: Place::of(row.trigger, row.channel),
             outcome: row.state.word(),
             message_id: row.message_id,
             reason: row.decline_reason.clone(),
@@ -171,8 +191,9 @@ pub(super) fn tell(state: &AppState, invoker: Id, body: &Finished) {
 /// Tells the invoker's own connections, and nobody else's, that the
 /// interaction ended, and tells the breaker (`breaker`), which counts the
 /// timeouts and answers of an application, and the reads (`reading`), which cut
-/// off what the bot is still being sent. Call it after the transaction of the
-/// end has committed, once for each row an end changed.
+/// off what the bot is still being sent. In a private conversation the bot is
+/// then called for what the member wrote meanwhile. Call it after the
+/// transaction of the end has committed, once for each row an end changed.
 pub fn finished(state: &AppState, row: &Interaction) {
     tell(state, row.invoker, &Finished::of(row));
     state.bot_reads().ended(row.id);
@@ -184,6 +205,9 @@ pub fn finished(state: &AppState, row: &Interaction) {
         &state.settings().bot_dispatch,
         Instant::now(),
     );
+    if row.trigger == Trigger::Direct {
+        private::consider(state, row.channel, None);
+    }
 }
 
 /// Ends every pending interaction that the journal now says is invalid, which
@@ -372,6 +396,7 @@ mod tests {
         assert!(body["messageId"].is_null() && body["reason"].is_null());
         assert_eq!(body["interactionId"], id.to_string());
         assert_eq!(body["channelId"], world.general.to_string());
+        assert!(body["conversationId"].is_null());
         assert_eq!((&body["kind"], &body["sourceMessageId"]), (&"command".into(), &serde_json::Value::Null));
         assert!(body["bot"].is_null(), "the installation is not there");
     }

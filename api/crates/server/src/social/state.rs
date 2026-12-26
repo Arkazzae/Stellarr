@@ -11,8 +11,8 @@ use serde::Serialize;
 use super::conversations::{self, Encryption, DirectMessage};
 use super::other;
 use crate::auth::Caller;
-use crate::database::DbError;
-use crate::http::{ApiResult, json_response};
+use crate::bots::private;
+use crate::http::{ApiError, ApiResult, json_response};
 use crate::instance::users::{User, UserDto};
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
@@ -45,6 +45,8 @@ struct Request {
 struct Conversation {
     id: String,
     peer: UserDto,
+    /// What the peer is when it is a bot; null for a person.
+    bot: Option<private::Peer>,
     last_message: Option<DirectMessage>,
     unread: i64,
     updated_at: String,
@@ -69,7 +71,7 @@ fn read_state(
     connection: &Connection,
     state: &AppState,
     me: Id,
-) -> Result<SocialState, DbError> {
+) -> Result<SocialState, ApiError> {
     // Each list is in the order things happened, the oldest first, and by id
     // for two that happened at the same moment.
     let friendships = pairs(
@@ -163,6 +165,7 @@ fn read_state(
             Conversation {
                 id: conversation.id.to_string(),
                 peer,
+                bot: private::peer(connection, conversation.peer(me), me)?,
                 last_message: last.map(|(message, _)| message),
                 unread: conversations::unread(connection, me, conversation)?,
                 updated_at: updated.to_wire_text(),

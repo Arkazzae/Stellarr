@@ -12,8 +12,8 @@
 //!
 //! - is a frame of `type`, `interactionId` and `text` and nothing else, the
 //!   text not blank after trimming and of at most 2,000 UTF-16 units for a
-//!   command, or as many as an ordinary message has for a mention or a reply
-//!   (`invalid_reply`), measured after trimming Unicode white space, and stored
+//!   command, or as many as an ordinary message has for a message that called
+//!   the bot (`invalid_reply`), measured after trimming Unicode white space, and stored
 //!   and digested trimmed; the destination and the author are the instance's,
 //!   so a frame that names either is such a frame;
 //! - belongs to an interaction of the application that sent it
@@ -24,7 +24,8 @@
 //!   stored as the installation's author row, marked with the invoker and the
 //!   command, and the row ends `answered`, in that transaction. The answer to a
 //!   mention or a reply names no command: it replies to the message that called
-//!   the bot, and leaves its author a notice in their inbox;
+//!   the bot, and leaves its author a notice in their inbox. The answer to a
+//!   message written in private is the next message of that conversation;
 //! - on a pending row at or past its expiry settles the row first, as the timer
 //!   would (`invalid` when the journal says so, else `timeout`), and answers
 //!   `expired` (`access_revoked` if it was invalid);
@@ -44,7 +45,7 @@
 //! settle a row. A repeat of a decline answers the same result. A decline of an
 //! answered row is `conflict`, and the other rows answer as for a reply.
 //!
-//! After the commit: `post::announce` for a stored message, `CommandFinished` to
+//! After the commit: `announce` for a stored message, `CommandFinished` to
 //! the invoker (`endings::finished`) for every row this frame ended, and the
 //! answer frame.
 
@@ -55,10 +56,12 @@ use super::commands::{self, Exposed};
 use super::digest;
 use super::endings::{self, End, Ended};
 use super::interactions::{self, Interaction, State as Phase, Trigger};
-use super::journal;
+use super::{journal, private};
+use crate::direct::post as direct;
 use crate::http::ApiError;
 use crate::messages::post::{self, Marker, Stored};
 use crate::messages::{Reason, Stop, content_limit, mentions, trimmed, units};
+use crate::social::conversations::DirectMessage;
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 
@@ -146,14 +149,13 @@ struct Settled {
     answer: Answer,
     /// The row this frame ended: the invoker is told.
     ended: Option<Interaction>,
-    /// The message this frame stored: the channel is told.
+    /// The message this frame stored: those who can see it are told.
     posted: Option<Posted>,
 }
 
-struct Posted {
-    stored: Stored,
-    server: Id,
-    author: Id,
+enum Posted {
+    Channel { stored: Box<Stored>, server: Id, author: Id },
+    Private { message: Box<DirectMessage>, member: Id, author: Id },
 }
 
 impl Settled {
@@ -227,12 +229,16 @@ async fn conclude(state: &AppState, settled: Result<Settled, ApiError>, shown: S
             return None;
         }
     };
-    if let Some(Posted { stored, server, author }) = &settled.posted {
-        // The message is stored: failing to tell people of it is no reason to
-        // tell the worker that it was not.
-        if let Err(error) = post::announce(state, *server, *author, stored).await {
-            tracing::warn!("a bot's reply was stored but could not be announced: {error:?}");
+    match &settled.posted {
+        Some(Posted::Channel { stored, server, author }) => {
+            // The message is stored: failing to tell people of it is no reason
+            // to tell the worker that it was not.
+            if let Err(error) = post::announce(state, *server, *author, stored).await {
+                tracing::warn!("a bot's reply was stored but could not be announced: {error:?}");
+            }
         }
+        Some(Posted::Private { message, member, author }) => direct::announce(state, *author, *member, message),
+        None => {}
     }
     if let Some(row) = &settled.ended {
         endings::finished(state, row);
@@ -289,6 +295,12 @@ pub(super) fn standing(
     row: &Interaction,
     now: Timestamp,
 ) -> Result<Option<Exposed>, ApiError> {
+    if row.trigger == Trigger::Direct {
+        let found = private::standing(tx, row.channel, now)?;
+        return Ok(found
+            .filter(|(member, bot)| *member == row.invoker && bot.installation.id == row.installation)
+            .map(|(_, bot)| bot));
+    }
     let Some(ground) = commands::ground(tx, row.invoker, row.server, row.channel)? else {
         return Ok(None);
     };
@@ -301,6 +313,7 @@ pub(super) fn standing(
             && match row.trigger {
                 Trigger::Command => bot.commands.iter().any(|command| command.name == row.command),
                 Trigger::Mention | Trigger::Reply => bot.mentions,
+                Trigger::Direct => false,
             }
     }))
 }
@@ -390,8 +403,16 @@ fn reply(
 
     // Inside the window: the checks of point 2 again, and the journal.
     let bot = if journal::invalidates(tx, &row)? { None } else { standing(tx, &row, now)? };
-    let stored = match bot {
+    let posted = match bot {
         None => None,
+        Some(bot) if row.trigger == Trigger::Direct => {
+            let author = bot.installation.author;
+            Some(Posted::Private {
+                message: Box::new(direct::answer(tx, row.channel, author, row.invoker, text)?),
+                member: row.invoker,
+                author,
+            })
+        }
         Some(bot) => {
             let author = bot.installation.author;
             let marker = match row.source_message {
@@ -411,7 +432,11 @@ fn reply(
                         )?;
                         stored.mentions.push(entry);
                     }
-                    Some((stored, author))
+                    Some(Posted::Channel {
+                        stored: Box::new(stored),
+                        server: row.server,
+                        author,
+                    })
                 }
                 // The channel went in a way no trigger has reached yet.
                 Err(Stop::Refused(Reason::Gone, _)) => None,
@@ -419,7 +444,7 @@ fn reply(
             }
         }
     };
-    let Some((stored, author)) = stored else {
+    let Some(posted) = posted else {
         // A check failed, or the channel went: the row ends invalid, in this
         // transaction, and the slow-mode time comes back.
         return Ok(match endings::end(tx, row.id, End::Invalid, now)? {
@@ -428,7 +453,10 @@ fn reply(
             Ended::Missing => unknown(shown),
         });
     };
-    let message = stored.message.id;
+    let message = match &posted {
+        Posted::Channel { stored, .. } => stored.message.id,
+        Posted::Private { message, .. } => message.id,
+    };
     let ended = match endings::end(tx, row.id, End::Answered { message, digest: &digest }, now)? {
         Ended::Now(ended) => *ended,
         _ => return Err(ApiError::internal("a pending interaction was not pending in its own transaction")),
@@ -436,11 +464,7 @@ fn reply(
     Ok(Settled {
         answer: Answer::stored(shown.to_string(), message),
         ended: Some(ended),
-        posted: Some(Posted {
-            stored,
-            server: row.server,
-            author,
-        }),
+        posted: Some(posted),
     })
 }
 

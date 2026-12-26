@@ -1014,7 +1014,7 @@ async fn the_card_for_a_bot_author_row_answers_the_slug_the_accepted_operator_an
     assert_eq!(
         card.json::<Value>(),
         json!({ "id": author.to_string(), "kind": "bot", "name": "Dice", "slug": "dice", "operator": operator(), "active": true,
-                "mentions": false, "readsHistory": false })
+                "mentions": false, "readsHistory": false, "direct": false })
     );
     // Only the members of the server it belongs to are shown it.
     assert_eq!(s.nils.client.get(&format!("/api/integrations/{author}")).await.status, 404);

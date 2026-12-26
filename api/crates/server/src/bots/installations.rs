@@ -26,7 +26,7 @@ use stellarr_messages::{MessageKey, Messages};
 use super::catalog::{Party, conflict};
 use super::difference::{self, Difference};
 use super::interactions::Interaction;
-use super::manifest::{BotCommand, BotManifest, MENTIONS, RESPOND};
+use super::manifest::{BotCommand, BotManifest, DIRECT, MENTIONS, RESPOND};
 use super::sends;
 use super::store::{self, App, Held, Purpose};
 use super::{events, hooks};
@@ -126,32 +126,34 @@ struct Listing {
 
 /// What an installation waits for, if anything. An operator that is not the
 /// accepted one comes first: it is the one that sends the arguments to somebody
-/// the owner never approved. `channels` is how many channels it has for what it
-/// may do ([`usable`]).
+/// the owner never approved. `placed` is whether it has somewhere to do what it
+/// may ([`usable`]).
 pub(super) fn standing(
     held: &Held,
     app: &App,
     limit: Option<Timestamp>,
-    channels: usize,
+    placed: bool,
     now: Timestamp,
 ) -> &'static str {
     if held.operator_name != app.operator_name || held.operator_url != app.operator_url {
         "awaiting-operator"
     } else if limit.is_some_and(|limit| limit <= now) {
         "awaiting-revision"
-    } else if channels == 0 {
+    } else if !placed {
         "needs-channel"
     } else {
         "active"
     }
 }
 
-/// How many of an installation's channels are of use to it: those of a
-/// permission it does not have count for nothing.
-fn usable(permissions: &[String], commands: usize, messages: usize) -> usize {
+/// Whether an installation is of use with the channels it has: those of a
+/// permission it does not have count for nothing, and a bot that members write
+/// to in private needs none.
+fn usable(permissions: &[String], commands: &[Id], messages: &[Id]) -> bool {
     let has = |name: &str| permissions.iter().any(|held| held == name);
-    let of = |held: bool, channels: usize| if held { channels } else { 0 };
-    of(has(RESPOND) || has(MENTIONS), commands) + of(has(sends::PERMISSION), messages)
+    has(DIRECT)
+        || (!commands.is_empty() && (has(RESPOND) || has(MENTIONS)))
+        || (!messages.is_empty() && has(sends::PERMISSION))
 }
 
 /// The entry of one application on one server.
@@ -182,10 +184,10 @@ fn present(
                 difference: difference::compare(&pinned, &current),
                 expires_at,
             });
-            let count = usable(&permissions, channels.len(), message_channels.len());
+            let placed = usable(&permissions, &channels, &message_channels);
             Some(InstallationDto {
                 id: held.id,
-                state: standing(&held, &app, limit, count, now),
+                state: standing(&held, &app, limit, placed, now),
                 channel_ids: channels,
                 message_channel_ids: message_channels,
                 permissions,
@@ -324,7 +326,7 @@ fn announce(state: &AppState, server: Id, app: Id, done: &Done) {
         hooks::installations_changed(state, app);
     }
     if done.commands {
-        events::commands_changed(state, &[server]);
+        events::grants_changed(state, &[server]);
     }
     if done.worker || done.commands {
         state.bot_revisions_alarm().ring();
@@ -415,7 +417,8 @@ pub struct Selection {
 
 /// Installs the application on the server for the channels selected: those its
 /// commands work in and, apart from them, those it may post in on its own. It
-/// takes at least one of either. The same channels again answer the
+/// takes at least one of either, unless members can write to the bot in private,
+/// which needs none. The same channels again answer the
 /// installation that is there; other channels are a conflict, since changing
 /// them is an edit of its own.
 async fn install(
@@ -438,17 +441,18 @@ async fn install(
             require_owner(tx, server, caller.user)?;
             let app = store::find(tx, app_id)?.ok_or_else(ApiError::not_found)?;
             let manifest = manifest_of(tx, &app)?;
+            let needs_none = manifest.may(DIRECT);
             let select = |purpose, ids| selected(tx, &messages, server, &manifest, purpose, ids);
             let commands = select(Purpose::Commands, request.channel_ids)?;
             let posts = select(Purpose::Messages, request.message_channel_ids)?;
-            if commands.is_none() && posts.is_none() {
+            if commands.is_none() && posts.is_none() && !needs_none {
                 return Err(field_problem("channelIds", &messages, MessageKey::BotChannelsInvalid, &[]));
             }
             let wanted = [
                 (Purpose::Commands, commands.unwrap_or_default()),
                 (Purpose::Messages, posts.unwrap_or_default()),
             ];
-            if wanted.iter().all(|(_, places)| places.is_empty()) {
+            if wanted.iter().all(|(_, places)| places.is_empty()) && !needs_none {
                 let purpose = if manifest.callable() { Purpose::Commands } else { Purpose::Messages };
                 return Err(field_problem(field(purpose), &messages, MessageKey::BotChannelsRequired, &[]));
             }
@@ -855,7 +859,7 @@ async fn uninstall(
         .await?;
     hooks::tell_invokers(&state, &ended);
     hooks::installations_changed(&state, app_id);
-    events::commands_changed(&state, &[server]);
+    events::grants_changed(&state, &[server]);
     state.bot_revisions_alarm().ring();
     Ok(no_content())
 }

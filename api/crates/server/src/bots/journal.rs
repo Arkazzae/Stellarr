@@ -14,6 +14,9 @@
 //!   disabled, held for security recovery, changed its session version or was
 //!   deleted).
 //!
+//! A message written in private rests on the invoker's membership alone, so
+//! there only the `member` and `user` rows about them count.
+//!
 //! `session`, `instance` and `policy` rows never count, nor does a kind this
 //! module does not know.
 //!
@@ -22,7 +25,7 @@
 
 use rusqlite::{Connection, params};
 
-use super::interactions::Interaction;
+use super::interactions::{Interaction, Trigger};
 use crate::values::Id;
 
 /// Whether a row after `after` makes an interaction of `invoker` on `server`
@@ -41,9 +44,21 @@ pub fn invalidated(db: &Connection, after: i64, server: Id, invoker: Id) -> rusq
     )
 }
 
-/// [`invalidated`] for a stored interaction.
+/// The same for a message written in private.
+fn invalidated_in_private(db: &Connection, after: i64, server: Id, invoker: Id) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM RealtimeChanges
+             WHERE Seq > ?1 AND Subject = ?3 AND (Kind = 'user' OR (Kind = 'member' AND ServerId = ?2)))",
+        params![after, server, invoker],
+        |row| row.get(0),
+    )
+}
+
+/// Whether a row since its acceptance makes a stored interaction invalid.
 pub fn invalidates(db: &Connection, row: &Interaction) -> rusqlite::Result<bool> {
-    invalidated(db, row.journal_seq, row.server, row.invoker)
+    let asked = if row.trigger == Trigger::Direct { invalidated_in_private } else { invalidated };
+    asked(db, row.journal_seq, row.server, row.invoker)
 }
 
 #[cfg(test)]
@@ -153,6 +168,31 @@ mod tests {
         let s = scene();
         write(&s.db, "user", Some(s.invoker), Some(s.elsewhere));
         assert!(s.invalid());
+    }
+
+    #[test]
+    fn in_private_only_the_invokers_own_membership_and_account_count() {
+        let private = |s: &Scene| invalidated_in_private(&s.db, s.mark, s.server, s.invoker).unwrap();
+        let s = scene();
+        assert!(!private(&s), "what came before the acceptance does not count");
+        for (kind, subject) in [
+            ("role", Some(Id::random())),
+            ("base-role", Some(Id::random())),
+            ("channel", Some(Id::random())),
+            ("access", None),
+            ("access", Some(s.invoker)),
+            ("member", Some(s.other)),
+        ] {
+            write(&s.db, kind, subject, Some(s.server));
+            assert!(!private(&s), "{kind}");
+        }
+        write(&s.db, "member", Some(s.invoker), Some(s.elsewhere));
+        assert!(!private(&s), "another server");
+        write(&s.db, "member", Some(s.invoker), Some(s.server));
+        assert!(private(&s));
+        let s = scene();
+        write(&s.db, "user", Some(s.invoker), None);
+        assert!(private(&s));
     }
 
     #[test]

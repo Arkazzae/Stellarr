@@ -1,4 +1,5 @@
-//! Posting in a conversation, plain or encrypted.
+//! Posting in a conversation, plain or encrypted, by a person ([`create`]) or
+//! by a bot that answers one ([`answer`]).
 
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -12,8 +13,9 @@ use crate::encryption::is_wire_id;
 use serde::Deserialize;
 use super::{peer_in, peer_takes_messages_from, set_read};
 use crate::auth::Caller;
+use crate::bots::private;
 use crate::events::{Audience, Event};
-use crate::http::{ApiError, ApiResult, Json, Path, json_response};
+use crate::http::{ApiError, ApiResult, Json, Path, Problem, json_response};
 use crate::delivery::outbox;
 use crate::messages::{MAX_CODE_CONTENT_UNITS, Reason, Stop, content_limit, field_problem, trimmed, units};
 use crate::social::conversations::{self, DirectMessage};
@@ -119,7 +121,12 @@ pub struct RequestedEncryption {
 pub(crate) enum Posted {
     /// A retry of a send that had gone through.
     Replayed(DirectMessage),
-    Stored { message: DirectMessage, peer: Id },
+    Stored {
+        message: DirectMessage,
+        peer: Id,
+        /// The peer is a bot, which the message calls.
+        to_bot: bool,
+    },
 }
 
 /// Author, conversation, content, epoch and timeline kind of a stored message.
@@ -185,8 +192,20 @@ pub(crate) fn reach(connection: &Connection, conversation: Id, author: Id) -> Re
     Ok(peer)
 }
 
+/// The answer to a message for a bot that is not available to its author any
+/// more: `bot_unavailable`.
+fn bot_unavailable(connection: &Connection, messages: &Messages, bot: Id) -> Result<ApiError, ApiError> {
+    let name: String =
+        connection.query_row("SELECT \"DisplayName\" FROM \"Users\" WHERE \"Id\" = ?1", [bot], |row| row.get(0))?;
+    Ok(Problem::new(StatusCode::FORBIDDEN)
+        .title(messages.get(MessageKey::BotNotAvailable, &[("name", &name)])?)
+        .with("code", "bot_unavailable")
+        .into())
+}
+
 /// What else a message must pass before it goes in: its uploads are the
-/// author's and of its kind, and the peer takes messages from the author.
+/// author's and of its kind, and the peer takes messages from the author. A
+/// bot does while it is available to them.
 pub(crate) fn admit(
     connection: &Connection,
     messages: &Messages,
@@ -200,7 +219,11 @@ pub(crate) fn admit(
     if owned.iter().any(|(_, is_encrypted)| *is_encrypted != submission.encrypted) {
         return Err(encryption::attachment_kind(messages).into());
     }
-    if !peer_takes_messages_from(connection, submission.author, peer)? {
+    if private::is_bot(connection, peer)? {
+        if !private::available(connection, peer, submission.author)? {
+            return Err(Stop::refused(Reason::NoAccess, bot_unavailable(connection, messages, peer)?));
+        }
+    } else if !peer_takes_messages_from(connection, submission.author, peer)? {
         return Err(Stop::refused(Reason::NoAccess, ApiError::forbidden()));
     }
     Ok(owned)
@@ -256,22 +279,11 @@ pub(crate) fn store(
     }
 
     let id = submission.client_id.unwrap_or_else(Id::random);
-    let payload = submission.payload.as_ref();
-    tx.execute(
-        "INSERT INTO \"DirectMessages\" (\"Id\", \"ConversationId\", \"AuthorId\", \"Content\", \"CreatedAt\",
-             \"EncryptedEpochId\", \"EncryptedIv\", \"EncryptedCiphertext\", \"SystemKind\")
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
-        params![
-            id,
-            submission.conversation,
-            submission.author,
-            submission.content,
-            now,
-            payload.map(|p| p.epoch),
-            payload.map(|p| p.iv.clone()),
-            payload.map(|p| p.ciphertext.clone()),
-        ],
-    )?;
+    let text = Text {
+        content: &submission.content,
+        payload: submission.payload.as_ref(),
+    };
+    insert(tx, id, submission.conversation, submission.author, text, now)?;
     for (attachment, _) in &owned {
         tx.execute(
             "INSERT INTO \"DirectMessageAttachments\" (\"DirectMessageId\", \"AttachmentId\") VALUES (?1, ?2)",
@@ -286,7 +298,59 @@ pub(crate) fn store(
         set_read(tx, submission.conversation, submission.author, now)?;
     }
     outbox::enqueue_direct_message(tx, id, peer, now)?;
-    Ok(Posted::Stored { message: load(tx, id)?, peer })
+    Ok(Posted::Stored {
+        message: load(tx, id)?,
+        peer,
+        to_bot: private::is_bot(tx, peer)?,
+    })
+}
+
+/// What a message says: in plain text, or in a payload and then no text.
+struct Text<'a> {
+    content: &'a str,
+    payload: Option<&'a Payload>,
+}
+
+fn insert(
+    tx: &Connection,
+    id: Id,
+    conversation: Id,
+    author: Id,
+    Text { content, payload }: Text<'_>,
+    now: Timestamp,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO \"DirectMessages\" (\"Id\", \"ConversationId\", \"AuthorId\", \"Content\", \"CreatedAt\",
+             \"EncryptedEpochId\", \"EncryptedIv\", \"EncryptedCiphertext\", \"SystemKind\")
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
+        params![
+            id,
+            conversation,
+            author,
+            content,
+            now,
+            payload.map(|p| p.epoch),
+            payload.map(|p| p.iv.clone()),
+            payload.map(|p| p.ciphertext.clone()),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Stores what the bot `author` answers `member` in their conversation, in the
+/// transaction that found it may, with the member's delivery. The caller has
+/// checked the text.
+pub(crate) fn answer(
+    tx: &Connection,
+    conversation: Id,
+    author: Id,
+    member: Id,
+    text: &str,
+) -> Result<DirectMessage, ApiError> {
+    let (id, now) = (Id::random(), Timestamp::now());
+    insert(tx, id, conversation, author, Text { content: text, payload: None }, now)?;
+    outbox::enqueue_direct_message(tx, id, member, now)?;
+    load(tx, id)
 }
 
 /// Tells both people of a stored message, once it is committed. The message
@@ -378,12 +442,15 @@ pub async fn create(
 
     match posted {
         Ok(Posted::Replayed(message)) => Ok(json_response(StatusCode::OK, &message)),
-        Ok(Posted::Stored { message, peer }) => {
+        Ok(Posted::Stored { message, peer, to_bot }) => {
             announce(&state, me, peer, &message);
+            if to_bot {
+                private::consider(&state, conversation, Some(message.id));
+            }
             let mut response = json_response(StatusCode::CREATED, &message);
             if let Ok(location) = HeaderValue::from_str(&format!(
                 "/api/social/conversations/{conversation}/messages/{}",
-                message.id()
+                message.id
             )) {
                 response.headers_mut().insert(header::LOCATION, location);
             }

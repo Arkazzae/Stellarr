@@ -1,5 +1,6 @@
 //! The worker `bot-typing`: while a bot has a message to answer, its channel
-//! sees that it is writing (`sdk/BOT-CONTRACT.md`, section 5, *Conversations*).
+//! sees that it is writing (`sdk/BOT-CONTRACT.md`, section 5, *Conversations*),
+//! or in private the member who wrote to it.
 //!
 //! It is the notice of a member who types, `TypingChanged`, for the
 //! installation's author row. Nobody has to say it: the pending rows do. The
@@ -54,7 +55,7 @@ pub fn workers() -> Vec<Worker> {
     })]
 }
 
-/// A bot with something to answer in a channel.
+/// A bot with something to answer in a channel or a conversation.
 struct Writer {
     app: Id,
     author: Id,
@@ -70,26 +71,30 @@ async fn pass(state: &AppState, now: Timestamp) -> Result<bool, DbError> {
         .database()
         .read(move |db| -> Result<Vec<Writer>, DbError> {
             let mut statement = db.prepare_cached(
-                "SELECT DISTINCT i.\"AppId\", n.\"AuthorId\", u.\"DisplayName\", i.\"ServerId\", i.\"ChannelId\"
+                "SELECT DISTINCT i.\"AppId\", n.\"AuthorId\", u.\"DisplayName\", i.\"ServerId\", i.\"ChannelId\",
+                        CASE WHEN i.\"Kind\" = 3 THEN i.\"InvokerId\" END
                  FROM \"BotInteractions\" i
                  JOIN \"BotInstallations\" n ON n.\"Id\" = i.\"InstallationId\"
                  JOIN \"Users\" u ON u.\"Id\" = n.\"AuthorId\"
                  WHERE i.\"State\" = 0 AND i.\"ExpiresAt\" > ?1 AND i.\"Kind\" <> 0",
             )?;
-            let found: Vec<(Id, Id, String, Id, Id)> = statement
+            let found: Vec<(Id, Id, String, Id, Id, Option<Id>)> = statement
                 .query_map([now], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             found
                 .into_iter()
-                .map(|(app, author, name, server, channel)| {
+                .map(|(app, author, name, server, channel, member)| {
                     Ok(Writer {
                         app,
                         author,
                         name,
                         channel,
-                        audience: visibility::audience_of(db, server, channel)?,
+                        audience: match member {
+                            Some(member) => Audience::Users(vec![member]),
+                            None => visibility::audience_of(db, server, channel)?,
+                        },
                     })
                 })
                 .collect()

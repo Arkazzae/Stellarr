@@ -90,7 +90,7 @@ fn direct_call_allowed(
     user: Id,
     peer: Id,
 ) -> rusqlite::Result<bool> {
-    if crate::social::is_blocked(db, user, peer)? {
+    if crate::social::is_blocked(db, user, peer)? || crate::bots::private::is_bot(db, peer)? {
         return Ok(false);
     }
 

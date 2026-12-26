@@ -445,6 +445,7 @@ fn of_a_command(mut body: Value) -> Value {
     let fields = body.as_object_mut().expect("an object");
     assert_eq!(fields.remove("kind"), Some(json!("command")));
     assert_eq!(fields.remove("sourceMessageId"), Some(Value::Null));
+    assert_eq!(fields.remove("conversationId"), Some(Value::Null));
     assert!(fields.remove("installationId").is_some_and(|installation| installation.is_string()));
     // Null once the installation is gone.
     let bot = fields.remove("bot").expect("the bot is named");

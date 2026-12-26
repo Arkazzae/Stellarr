@@ -60,13 +60,17 @@ export interface ChannelMessage {
 }
 
 export interface HistoryPage {
-  /** Oldest first: the last one of the first page is the message that called the bot. */
+  /**
+   * Oldest first: the last one of the first page is the message that called the bot. In a private conversation the
+   * bot's answer to the call before may come after it.
+   */
   readonly messages: readonly ChannelMessage[];
   /** Whether there is something to read before the first of them. */
   readonly more: boolean;
   /** On the first page after a mention or a reply: the message the calling one replies to. */
   readonly repliedTo: ChannelMessage | null;
-  readonly channel: { readonly name: string };
+  /** Null in a private conversation. */
+  readonly channel: { readonly name: string } | null;
   readonly server: { readonly name: string };
 }
 
@@ -78,7 +82,7 @@ export interface Reading {
    * The messages of the channel, back from the one that called the bot. `limit` is 1 to 100, 50 by default; `before`
    * is the id of the oldest message read so far, for the page before it. One interaction is shown 200 messages at
    * most. Without `history.read` there are the calling message and the one it replies to, and a command has neither.
-   * Rejects with a `ReadError`.
+   * A private conversation needs no permission to be read: these are its messages. Rejects with a `ReadError`.
    */
   history(options?: { limit?: number; before?: string }): Promise<HistoryPage>;
   /**
@@ -154,12 +158,19 @@ export type CommandHandler = (context: CommandContext) => string | Decline | Pro
 export interface Call extends Reading {
   interactionId: string;
   installationId: string;
+  /** The server the bot is installed on, for a private message too. */
   serverId: string;
-  channelId: string;
-  /** The message that called the bot. The answer replies to it. */
+  /** Null for a private message. */
+  channelId: string | null;
+  /** The member's private conversation with the bot, for a private message only. */
+  conversationId?: string;
+  /** The message that called the bot. The answer replies to it, and in a private conversation it follows. */
   messageId: string;
-  /** `mention` when the message names the bot, `reply` when it only replies to one of its messages. */
-  trigger: "mention" | "reply" | (string & {});
+  /**
+   * `mention` when the message names the bot, `reply` when it only replies to one of its messages, `direct` when the
+   * member wrote to the bot in private.
+   */
+  trigger: "mention" | "reply" | "direct" | (string & {});
   /** Opaque, stable within one installation; never an account id. */
   actorId: string;
   manifestVersion: string;
@@ -282,11 +293,14 @@ export interface ConnectBotOptions {
    * A bot that only posts messages of its own needs none.
    */
   commands?: Record<string, CommandHandler>;
-  /** Answers a member who mentioned the bot or replied to it. Needs the permission `mentions.respond` in the manifest. */
+  /**
+   * Answers a member who mentioned the bot or replied to it, with the permission `mentions.respond` in the manifest, or
+   * who wrote to it in private, with `direct.respond`.
+   */
   onCall?: CallHandler;
   /**
    * The parsed manifests this worker serves. `connectBot` rejects before connecting when one is invalid,
-   * declares a command with no handler or asks for `mentions.respond` with no `onCall`, and logs each revision in `ready.revisions.pinned` it has no manifest for.
+   * declares a command with no handler or asks for `mentions.respond` or `direct.respond` with no `onCall`, and logs each revision in `ready.revisions.pinned` it has no manifest for.
    */
   manifests?: (BotManifest | string | Uint8Array)[];
   /** Allow `ws://` and `http://` for a loopback or private address or a name of one label. Default false. */

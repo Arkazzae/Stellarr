@@ -90,6 +90,16 @@ test("an answer may be as long as a member's message, a command's reply may not,
   assert.deepEqual(await conn.frame(frame => frame.interactionId === "q9", { from }), { type: "interaction.decline", interactionId: "q9" }, "nobody waits for five minutes");
 });
 
+test("a private message is a call with a conversation and no channel, and an answer newer than it does not hide it", async t => {
+  let seen;
+  const { gw, conn } = await session(t, { ...talks, onCall: async call => { seen = { call, page: await call.history({ limit: 1 }) }; return "Yes."; } });
+  gw.plain = (_, response) => json(response, page([message("m5", "an answer", { author: { id: "u9", kind: "self", name: "Helium", handle: "helium" } }), message("m4", "and?")], { channel: null }));
+  conn.send(calling({ trigger: "direct", channelId: null, conversationId: "c5" }));
+  assert.deepEqual(await answerOf(conn), { type: "interaction.reply", interactionId: "q9", text: "Yes." });
+  assert.deepEqual([seen.call.trigger, seen.call.channelId, seen.call.conversationId, seen.call.serverId], ["direct", null, "c5", "s2"]);
+  assert.deepEqual([seen.call.message.text, seen.page.channel, seen.page.messages.length], ["and?", null, 2]);
+});
+
 test("a command reads the same way, and reads nothing on an instance from before that", async t => {
   const read = async ({ history }) => { try { return (await history()).messages[0].text; } catch (error) { return `${error.name} ${error.code}`; } };
   const { gw, conn } = await session(t, { ...talks, commands: { rzut: read } });
@@ -202,6 +212,7 @@ const manifest = (permissions, commands = []) => ({
 test("a manifest that asks to be called needs an onCall, before anything is connected", async () => {
   const options = { instance: "https://stellarr.example", token: "tok", manifests: [manifest(["mentions.respond"])] };
   await assert.rejects(connectBot(options), /asks for "mentions\.respond", and there is no `onCall`/);
+  await assert.rejects(connectBot({ ...options, manifests: [manifest(["direct.respond"])] }), /asks for "direct\.respond", and there is no `onCall`/);
   await assert.rejects(connectBot({ ...options, onCall: "hello" }), /`onCall` must be a function/);
 });
 
@@ -245,6 +256,54 @@ test("without history.read the test instance shows the calling message and the o
   assert.equal(first.text, "@helium two");
   assert.equal((await instance.say({ text: "three", replyTo: first.messageId })).text, "@helium two / three");
   await assert.rejects(last.history(), { code: "interaction_ended" });
+});
+
+test("a member writes to the bot of the test instance in private, and nobody else's words are in it", async t => {
+  const instance = await startTestInstance({ manifest: manifest(["direct.respond", "mentions.respond"]) });
+  t.after(() => instance.close());
+  const calls = [];
+  let hold = Promise.resolve();
+  const bot = await connectBot({
+    ...instance.connection, logger: recorder(), internals: quick,
+    onCall: async call => {
+      const { messages, channel } = await call.history({ limit: calls.length ? 1 : 50 });
+      calls.push({ call, channel, texts: messages.map(({ author, text }) => `${author.name}: ${text}`), text: call.message.text });
+      await hold;
+      return `to ${call.message.text}`;
+    }
+  });
+  t.after(() => bot.close());
+
+  await instance.say({ text: "in the channel" });
+  assert.equal((await instance.say({ text: "one", direct: true })).text, "to one");
+  let release;
+  hold = new Promise(resolve => { release = resolve; });
+  const second = instance.say({ text: "two", direct: true });
+  await until(() => calls.length === 2, "the second call");
+  const later = [instance.say({ text: "three", direct: true }), instance.say({ text: "four", direct: true })];
+  await sleep(30);
+  assert.equal(calls.length, 2, "one call of a conversation at a time");
+  release();
+  assert.equal((await second).text, "to two");
+  assert.deepEqual((await Promise.all(later)).map(answer => answer.text), ["to four", "to four"], "what was said meanwhile is one call");
+  assert.equal((await instance.say({ text: "hi", author: "Ben", direct: true })).text, "to hi");
+
+  assert.deepEqual(calls.map(({ texts }) => texts), [
+    ["Ada: one"],
+    ["Ada: two"],
+    ["Ada: four", "Helium: to two"],
+    ["Ben: hi"]
+  ]);
+  const [first, , , ben] = calls.map(({ call }) => call);
+  assert.deepEqual([first.trigger, first.channelId, calls[0].channel], ["direct", null, null]);
+  assert.notEqual(first.conversationId, ben.conversationId);
+  assert.notEqual(first.actorId, ben.actorId);
+  assert.deepEqual(instance.transcript.map(({ text }) => text), ["in the channel"]);
+
+  await assert.rejects(instance.say({ text: "x", direct: true, replyTo: "m" }), /a private message has no `replyTo`/);
+  const other = await startTestInstance({ manifest: manifest(["mentions.respond"]) });
+  t.after(() => other.close());
+  await assert.rejects(other.say({ text: "x", direct: true }), /the manifest does not ask for "direct\.respond"/);
 });
 
 test("whom a message names", () => {

@@ -45,9 +45,12 @@ export interface TestInstance {
    * and `replyTo` a `messageId`. When the message calls the bot, because it has `@` and the bot's `id` outside code or
    * replies to one of its messages, this resolves with the bot's answer or its decline; otherwise with null.
    * There are no previews: a bot that asks for one is given the file.
+   *
+   * With `direct: true` the member writes to the bot in private, which every message there does call. What is said
+   * while the bot still answers belongs to the next call, and resolves with that one's answer.
    */
-  say(message: { text?: string; author?: string; attachments?: TestAttachment[]; replyTo?: string }): Promise<{ text: string; messageId: string } | { declined: true; reason?: string } | null>;
-  /** Everything said in the channel, oldest first, with the bot's own messages and answers. */
+  say(message: { text?: string; author?: string; attachments?: TestAttachment[]; replyTo?: string; direct?: boolean }): Promise<{ text: string; messageId: string } | { declined: true; reason?: string } | null>;
+  /** Everything said in the channel, oldest first, with the bot's own messages and answers. Nothing said in private. */
   readonly transcript: TestChannelMessage[];
   /** Makes these the channels the bot may post in, as a server's owner would, and tells the bot. */
   allow(channelIds: string[]): void;

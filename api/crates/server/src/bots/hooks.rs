@@ -20,7 +20,8 @@ pub enum Scope {
     Application(Id),
     /// Every pending interaction of one installation, in every channel.
     Installation(Id),
-    /// The pending interactions of one installation in one channel.
+    /// The pending interactions of one installation in one channel, or in one
+    /// member's conversation with it.
     Channel { installation: Id, channel: Id },
     /// The pending interactions that one message called for.
     Message(Id),

@@ -26,6 +26,10 @@
 //! After the commit each worker is sent `message.invoke`, once, and the channel
 //! is told that the bot is writing (`typing`).
 //!
+//! A message written to a bot in private is considered by `private`, which calls
+//! the bot the same way: [`take`] is points 3 and 4, and [`send`] what follows
+//! the commit.
+//!
 //! Who `@name` is: the names are those `stellarr-mentions` reads. A name of a
 //! member of the server is that member and a group's word is the group, so
 //! neither calls a bot with the same slug.
@@ -33,8 +37,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-use super::commands;
-use super::endings::{self, Finished};
+use super::commands::{self, Exposed};
+use super::endings::{self, Finished, Place};
 use super::gateway::{self, Presence};
 use super::interactions::{self, Acceptance, Interaction, Named, Trigger};
 use super::invoke::{actor_id, limited};
@@ -59,7 +63,11 @@ struct MessageInvoke {
     interaction_id: Id,
     installation_id: Id,
     server_id: Id,
-    channel_id: Id,
+    /// Null for a message written in private.
+    channel_id: Option<Id>,
+    /// Left out for any other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_id: Option<Id>,
     message_id: Id,
     trigger: &'static str,
     actor_id: String,
@@ -94,10 +102,21 @@ struct Accepted {
     frame: MessageInvoke,
 }
 
+/// What the transaction came to, for [`send`].
 #[derive(Default)]
-struct Called {
+pub(super) struct Called {
     accepted: Vec<Accepted>,
     unavailable: Vec<Finished>,
+}
+
+/// One bot called by one message.
+#[derive(Clone, Copy)]
+pub(super) struct Call {
+    pub trigger: Trigger,
+    pub message: Id,
+    pub author: Id,
+    /// The channel, or the conversation.
+    pub place: Id,
 }
 
 /// Calls the bots that `message` means, if any, in a task of its own. The
@@ -144,11 +163,18 @@ async fn call(state: &AppState, message: Message) -> Result<(), ApiError> {
         return Ok(());
     }
     let working = state.clone();
-    let Called { accepted, unavailable } = state
+    let called = state
         .database()
         .write(move |tx| -> Result<Called, ApiError> { accept(tx, &working, &message, &meant) })
         .await?;
-    for Accepted { row, mut frame } in accepted {
+    send(state, author, called);
+    Ok(())
+}
+
+/// Sends the workers of the bots that were called their frames, and tells the
+/// author of the message which could not be. After the commit.
+pub(super) fn send(state: &AppState, author: Id, called: Called) {
+    for Accepted { row, mut frame } in called.accepted {
         // As for a command: what the worker is told is the time that is left
         // now, and the breaker keeps the connection the frame went to.
         frame.ttl_ms = u64::try_from(Timestamp::now().until(row.expires_at).as_millis()).unwrap_or(0);
@@ -158,10 +184,9 @@ async fn call(state: &AppState, message: Message) -> Result<(), ApiError> {
         state.bot_interactions_alarm().ring();
         state.bot_typing_alarm().ring();
     }
-    for body in &unavailable {
+    for body in &called.unavailable {
         endings::tell(state, author, body);
     }
-    Ok(())
 }
 
 /// The bots given the message's channel that it means, the one it replies to
@@ -244,7 +269,6 @@ fn accept(tx: &Connection, state: &AppState, message: &Message, meant: &[Meant])
         return Ok(called);
     }
     let now = Timestamp::now();
-    let window = state.settings().bot_dispatch.call_window;
     let exposed = commands::exposed(tx, &ground, now)?;
     let bots = meant
         .iter()
@@ -254,71 +278,94 @@ fn accept(tx: &Connection, state: &AppState, message: &Message, meant: &[Meant])
         })
         .take(MOST);
     for (meant, bot) in bots {
-        let id = Id::random();
-        let (installation, app) = (bot.installation.id, bot.app.id);
-        let free = gateway::presence(state, app) == Presence::Online
-            && hooks::may_dispatch(state, app)
-            && limited(tx, state, message.author, installation, app, now)?.is_none();
-        if !free {
-            called.unavailable.push(Finished {
-                interaction_id: id,
-                channel_id: message.channel,
-                outcome: endings::UNAVAILABLE,
-                message_id: None,
-                reason: None,
-                kind: meant.trigger.word(),
-                source_message_id: Some(message.id),
-                installation_id: installation,
-                bot: Some(Named {
-                    name: bot.pinned.name.clone(),
-                    slug: bot.app.slug.clone(),
-                    author_id: bot.installation.author,
-                }),
-            });
-            continue;
-        }
-        let expires_at = now.plus(window);
-        interactions::insert(
-            tx,
-            &Acceptance {
-                id,
-                server: message.server,
-                installation,
-                app,
-                channel: message.channel,
-                invoker: message.author,
-                trigger: meant.trigger,
-                source_message: Some(message.id),
-                request_id: &interactions::request_of_message(message.id),
-                command: "",
-                arguments_digest: "",
-                accepted_at: now,
-                expires_at,
-                journal_seq: interactions::journal_mark(tx)?,
-                wrote_post_time: None,
-                replaced_post_time: None,
-            },
-        )?;
-        state.bot_invocations().record(message.author);
-        hooks::claim_trial(state, app, id, window);
-        let row = interactions::find(tx, id)?
-            .ok_or_else(|| ApiError::internal("an interaction was not found after it was stored"))?;
-        called.accepted.push(Accepted {
-            row,
-            frame: MessageInvoke {
-                kind: "message.invoke",
-                interaction_id: id,
-                installation_id: installation,
-                server_id: message.server,
-                channel_id: message.channel,
-                message_id: message.id,
-                trigger: meant.trigger.word(),
-                actor_id: actor_id(&store::actor_key(tx, installation)?, message.author),
-                manifest_version: bot.pinned.version.clone(),
-                expires_at,
-                ttl_ms: 0,
-            },
-        });
+        let call = Call {
+            trigger: meant.trigger,
+            message: message.id,
+            author: message.author,
+            place: message.channel,
+        };
+        take(tx, state, bot, call, now, &mut called)?;
     }
     Ok(called)
+}
+
+/// Calls `bot`, which may be called, or finds that it is not available. In the
+/// caller's write transaction.
+pub(super) fn take(
+    tx: &Connection,
+    state: &AppState,
+    bot: &Exposed,
+    call: Call,
+    now: Timestamp,
+    called: &mut Called,
+) -> Result<(), ApiError> {
+    let id = Id::random();
+    let (installation, server, app) = (bot.installation.id, bot.installation.server, bot.app.id);
+    let place = Place::of(call.trigger, call.place);
+    let free = gateway::presence(state, app) == Presence::Online
+        && hooks::may_dispatch(state, app)
+        && limited(tx, state, call.author, installation, app, now)?.is_none();
+    if !free {
+        called.unavailable.push(Finished {
+            interaction_id: id,
+            place,
+            outcome: endings::UNAVAILABLE,
+            message_id: None,
+            reason: None,
+            kind: call.trigger.word(),
+            source_message_id: Some(call.message),
+            installation_id: installation,
+            bot: Some(Named {
+                name: bot.pinned.name.clone(),
+                slug: bot.app.slug.clone(),
+                author_id: bot.installation.author,
+            }),
+        });
+        return Ok(());
+    }
+    let window = state.settings().bot_dispatch.call_window;
+    let expires_at = now.plus(window);
+    interactions::insert(
+        tx,
+        &Acceptance {
+            id,
+            server,
+            installation,
+            app,
+            channel: call.place,
+            invoker: call.author,
+            trigger: call.trigger,
+            source_message: Some(call.message),
+            request_id: &interactions::request_of_message(call.message),
+            command: "",
+            arguments_digest: "",
+            accepted_at: now,
+            expires_at,
+            journal_seq: interactions::journal_mark(tx)?,
+            wrote_post_time: None,
+            replaced_post_time: None,
+        },
+    )?;
+    state.bot_invocations().record(call.author);
+    hooks::claim_trial(state, app, id, window);
+    let row = interactions::find(tx, id)?
+        .ok_or_else(|| ApiError::internal("an interaction was not found after it was stored"))?;
+    called.accepted.push(Accepted {
+        row,
+        frame: MessageInvoke {
+            kind: "message.invoke",
+            interaction_id: id,
+            installation_id: installation,
+            server_id: server,
+            channel_id: place.channel_id,
+            conversation_id: place.conversation_id,
+            message_id: call.message,
+            trigger: call.trigger.word(),
+            actor_id: actor_id(&store::actor_key(tx, installation)?, call.author),
+            manifest_version: bot.pinned.version.clone(),
+            expires_at,
+            ttl_ms: 0,
+        },
+    });
+    Ok(())
 }

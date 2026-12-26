@@ -11,6 +11,11 @@
 //! opening and posting are refused (403) when either has blocked the other, and
 //! history reads as a conversation that does not exist (404); with direct
 //! messages off, only friends may write.
+//!
+//! One of the two can be a bot (`bots::private`). A member opens that
+//! conversation, and writes in it, while the bot is available to them; neither
+//! friendship nor a preference has to do with it, and its history stays when
+//! the bot does not. Every message of theirs calls the bot.
 
 mod encryption;
 mod history;

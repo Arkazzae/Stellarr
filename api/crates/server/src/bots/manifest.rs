@@ -31,9 +31,12 @@ pub const MENTIONS: &str = "mentions.respond";
 /// The permission to read the channel's recent messages while answering
 /// (`reading`). It says something only of a bot that can be called.
 pub const HISTORY: &str = "history.read";
+/// The permission to answer members who write to the bot in private
+/// (`private`). It needs no channel.
+pub const DIRECT: &str = "direct.respond";
 /// What a manifest may ask for; `permissionNames` in `sdk/dev/bot-manifest.js`
 /// accepts the same. The second is for messages the bot sends on its own.
-pub const PERMISSIONS: [&str; 4] = [RESPOND, super::sends::PERMISSION, MENTIONS, HISTORY];
+pub const PERMISSIONS: [&str; 5] = [RESPOND, super::sends::PERMISSION, MENTIONS, HISTORY, DIRECT];
 /// At most this many commands.
 pub const MAX_COMMANDS: usize = 32;
 /// At most this many options to a command.
@@ -84,8 +87,8 @@ impl BotManifest {
         self.permissions.iter().any(|asked| asked == permission)
     }
 
-    /// Whether members can call the bot, by a command or by a mention: what
-    /// the channels chosen for its commands are of use to.
+    /// Whether members can call the bot in a channel, by a command or by a
+    /// mention: what the channels chosen for its commands are of use to.
     pub fn callable(&self) -> bool {
         self.may(RESPOND) || self.may(MENTIONS)
     }

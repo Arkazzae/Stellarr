@@ -269,6 +269,25 @@ fn renaming_an_author_changes_what_its_messages_show_and_leaves_a_person_alone()
 }
 
 #[test]
+fn a_bot_that_a_member_has_a_conversation_with_is_kept_when_it_is_retired() {
+    let place = Place::new();
+    let w = &place.world;
+    let bot = place.author(Kind::Bot, "Dice");
+    let (a, b) = crate::social::pair(bot, w.ilya);
+    w.db.execute(
+        "INSERT INTO \"DirectConversations\" (\"Id\", \"UserAId\", \"UserBId\", \"CreatedAt\", \"EncryptionState\") VALUES (?1, ?2, ?3, ?4, 'Off')",
+        params![Id::random(), a, b, Timestamp::now()],
+    )
+    .unwrap();
+
+    assert!(!retire_author(&w.db, bot).unwrap());
+    assert_eq!(count(w, "SELECT COUNT(*) FROM \"IntegrationAuthors\" WHERE \"UserId\" = ?1", bot), 1);
+
+    w.db.execute("DELETE FROM \"DirectConversations\"", []).unwrap();
+    assert!(retire_author(&w.db, bot).unwrap());
+}
+
+#[test]
 fn describing_a_bot_records_its_slug_and_operator_for_the_card() {
     let place = Place::new();
     let w = &place.world;
@@ -287,7 +306,7 @@ fn describing_a_bot_records_its_slug_and_operator_for_the_card() {
         json!({
             "id": bot.to_string(), "kind": "bot", "name": "Dice", "slug": "dice",
             "operator": { "name": "Dice Club", "url": "https://dice.example" }, "active": false,
-            "mentions": false, "readsHistory": false
+            "mentions": false, "readsHistory": false, "direct": false
         })
     );
 }

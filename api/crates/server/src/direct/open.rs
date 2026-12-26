@@ -1,4 +1,4 @@
-//! Opening the conversation with somebody.
+//! Opening the conversation with somebody, a person or a bot.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Caller;
+use crate::bots::private;
 use crate::http::{ApiError, ApiResult, Json, json_response};
 use crate::social::{announce, is_blocked, pair};
 use crate::state::AppState;
@@ -41,11 +42,16 @@ pub async fn open(
     let (id, created) = state
         .database()
         .write(move |tx| -> Result<(Id, bool), ApiError> {
-            if me == other || !crate::social::is_reachable(tx, other)? {
+            // A bot that is not available to the caller is not there for them.
+            let bot = private::is_bot(tx, other)?;
+            if me == other || !(bot || crate::social::is_reachable(tx, other)?) {
                 return Err(ApiError::not_found());
             }
             if is_blocked(tx, me, other)? {
                 return Err(ApiError::forbidden());
+            }
+            if bot && !private::available(tx, other, me)? {
+                return Err(ApiError::not_found());
             }
             let (a, b) = pair(me, other);
             let existing: Option<Id> = tx

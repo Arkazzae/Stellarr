@@ -31,6 +31,9 @@
 //! under `/api/bot` that take its credential, and `typing` the worker
 //! `bot-typing`, which shows the channel that it is writing.
 //!
+//! `private` is the conversation a member has with a bot alone, in which every
+//! message calls it.
+//!
 //! `sends` is what a bot posts on its own, in the channels its server's owner
 //! chose for that, and how its worker is told which those are.
 
@@ -51,6 +54,7 @@ mod invoke;
 pub mod journal;
 pub mod manifest;
 mod outcome;
+pub(crate) mod private;
 pub mod reading;
 pub mod replies;
 pub mod revisions;

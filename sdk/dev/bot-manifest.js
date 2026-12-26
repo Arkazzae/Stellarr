@@ -16,7 +16,8 @@ const respond = "commands.respond";
 export const sendPermission = "messages.send";
 export const mentionPermission = "mentions.respond";
 export const historyPermission = "history.read";
-const permissionNames = [respond, sendPermission, mentionPermission, historyPermission];
+export const directPermission = "direct.respond";
+const permissionNames = [respond, sendPermission, mentionPermission, historyPermission, directPermission];
 /** `OptionKind` in manifest.rs. */
 const optionTypes = ["string", "integer", "boolean"];
 /** `MAX_COMMANDS` and `MAX_OPTIONS` in manifest.rs. */

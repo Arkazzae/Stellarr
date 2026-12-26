@@ -599,7 +599,8 @@ fn direct_message_wanted(
     if peer != author || social::is_blocked(db, recipient, author)? {
         return Ok(false);
     }
-    if !preferences.allow_direct_messages {
+    // A bot writes only to who wrote to it, whatever they take from people.
+    if !preferences.allow_direct_messages && !crate::bots::private::is_bot(db, author)? {
         let friends = social::are_friends(db, recipient, author)?;
         if !friends {
             return Ok(false);

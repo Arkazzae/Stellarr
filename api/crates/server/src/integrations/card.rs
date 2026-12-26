@@ -39,6 +39,8 @@ pub struct IntegrationDto {
     /// Whether it may read the recent messages of a channel in which it was
     /// called.
     reads_history: bool,
+    /// Whether the reader may open a private conversation with the bot now.
+    direct: bool,
 }
 
 /// The card of an author row, for a member of the server it belongs to. Anybody
@@ -103,9 +105,12 @@ pub(super) fn card(db: &Connection, author: Id, viewer: Id) -> Result<Option<Int
     if !is_member(db, server, viewer)? {
         return Ok(None);
     }
-    let (mentions, reads_history) = match kind {
-        Kind::Webhook => (false, false),
-        Kind::Bot => crate::bots::conversation_rights(db, author)?,
+    let ((mentions, reads_history), direct) = match kind {
+        Kind::Webhook => ((false, false), false),
+        Kind::Bot => (
+            crate::bots::conversation_rights(db, author)?,
+            crate::bots::private::available(db, author, viewer)?,
+        ),
     };
     let (slug, operator) = match kind {
         Kind::Webhook => (None, None),
@@ -125,6 +130,7 @@ pub(super) fn card(db: &Connection, author: Id, viewer: Id) -> Result<Option<Int
         active: active(db, author, kind)?,
         mentions,
         reads_history,
+        direct,
     }))
 }
 

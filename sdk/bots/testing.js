@@ -1,13 +1,14 @@
 // @stellarr/sdk/bots/testing: an instance for the tests of a bot, in the test's own process and without a network.
 // It speaks the gateway's protocol (section 5 of sdk/BOT-CONTRACT.md) on a loopback port and keeps the rules a
-// bot's code can meet. It has one server with one installation and one channel to talk in, and no database or Cockpit.
+// bot's code can meet. It has one server with one installation and one channel to talk in, a private conversation for
+// each member who begins one, and no database or Cockpit.
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { checkBotManifest, historyPermission, mentionPermission } from "../dev/bot-manifest.js";
+import { checkBotManifest, directPermission, historyPermission, mentionPermission } from "../dev/bot-manifest.js";
 import { gatewayPath, subprotocol } from "./address.js";
 import { sendFeature } from "./outbox.js";
 import { conversationFeature } from "./reading.js";
-import { answerFits, Chat, names } from "./testing-chat.js";
+import { answerFits, Chat, names, People, readPath } from "./testing-chat.js";
 import { accept, offered } from "./testing-socket.js";
 import { messageUnits, trimmed } from "./text.js";
 
@@ -45,7 +46,9 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
   let channelIds = posts ? Array.from({ length: channels }, () => randomUUID()) : [];
   const room = channelIds[0] ?? randomUUID(); // where commands are used and people talk
   const reads = manifest.permissions.includes(historyPermission);
-  const chat = new Chat({ slug: manifest.id, name: manifest.name, reads });
+  const people = new People({ slug: manifest.id, name: manifest.name });
+  const chat = new Chat({ reads });
+  const conversations = new Map(); // a member's name -> their private one with the bot, and who waits for its next call
   const messages = [];
   const stored = new Map(); // channel and key -> message
   const refusals = [];
@@ -71,7 +74,7 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
     if (!stored.has(place)) {
       stored.set(place, Object.freeze({ messageId: randomUUID(), installationId, channelId, key, text }));
       messages.push(stored.get(place));
-      if (channelId === room) chat.add(chat.self, text);
+      if (channelId === room) chat.add(people.self, text);
     }
     const message = stored.get(place);
     return message.text === text ? { type: "message.result", installationId, channelId, key, messageId: message.messageId } : refuse("conflict");
@@ -90,8 +93,8 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
         if (!answer) { refuse("unknown_interaction"); break; }
         if (text !== undefined && !answer.fits(text)) { refuse("invalid_reply"); break; }
         invocations.delete(interactionId);
-        chat.end(interactionId);
-        const messageId = text === undefined ? undefined : chat.add(chat.self, text, { replyTo: answer.source }).id;
+        answer.chat.end(interactionId);
+        const messageId = text === undefined ? undefined : answer.chat.add(people.self, text, { replyTo: answer.chat.direct ? null : answer.source }).id;
         connection.send({ type: "interaction.result", interactionId, messageId });
         answer.settle(text === undefined ? { declined: true, ...(frame.reason === undefined ? {} : { reason: frame.reason }) } : { text, messageId });
         break;
@@ -100,26 +103,57 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
     }
   }
 
-  /** Asks the bot, and resolves with what `settle` is given. `source` is the message that called it. */
-  function ask(frame, what, { ms, fits, source }) {
+  /** Asks the bot, and resolves with what `settle` is given. `source` is the message of `at` that called it. */
+  function ask(frame, what, { ms, fits, source, at = chat }) {
     const interactionId = randomUUID();
-    chat.begin(interactionId, source);
+    at.begin(interactionId, source);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         invocations.delete(interactionId);
-        chat.end(interactionId);
+        at.end(interactionId);
         reject(new Error(`${what} was not answered within ${ms / 1000} s.`));
       }, ms);
-      invocations.set(interactionId, { fits, source, settle: answer => { clearTimeout(timer); resolve(answer); } });
+      invocations.set(interactionId, { fits, source, chat: at, settle: answer => { clearTimeout(timer); resolve(answer); } });
       say({
-        ...frame, interactionId, installationId, serverId, channelId: room, manifestVersion: manifest.version,
+        ...frame, interactionId, installationId, serverId, ...(at.direct ? { channelId: null, conversationId: at.id } : { channelId: room }), manifestVersion: manifest.version,
         expiresAt: new Date(Date.now() + ms).toISOString(), ttlMs: ms
       });
     });
   }
 
+  /** A member's private message: it calls the bot, or waits with the others for the call that is under way to end. */
+  function sayInPrivate(author, text, attachments) {
+    if (!conversations.has(author)) conversations.set(author, { chat: new Chat({ direct: true }), waiting: [], busy: false });
+    const conversation = conversations.get(author);
+    const said = conversation.chat.add(people.member(author), text, { attachments });
+    return new Promise((resolve, reject) => {
+      conversation.waiting.push({ said, resolve, reject });
+      if (!conversation.busy) next(conversation);
+    });
+  }
+
+  async function next(conversation) {
+    conversation.busy = true;
+    while (conversation.waiting.length) {
+      let waiting = [];
+      try {
+        if (!live) await worker();
+        waiting = conversation.waiting.splice(0);
+        const { said } = waiting.at(-1);
+        const answer = await ask({ type: "message.invoke", actorId: said.author.id, messageId: said.id, trigger: "direct" }, "say: the private message", {
+          ms: conversationMs, fits: answerFits, source: said.id, at: conversation.chat
+        });
+        for (const { resolve } of waiting) resolve(answer);
+      } catch (error) { for (const { reject } of waiting.length ? waiting : conversation.waiting.splice(0)) reject(error); }
+    }
+    conversation.busy = false;
+  }
+
   function answerRead(request, response) {
-    const [status, answer] = request.headers.authorization === `Bearer ${token}` ? chat.read(new URL(request.url, "http://localhost")) : [401];
+    const url = new URL(request.url, "http://localhost");
+    const path = readPath.exec(url.pathname) ?? [];
+    const at = [chat, ...[...conversations.values()].map(conversation => conversation.chat)].find(item => item.open.has(path[1])) ?? chat;
+    const [status, answer] = request.headers.authorization === `Bearer ${token}` ? at.read(path, url.searchParams) : [401];
     const file = answer?.file;
     response.writeHead(status, { "Cache-Control": "no-store", "Content-Type": file ? file.shown.type : status === 200 ? "application/json" : "application/problem+json" });
     response.end(file ? file.bytes : JSON.stringify(typeof answer === "string" ? { status, code: answer } : answer ?? { status }));
@@ -179,11 +213,16 @@ export async function startTestInstance({ manifest, channels = 1 } = {}) {
       return chat.messages.map(({ shown: { id, author, text, replyTo } }) => Object.freeze({ messageId: id, author: author.name, text, replyTo }));
     },
 
-    async say({ text = "", author = "Ada", attachments, replyTo } = {}) {
+    async say({ text = "", author = "Ada", attachments, replyTo, direct = false } = {}) {
       if (typeof text !== "string" || (trimmed(text) === "" && !attachments?.length)) throw new Error("say: a message has a `text` or `attachments`.");
-      const said = chat.add(chat.member(author), trimmed(text), { attachments, replyTo });
+      if (direct) {
+        if (!manifest.permissions.includes(directPermission)) throw new Error(`say: nobody can write to the bot in private, since the manifest does not ask for "${directPermission}".`);
+        if (replyTo !== undefined) throw new Error("say: a private message has no `replyTo`.");
+        return sayInPrivate(author, trimmed(text), attachments);
+      }
+      const said = chat.add(people.member(author), trimmed(text), { attachments, replyTo });
       const mentioned = names(said.text, manifest.id);
-      const replied = said.replyTo !== null && chat.find(said.replyTo).shown.author === chat.self;
+      const replied = said.replyTo !== null && chat.find(said.replyTo).shown.author === people.self;
       if (!manifest.permissions.includes(mentionPermission) || !(mentioned || replied)) return null;
       await worker();
       return ask({ type: "message.invoke", actorId: said.author.id, messageId: said.id, trigger: mentioned ? "mention" : "reply" }, "say: the message", {

@@ -1,6 +1,7 @@
 //! What a bot reads while it answers a member: the messages of the channel it
-//! was called in, and their files (`sdk/BOT-CONTRACT.md`, section 5,
-//! *Conversations*). Two routes under `/api/bot/interactions/{interactionId}`,
+//! was called in, or of the conversation it was written to in private, and their
+//! files (`sdk/BOT-CONTRACT.md`, section 5, *Conversations* and *In private*).
+//! Two routes under `/api/bot/interactions/{interactionId}`,
 //! which take the bot's credential and no session.
 //!
 //! In the order of the checks:
@@ -17,12 +18,14 @@
 //!    back from the message that called the bot, or for a command from the
 //!    moment it was accepted, [`MOST_MESSAGES`] different messages at most.
 //!    Without it, the calling message and the one it replies to; a command has
-//!    neither (403).
+//!    neither (403). A message written in private brings the conversation, with
+//!    `history.read` or without, back from the moment the bot was called for it.
 //!
 //! A file is in reach when it belongs to the calling message, to the one that
 //! replies to, or to a message this interaction was handed. An id of anything
-//! else, of another channel or of a private conversation, finds nothing: every
-//! statement here names the interaction's channel.
+//! else, of another channel or of another conversation, finds nothing: every
+//! statement here names the place of the interaction, and a [`Ground`] says in
+//! which table that is.
 //!
 //! What an interaction was handed is kept in memory ([`Reads`]) until it ends,
 //! which also stops a file that is still being sent. A restart forgets it, and
@@ -45,14 +48,15 @@ use tokio::sync::watch;
 
 use super::commands::Exposed;
 use super::gateway::{self, Refused};
-use super::interactions::{self, Interaction, State as Phase};
+use super::interactions::{self, Interaction, State as Phase, Trigger};
 use super::invoke::actor_id;
 use super::{journal, replies, store};
 use crate::assets;
 use crate::database::DbError;
 use crate::http::{ApiError, Origin, Path, Problem, QueryValues, WindowLimiter, json_response};
-use crate::messages::dto::{self, MessageDto};
+use crate::messages::dto::{self, AttachmentDto, MessageDto};
 use crate::settings::BotDispatchLimits;
+use crate::social::conversations::{self, DirectMessage};
 use crate::state::AppState;
 use crate::values::{Id, Timestamp, json_ids};
 
@@ -65,6 +69,34 @@ const LARGEST_PAGE: i32 = 100;
 
 /// Where a message stands in its channel: the order of the transcript.
 type Place = (Timestamp, Id);
+
+/// The messages an interaction may touch, as SQL: the table, and the condition
+/// of a row `m` in which `?1` is the channel or the conversation. A notice of the
+/// instance is none of them, nor is what the instance cannot read itself.
+struct Ground {
+    messages: &'static str,
+    attachments: &'static str,
+    of_message: &'static str,
+    within: &'static str,
+}
+
+const CHANNEL: Ground = Ground {
+    messages: "\"Messages\"",
+    attachments: "\"MessageAttachments\"",
+    of_message: "\"MessageId\"",
+    within: "m.\"ChannelId\" = ?1 AND m.\"IsSystem\" = 0",
+};
+
+const CONVERSATION: Ground = Ground {
+    messages: "\"DirectMessages\"",
+    attachments: "\"DirectMessageAttachments\"",
+    of_message: "\"DirectMessageId\"",
+    within: "m.\"ConversationId\" = ?1 AND m.\"SystemKind\" IS NULL AND m.\"EncryptedEpochId\" IS NULL",
+};
+
+fn ground(row: &Interaction) -> &'static Ground {
+    if row.trigger == Trigger::Direct { &CONVERSATION } else { &CHANNEL }
+}
 
 /// What one pending interaction was handed.
 struct Reading {
@@ -200,6 +232,8 @@ fn private(state: &AppState, answer: Result<Response, Refusal>) -> Response {
 struct Open {
     row: Interaction,
     bot: Exposed,
+    /// Where the transcript begins, going back.
+    newest: Place,
     /// The message that called the bot, and the one it replies to.
     source: Option<Place>,
     replied_to: Option<Place>,
@@ -216,32 +250,40 @@ fn open(db: &Connection, app: Id, interaction: &str, now: Timestamp) -> Result<O
         return Err(Refusal::Ended);
     }
     let bot = replies::standing(db, &row, now)?.ok_or(Refusal::Ended)?;
+    // Everything there was when it was called.
+    let whole = (row.created_at, Id::from_bytes([0xff; 16]));
     let Some(message) = row.source_message else {
         return if bot.history {
-            Ok(Open { row, bot, source: None, replied_to: None })
+            Ok(Open { row, bot, newest: whole, source: None, replied_to: None })
         } else {
             Err(Refusal::NotPermitted)
         };
     };
-    let source = place(db, row.channel, message)?.ok_or(Refusal::Ended)?;
+    let source = place(db, &row, message)?.ok_or(Refusal::Ended)?;
+    if row.trigger == Trigger::Direct {
+        // The answer to the call before may be newer than what was written
+        // while the bot was at it.
+        return Ok(Open { row, bot, newest: whole, source: Some(source), replied_to: None });
+    }
     let target: Option<Id> = db.query_row(
         "SELECT \"ReplyToMessageId\" FROM \"Messages\" WHERE \"Id\" = ?1",
         [message],
         |row| row.get(0),
     )?;
     let replied_to = match target {
-        Some(target) => place(db, row.channel, target)?,
+        Some(target) => place(db, &row, target)?,
         None => None,
     };
-    Ok(Open { row, bot, source: Some(source), replied_to })
+    Ok(Open { row, bot, newest: source, source: Some(source), replied_to })
 }
 
-/// Where a message of the channel stands. A notice of the instance is none.
-fn place(db: &Connection, channel: Id, message: Id) -> rusqlite::Result<Option<Place>> {
-    db.prepare_cached(
-        "SELECT \"CreatedAt\", \"Id\" FROM \"Messages\" WHERE \"Id\" = ?1 AND \"ChannelId\" = ?2 AND \"IsSystem\" = 0",
-    )?
-    .query_row(params![message, channel], |row| Ok((row.get(0)?, row.get(1)?)))
+/// Where a message of the interaction's channel or conversation stands.
+fn place(db: &Connection, row: &Interaction, message: Id) -> rusqlite::Result<Option<Place>> {
+    let Ground { messages, within, .. } = ground(row);
+    db.prepare_cached(&format!(
+        "SELECT m.\"CreatedAt\", m.\"Id\" FROM {messages} m WHERE {within} AND m.\"Id\" = ?2"
+    ))?
+    .query_row(params![row.channel, message], |row| Ok((row.get(0)?, row.get(1)?)))
     .optional()
 }
 
@@ -270,6 +312,19 @@ struct File {
     height: Option<i64>,
 }
 
+impl From<AttachmentDto> for File {
+    fn from(file: AttachmentDto) -> File {
+        File {
+            id: file.id,
+            name: file.name,
+            content_type: file.content_type,
+            size: file.size,
+            width: file.width,
+            height: file.height,
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Message {
@@ -294,7 +349,8 @@ struct Page {
     messages: Vec<Message>,
     more: bool,
     replied_to: Option<Message>,
-    channel: Name,
+    /// None in private.
+    channel: Option<Name>,
     server: Name,
 }
 
@@ -356,7 +412,7 @@ fn page(
     asked: &Asked,
     now: Timestamp,
 ) -> Result<Option<Page>, Refusal> {
-    let Open { row, bot, source, replied_to } = open;
+    let Open { row, bot, newest, source, replied_to } = open;
     // The page goes on from a message that may have been deleted since it was
     // read, so where it stood is known from the reading first.
     let before: Option<Place> = match asked.before {
@@ -365,17 +421,21 @@ fn page(
             let known = state.bot_reads().of(row, now, |reading| reading.messages.get(&id).copied());
             match known {
                 Some(at) => Some((at, id)),
-                None => match place(db, row.channel, id)? {
+                None => match place(db, row, id)? {
                     Some(found) => Some(found),
                     None => return Ok(None),
                 },
             }
         }
     };
-    // One more than asked says whether there are more.
+    // The first page goes back to the calling message, whatever it is asked for.
+    let limit = match (before, source) {
+        (None, Some(source)) if source < newest => asked.limit.max(1 + since(db, row, *source, *newest)?),
+        _ => asked.limit,
+    };
+    // One more than that says whether there are more.
     let mut found: Vec<Place> = if bot.history {
-        let newest = source.unwrap_or((row.created_at, Id::from_bytes([0xff; 16])));
-        back(db, row.channel, newest, before, asked.limit + 1)?
+        back(db, row, *newest, before, limit + 1)?
     } else {
         let mut called: Vec<Place> = source.iter().chain(replied_to).copied().collect();
         called.retain(|place| before.is_none_or(|before| *place < before));
@@ -388,7 +448,7 @@ fn page(
             reading.messages.insert(id, at);
         }
         let mut kept = 0;
-        for (at, id) in found.iter().take(asked.limit) {
+        for (at, id) in found.iter().take(limit) {
             if reading.messages.len() >= MOST_MESSAGES && !reading.messages.contains_key(id) {
                 break;
             }
@@ -401,7 +461,17 @@ fn page(
     });
 
     let key = store::actor_key(db, bot.installation.id)?;
+    let private = row.trigger == Trigger::Direct;
     let load = |ids: &[Id]| -> Result<Vec<Message>, Refusal> {
+        if private {
+            let mut written = Vec::with_capacity(ids.len());
+            for id in ids {
+                if let Some((message, _)) = conversations::message(db, *id)? {
+                    written.extend(shown_in_private(bot, &key, message));
+                }
+            }
+            return Ok(written);
+        }
         dto::load(db, state.messages(), ids, None)?
             .into_iter()
             .map(|message| Ok(shown(db, bot, &key, message)?))
@@ -420,16 +490,28 @@ fn page(
             Some((_, id)) => load(&[id])?.pop(),
             None => None,
         },
-        channel: name("Channels", row.channel)?,
+        channel: if private { None } else { Some(name("Channels", row.channel)?) },
         server: name("Servers", row.server)?,
     }))
 }
 
-/// The members' and integrations' messages of the channel from `newest` back,
-/// that one included, or from before `before`.
+/// How many messages there are after `source`, up to `newest`.
+fn since(db: &Connection, row: &Interaction, source: Place, newest: Place) -> rusqlite::Result<usize> {
+    let Ground { messages, within, .. } = ground(row);
+    db.prepare_cached(&format!(
+        "SELECT COUNT(*) FROM {messages} m WHERE {within}
+           AND (m.\"CreatedAt\", m.\"Id\") > (?2, ?3) AND (m.\"CreatedAt\", m.\"Id\") <= (?4, ?5)"
+    ))?
+    .query_row(params![row.channel, source.0, source.1, newest.0, newest.1], |row| {
+        row.get::<_, i64>(0).map(|count| usize::try_from(count).unwrap_or(0))
+    })
+}
+
+/// The people's and integrations' messages from `newest` back, that one
+/// included, or from before `before`.
 fn back(
     db: &Connection,
-    channel: Id,
+    row: &Interaction,
     newest: Place,
     before: Option<Place>,
     limit: usize,
@@ -438,14 +520,15 @@ fn back(
         Some(before) if before <= newest => (before, "<"),
         _ => (newest, "<="),
     };
+    let Ground { messages, within, .. } = ground(row);
     db.prepare_cached(&format!(
-        "SELECT \"CreatedAt\", \"Id\" FROM \"Messages\"
-         WHERE \"ChannelId\" = ?1 AND \"IsSystem\" = 0 AND \"CreatedAt\" <= ?2
-           AND (\"CreatedAt\" < ?2 OR \"Id\" {comparison} ?3)
-         ORDER BY \"CreatedAt\" DESC, \"Id\" DESC LIMIT ?4"
+        "SELECT m.\"CreatedAt\", m.\"Id\" FROM {messages} m
+         WHERE {within} AND m.\"CreatedAt\" <= ?2
+           AND (m.\"CreatedAt\" < ?2 OR m.\"Id\" {comparison} ?3)
+         ORDER BY m.\"CreatedAt\" DESC, m.\"Id\" DESC LIMIT ?4"
     ))?
     .query_map(
-        params![channel, from.0, from.1, i64::try_from(limit).unwrap_or(i64::MAX)],
+        params![row.channel, from.0, from.1, i64::try_from(limit).unwrap_or(i64::MAX)],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?
     .collect()
@@ -481,18 +564,28 @@ fn shown(db: &Connection, bot: &Exposed, key: &[u8], message: MessageDto) -> rus
         created_at: message.created_at,
         edited_at: message.edited_at,
         reply_to: message.reply_to.map(|target| target.id),
-        attachments: message
-            .attachments
-            .into_iter()
-            .map(|file| File {
-                id: file.id,
-                name: file.name,
-                content_type: file.content_type,
-                size: file.size,
-                width: file.width,
-                height: file.height,
-            })
-            .collect(),
+        attachments: message.attachments.into_iter().map(File::from).collect(),
+    })
+}
+
+/// A message of a private conversation as the bot is shown it: the member's, or
+/// its own.
+fn shown_in_private(bot: &Exposed, key: &[u8], message: DirectMessage) -> Option<Message> {
+    let author = Id::parse(&message.author.id)?;
+    let own = author == bot.installation.author;
+    Some(Message {
+        id: message.id,
+        author: Author {
+            id: actor_id(key, author),
+            kind: if own { "self" } else { "member" },
+            name: message.author.display_name,
+            handle: Some(if own { bot.app.slug.clone() } else { message.author.username }),
+        },
+        text: message.content,
+        created_at: message.created_at,
+        edited_at: None,
+        reply_to: None,
+        attachments: message.attachments.into_iter().map(File::from).collect(),
     })
 }
 
@@ -599,17 +692,20 @@ fn object(
             .bot_reads()
             .of(&open.row, now, |reading| messages.extend(reading.messages.keys()));
     }
+    let Ground { messages: table, attachments, of_message, within } = ground(&open.row);
     Ok(db
         .query_row(
-            "SELECT a.\"ObjectKey\", a.\"ContentType\", a.\"PreviewObjectKey\", a.\"PreviewContentType\",
-                    a.\"PosterObjectKey\", a.\"PosterContentType\"
-             FROM \"MessageAttachments\" l
-             JOIN \"Messages\" m ON m.\"Id\" = l.\"MessageId\"
-             JOIN \"ImageAttachments\" a ON a.\"Id\" = l.\"AttachmentId\"
-             WHERE l.\"AttachmentId\" = ?1 AND m.\"ChannelId\" = ?2 AND m.\"IsSystem\" = 0 AND a.\"IsEncrypted\" = 0
-               AND m.\"Id\" IN (SELECT value FROM json_each(?3))
-             LIMIT 1",
-            params![id, open.row.channel, json_ids(&messages)],
+            &format!(
+                "SELECT a.\"ObjectKey\", a.\"ContentType\", a.\"PreviewObjectKey\", a.\"PreviewContentType\",
+                        a.\"PosterObjectKey\", a.\"PosterContentType\"
+                 FROM {attachments} l
+                 JOIN {table} m ON m.\"Id\" = l.{of_message}
+                 JOIN \"ImageAttachments\" a ON a.\"Id\" = l.\"AttachmentId\"
+                 WHERE {within} AND l.\"AttachmentId\" = ?2 AND a.\"IsEncrypted\" = 0
+                   AND m.\"Id\" IN (SELECT value FROM json_each(?3))
+                 LIMIT 1"
+            ),
+            params![open.row.channel, id, json_ids(&messages)],
             |row| {
                 let still = |at: usize| -> rusqlite::Result<Option<Object>> {
                     let key: Option<String> = row.get(at)?;

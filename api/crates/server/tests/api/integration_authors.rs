@@ -344,7 +344,7 @@ async fn the_card_of_an_integration_is_for_the_members_of_its_server() {
         hook.json::<Value>(),
         json!({
             "id": w.webhook.id.to_string(), "kind": "webhook", "name": "Deploy notices", "slug": null,
-            "operator": null, "active": true, "mentions": false, "readsHistory": false
+            "operator": null, "active": true, "mentions": false, "readsHistory": false, "direct": false
         })
     );
     // And a bot's, with who runs it. Nothing names the installation yet in
@@ -356,7 +356,7 @@ async fn the_card_of_an_integration_is_for_the_members_of_its_server() {
         json!({
             "id": w.bot.id.to_string(), "kind": "bot", "name": "Dice", "slug": "dice",
             "operator": { "name": "Dice Club", "url": "https://dice.example" }, "active": false,
-            "mentions": false, "readsHistory": false
+            "mentions": false, "readsHistory": false, "direct": false
         })
     );
 

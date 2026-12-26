@@ -76,7 +76,7 @@ pub fn ground(
 }
 
 /// An installation that members can call in the channel, by a command or by a
-/// mention.
+/// mention, or that one of them can write to in private (`private`).
 pub struct Exposed {
     pub installation: Installation,
     pub app: App,
@@ -86,18 +86,19 @@ pub struct Exposed {
     pub commands: Vec<BotCommand>,
     /// Whether a mention or a reply calls it.
     pub mentions: bool,
-    /// Whether it may read the channel's recent messages while it answers.
+    /// Whether it may read the recent messages of the channel, or of the
+    /// conversation, while it answers.
     pub history: bool,
 }
 
 /// The revision an installation is pinned to and the current one, while the
-/// installation is active with `channels` to be called in and its application
-/// is enabled.
-fn active(
+/// installation is active and its application is enabled. `placed` is whether it
+/// has somewhere to be called.
+pub(super) fn active(
     db: &rusqlite::Connection,
     installation: &Installation,
     app: &App,
-    channels: usize,
+    placed: bool,
     grace: Duration,
     now: Timestamp,
 ) -> Result<Option<(BotManifest, BotManifest)>, ApiError> {
@@ -105,7 +106,7 @@ fn active(
         return Ok(None);
     }
     let limit = store::limit(db, installation, app, grace)?;
-    if installations::standing(installation, app, limit, channels, now) != "active" {
+    if installations::standing(installation, app, limit, placed, now) != "active" {
         return Ok(None);
     }
     let pinned = store::revision(db, app.id, &installation.version)?
@@ -129,8 +130,8 @@ pub fn conversation_rights(db: &rusqlite::Connection, author: Id) -> Result<(boo
     let Some(app) = store::find(db, installation.app)? else {
         return Ok((false, false));
     };
-    let channels = store::channels(db, installation.id)?.len();
-    let revisions = active(db, &installation, &app, channels, store::grace(db)?, Timestamp::now())?;
+    let placed = !store::channels(db, installation.id)?.is_empty();
+    let revisions = active(db, &installation, &app, placed, store::grace(db)?, Timestamp::now())?;
     Ok(revisions.map_or((false, false), |(pinned, current)| {
         let both = |permission: &str| pinned.may(permission) && current.may(permission);
         (both(MENTIONS), both(HISTORY))
@@ -147,11 +148,10 @@ pub fn exposed(db: &rusqlite::Connection, ground: &Ground, now: Timestamp) -> Re
         let Some(app) = store::find(db, installation.app)? else {
             continue;
         };
-        let channels = store::channels(db, installation.id)?;
-        if !channels.contains(&ground.place.id) {
+        if !store::channels(db, installation.id)?.contains(&ground.place.id) {
             continue;
         }
-        let Some((pinned, current)) = active(db, &installation, &app, channels.len(), grace, now)? else {
+        let Some((pinned, current)) = active(db, &installation, &app, true, grace, now)? else {
             continue;
         };
         let commands: Vec<BotCommand> = pinned

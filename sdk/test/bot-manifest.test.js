@@ -112,6 +112,7 @@ test("stellarr bot validate says what a bot does besides its commands", async ()
     [{ permissions: ["commands.respond", "messages.send"] }, "dice 1.0.0 · 1 command · posts messages of its own\n"],
     [{ permissions: ["messages.send"], commands: [] }, "dice 1.0.0 · posts messages of its own\n"],
     [{ permissions: ["mentions.respond"], commands: [] }, "dice 1.0.0 · answers mentions and replies\n"],
+    [{ permissions: ["direct.respond"], commands: [] }, "dice 1.0.0 · answers private messages\n"],
     [{ permissions: ["commands.respond", "history.read"] }, "dice 1.0.0 · 1 command · reads recent messages when it is called\n"],
   ]) {
     const result = await run(["bot", "validate", "stellarr.bot.json"], { "stellarr.bot.json": JSON.stringify({ ...base, ...patch }) });
@@ -121,7 +122,7 @@ test("stellarr bot validate says what a bot does besides its commands", async ()
 });
 
 test("a permission and its commands come together, and the fault names which is missing", () => {
-  const known = "commands.respond, messages.send, mentions.respond, history.read";
+  const known = "commands.respond, messages.send, mentions.respond, history.read, direct.respond";
   assert.deepEqual(check({ permissions: [] }), [`permissions: must list at least one of ${known}.`]);
   assert.deepEqual(check({ permissions: ["messages.send"] }), ["permissions: must contain commands.respond when there are commands."]);
   assert.deepEqual(check({ permissions: ["messages.send", "commands.respond"], commands: [] }), ["commands: between 1 and 32 commands, found 0."]);

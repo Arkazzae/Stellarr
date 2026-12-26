@@ -10,7 +10,8 @@
 //!
 //! A message that called a bot has no command and no arguments: both columns
 //! are empty, `SourceMessageId` is the message, and the request id is made of it
-//! ([`request_of_message`]), so that one message calls a bot once.
+//! ([`request_of_message`]), so that one message calls a bot once. When it was
+//! written in private, `ChannelId` is the conversation.
 //!
 //! How the invoker's slow-mode time is recorded, for the package that gives it
 //! back (section 4.6): the acceptance writes the invoker's post time for the
@@ -50,8 +51,8 @@ impl State {
 
 int_enum! {
     /// What the member did. Stored as the integers of
-    /// `bots/conversations.sql`.
-    pub enum Trigger { Command = 0, Mention = 1, Reply = 2 }
+    /// `bots/conversations.sql`; the last is a message in private.
+    pub enum Trigger { Command = 0, Mention = 1, Reply = 2, Direct = 3 }
 }
 
 impl Trigger {
@@ -62,6 +63,7 @@ impl Trigger {
             Trigger::Command => "command",
             Trigger::Mention => "mention",
             Trigger::Reply => "reply",
+            Trigger::Direct => "direct",
         }
     }
 
@@ -93,10 +95,11 @@ pub struct Interaction {
     pub server: Id,
     pub installation: Id,
     pub app: Id,
+    /// The channel, or for [`Trigger::Direct`] the conversation.
     pub channel: Id,
     pub invoker: Id,
     pub trigger: Trigger,
-    /// The message that called the bot, for a mention or a reply.
+    /// The message that called the bot; none for a command.
     pub source_message: Option<Id>,
     /// The bot, while its installation is there: this is read with the row, not
     /// stored on it.
@@ -200,7 +203,8 @@ pub fn pending_of_installation(db: &Connection, installation: Id) -> rusqlite::R
     collect(db, "WHERE \"InstallationId\" = ?1 AND \"State\" = 0", [installation])
 }
 
-/// The pending interactions of an installation in one channel.
+/// The pending interactions of an installation in one channel, or in one
+/// conversation.
 pub fn pending_in_channel(db: &Connection, installation: Id, channel: Id) -> rusqlite::Result<Vec<Interaction>> {
     collect(
         db,
@@ -212,6 +216,19 @@ pub fn pending_in_channel(db: &Connection, installation: Id, channel: Id) -> rus
 /// The pending interactions a message called for.
 pub fn pending_of_message(db: &Connection, message: Id) -> rusqlite::Result<Vec<Interaction>> {
     collect(db, "WHERE \"SourceMessageId\" = ?1 AND \"State\" = 0", [message])
+}
+
+/// The message that called the bot last in a conversation, as far as a row still
+/// says so.
+pub fn last_source(db: &Connection, installation: Id, conversation: Id) -> rusqlite::Result<Option<Id>> {
+    db.query_row(
+        "SELECT \"SourceMessageId\" FROM \"BotInteractions\"
+         WHERE \"InstallationId\" = ?1 AND \"ChannelId\" = ?2 ORDER BY \"CreatedAt\" DESC, rowid DESC LIMIT 1",
+        params![installation, conversation],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
 }
 
 /// Every pending interaction, whatever its window.

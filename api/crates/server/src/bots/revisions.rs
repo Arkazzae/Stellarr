@@ -103,7 +103,7 @@ async fn look(
         }
         if !told.is_empty() {
             let servers: Vec<Id> = told.iter().map(|place| place.server).collect();
-            events::commands_changed(state, &servers);
+            events::grants_changed(state, &servers);
             let mut apps = HashSet::new();
             for place in &told {
                 if apps.insert(place.app) {
