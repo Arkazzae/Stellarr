@@ -51,7 +51,11 @@ fn shape(p: profile::Profile) -> (u32, u32, u32) {
 pub(super) fn open(
     permit: Arc<Permit>,
     p: profile::Profile,
+    window: bool,
 ) -> ResultWire<(std::process::ChildStdout, u32, u32)> {
+    if window && permit.system {
+        return Err(ERROR);
+    }
     let gst = producer()?;
     let shape = shape(p);
     let (tx, rx) = mpsc::sync_channel(1);
@@ -65,7 +69,7 @@ pub(super) fn open(
                 .enable_all()
                 .build()
             {
-                rt.block_on(session(gst, &guard.0, shape, tx));
+                rt.block_on(session(gst, &guard.0, shape, tx, window));
             }
         })
         .map_err(|_| ERROR)?;
@@ -80,6 +84,7 @@ async fn session(
     permit: &Permit,
     shape: (u32, u32, u32),
     tx: SyncSender<std::process::ChildStdout>,
+    window: bool,
 ) {
     let mut stop = permit.stopped.subscribe();
     if permit.revoked() {
@@ -101,6 +106,8 @@ async fn session(
                 proxy.available_source_types().await? & (SourceType::Monitor | SourceType::Window);
             if permit.system {
                 types &= SourceType::Monitor;
+            } else if window {
+                types &= SourceType::Window;
             }
             if types.is_empty() {
                 return Ok::<_, ashpd::Error>(None);
@@ -122,7 +129,12 @@ async fn session(
             let [source] = result.streams() else {
                 return Ok::<_, ashpd::Error>(None);
             };
-            if permit.system && source.source_type() != Some(SourceType::Monitor) {
+            if window
+                && source
+                    .source_type()
+                    .is_some_and(|kind| kind != SourceType::Window)
+                || permit.system && source.source_type() != Some(SourceType::Monitor)
+            {
                 return Ok(None);
             }
             let fd = proxy.open_pipe_wire_remote(&session).await?;

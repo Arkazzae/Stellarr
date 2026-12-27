@@ -1296,7 +1296,7 @@ impl ChatScene {
         };
         s.rounded(b, 8, VEIL);
         icon(s, "speaker", b.x + 10, middle_row(b).y + 9, 15, ON_VEIL_DIM);
-        let level = v.level(owner);
+        let level = v.screen_level(owner);
         let (t, pointer) = (volume_track(b), self.stage_pointer());
         let at = State {
             hot: pointer.is_some_and(|(x, y)| t.contains(x, y)),
@@ -1331,7 +1331,7 @@ impl ChatScene {
     /// The watched screen's volume: its field and the share it is at.
     pub(crate) fn share_range(&self) -> Option<(Rect, f32)> {
         let v = self.voice.as_ref()?;
-        let level = v.level(&v.watching()?.user);
+        let level = v.screen_level(&v.watching()?.user);
         let field = volume_track(self.share_volume_rect()?);
         Some((field, f32::from(level) / 200.))
     }
@@ -1355,7 +1355,7 @@ impl ChatScene {
         let level = self
             .voice
             .as_ref()
-            .map_or(100, |v| i32::from(v.level(&owner)));
+            .map_or(100, |v| i32::from(v.screen_level(&owner)));
         let to = match event {
             Event::Down => {
                 let Some(((x, _), b)) = self
@@ -1396,7 +1396,7 @@ impl ChatScene {
             _ => return false,
         };
         if let Some(v) = self.voice.as_mut() {
-            v.set_level(&owner, to.clamp(0, 200) as u8);
+            v.set_screen_level(&owner, to.clamp(0, 200) as u8);
         }
         true
     }
@@ -2543,7 +2543,13 @@ mod tests {
         scene.media_action(Tile(screen));
         feed(&mut scene);
         assert!(scene.voice.as_ref().unwrap().listening());
-        let level = |scene: &ChatScene| scene.voice.as_ref().unwrap().level("Osoba 0");
+        scene.voice.as_mut().unwrap().set_level("Osoba 0", 65);
+        let level = |scene: &ChatScene| {
+            let v = scene.voice.as_ref().unwrap();
+            assert_eq!(v.level("Osoba 0"), 65);
+            v.screen_level("Osoba 0")
+        };
+        assert_eq!(level(&scene), 100);
         let b = scene
             .media_buttons()
             .into_iter()

@@ -284,7 +284,7 @@ impl Capture {
         let shared = Arc::new(Shared::default());
         let first = match input {
             #[cfg(target_os = "linux")]
-            Input::Portal => CHOICE,
+            Input::Portal { .. } => CHOICE,
             _ => FIRST,
         };
         let chosen = input.chosen();
@@ -468,7 +468,9 @@ enum Input {
     Screen(String),
     /// A screen or window chosen in the desktop portal.
     #[cfg(target_os = "linux")]
-    Portal,
+    Portal { window: bool },
+    #[cfg(target_os = "linux")]
+    XWindow(Screen),
     /// A screen or window the system hands over itself.
     #[cfg(target_os = "macos")]
     Shown(Screen),
@@ -504,7 +506,9 @@ impl Input {
     fn of(source: Source, routes: &devices::Routes) -> ResultWire<Self> {
         if source == Source::Screen && routes.screen.portal() {
             #[cfg(target_os = "linux")]
-            return Ok(Self::Portal);
+            return Ok(Self::Portal {
+                window: routes.screen == Screen::PortalWindow,
+            });
             #[cfg(not(target_os = "linux"))]
             return Err(ERROR);
         }
@@ -525,6 +529,10 @@ impl Input {
             }
             Source::Screen if cfg!(windows) => Ok(Self::Screen(routes.screen.gdi_input()?)),
             Source::Screen if cfg!(target_os = "linux") => {
+                #[cfg(target_os = "linux")]
+                if !screen::wayland() && matches!(routes.screen, Screen::Window { .. }) {
+                    return Ok(Self::XWindow(routes.screen.clone()));
+                }
                 if !routes.screen.desktop() || screen::wayland() {
                     return Err(ERROR);
                 }
@@ -822,8 +830,17 @@ impl Opener {
         }
         match input {
             #[cfg(target_os = "linux")]
-            Input::Portal => {
-                let (stdout, width, height) = portal::open(self.permit.clone(), p)?;
+            Input::XWindow(screen) => {
+                if self.permit.system || screen::wayland() {
+                    return Err(ERROR);
+                }
+                let mut cmd = command()?;
+                screen::x11::capture(screen, &mut cmd, p.fps)?;
+                self.produce(cmd, p)
+            }
+            #[cfg(target_os = "linux")]
+            Input::Portal { window } => {
+                let (stdout, width, height) = portal::open(self.permit.clone(), p, *window)?;
                 Ok(Frames::raw(stdout, width, height, p))
             }
             #[cfg(target_os = "macos")]
@@ -1012,7 +1029,7 @@ impl Job {
         let mut last_tick = 0;
         let cores = thread::available_parallelism().map_or(2, |n| n.get());
         #[cfg(target_os = "linux")]
-        let fixed = matches!(input, Input::Portal);
+        let fixed = matches!(input, Input::Portal { .. });
         #[cfg(not(target_os = "linux"))]
         let fixed = false;
         let mut frames = match self.open(&input) {

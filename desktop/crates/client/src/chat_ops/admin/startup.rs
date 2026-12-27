@@ -3,10 +3,29 @@ use super::ResultWire;
 const ERROR: &str = "Nie można odczytać lub zmienić autostartu. Sprawdź ustawienia systemu.";
 
 pub(super) async fn change(value: Option<bool>) -> ResultWire<bool> {
-    tokio::task::spawn_blocking(move || platform::change(value))
+    tokio::task::spawn_blocking(move || device(value))
         .await
         .map_err(|_| ERROR)?
-        .map_err(|_| ERROR)
+}
+
+/// Both the system tray and the Advanced pane use the same OS login item.
+/// Serialize their read/modify operations, including when signed out.
+pub fn device(value: Option<bool>) -> ResultWire<bool> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().map_err(|_| ERROR)?;
+    let on = platform::change(value).map_err(|_| ERROR)?;
+    LAST.store(1 + u8::from(on), std::sync::atomic::Ordering::Release);
+    Ok(on)
+}
+
+static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The latest successful read, without touching disk on the window thread.
+pub fn known() -> Option<bool> {
+    match LAST.load(std::sync::atomic::Ordering::Acquire) {
+        0 => None,
+        n => Some(n == 2),
+    }
 }
 
 /// The app itself as a login item, which the system's settings list by name.

@@ -1056,3 +1056,35 @@ fn faces_stand_on_the_browsers_device_pixels() {
         }
     }
 }
+
+#[test]
+fn installed_bots_follow_presence_and_open_their_card_without_human_actions() {
+    let mut scene =
+        ChatScene::connected(1280, 700, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
+    let bot = |online| stellarr_client::RosterBot {
+        author_id: "bot-id".into(),
+        slug: "music".into(),
+        name: "Music".into(),
+        online,
+    };
+    scene.roster_bots(vec![bot(false)]);
+    let human = demo_member("a".into(), "Music".into(), true);
+    scene.roster_members(&[human]);
+    assert_eq!(scene.shell.members.len(), 2);
+    assert!(!scene.roster_bot("a"));
+    assert!(!scene.reachable(&scene.shell.members[1]));
+    scene.roster_bots(vec![bot(true)]);
+    assert_eq!(scene.shell.members.len(), 2);
+    assert!(scene.reachable(&scene.shell.members[1]));
+    assert_eq!(
+        scene.menu_slots("bot-id", Origin::Row { more: false }),
+        vec![Slot::Item(MenuItem::Profile)]
+    );
+    scene.show_card(1);
+    assert!(
+        matches!(scene.take_action(), Some(Action::Chat(_,stellarr_client::chat_ops::Op::BotCard(id))) if id=="bot-id")
+    );
+    scene.roster_bots(vec![]);
+    assert_eq!(scene.shell.members.len(), 1);
+    assert!(scene.shell.card.is_none());
+}

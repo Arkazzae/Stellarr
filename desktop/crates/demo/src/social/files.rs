@@ -130,7 +130,7 @@ impl ChatScene {
     }
     /// Whether the open conversation's message takes a file now, also while
     /// the one before it is on its way.
-    pub(super) fn takes_files(&self) -> bool {
+    pub(crate) fn takes_files(&self) -> bool {
         let p = &self.social;
         self.dm_composing()
             && p.takes_words()
@@ -260,6 +260,24 @@ mod tests {
     }
     fn told(scene: &mut ChatScene, id: &str, how: Upload) {
         scene.social_result(View::Upload(id.into(), how));
+    }
+
+    #[test]
+    fn a_movie_held_over_a_conversation_has_a_drop_target_even_after_a_photo() {
+        let mut scene = dm_plain(1280, 800);
+        assert!(scene.drop_hover(true));
+        drop_in(&mut scene, "photo.png");
+        scene.event(Event::Blur, 0);
+        assert!(scene.drop_hover(true));
+        drop_in(&mut scene, "movie.mp4");
+        let jobs = scene.take_private_uploads();
+        assert_eq!(
+            asked(&jobs),
+            [
+                ("photo.png".into(), "maja", false),
+                ("movie.mp4".into(), "maja", false)
+            ]
+        );
     }
 
     #[test]

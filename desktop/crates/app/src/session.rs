@@ -94,6 +94,7 @@ fn reach(update: &Update) -> Option<Cause> {
         Update::Bootstrap { .. } => Cause::Input,
         Update::Chat(_, stellarr_client::chat_ops::ResultView::Theme(_)) => Cause::Input,
         Update::Snapshot { .. }
+        | Update::RosterBots(_)
         | Update::Unread(..)
         | Update::Typing(_)
         | Update::Sent(_)
@@ -2015,6 +2016,11 @@ impl Session {
                     let server = server.cloned().unwrap_or_default();
                     self.notices
                         .post(post, me, chat, (&server, index), &self.wake)
+                }
+            }
+            Update::RosterBots(bots) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.roster_bots(bots);
                 }
             }
             Update::Badge(badge) => {

@@ -50,11 +50,34 @@ pub(super) use menu::{Item as MenuItem, Menu, Origin, Slot};
 impl ChatScene {
     pub fn roster_members(&mut self, members: &[Member]) {
         members.clone_into(&mut self.shell.members);
+        self.append_bots();
+        self.roster_changed();
+    }
+    pub fn roster_bots(&mut self, bots: Vec<stellarr_client::RosterBot>) {
+        self.shell
+            .members
+            .retain(|m| !self.shell.bots.iter().any(|b| b.author_id == m.id));
+        self.shell.bots = bots;
+        self.append_bots();
+        self.roster_changed();
+    }
+    fn append_bots(&mut self) {
+        for b in &self.shell.bots {
+            self.shell.members.push(Member {
+                username: b.slug.clone(),
+                ..demo_member(b.author_id.clone(), b.name.clone(), b.online)
+            });
+        }
+    }
+    pub(crate) fn roster_bot(&self, id: &str) -> bool {
+        self.shell.bots.iter().any(|b| b.author_id == id)
+    }
+    fn roster_changed(&mut self) {
         if self
             .shell
             .card
             .as_ref()
-            .is_some_and(|card| !members.iter().any(|m| m.id == card.id))
+            .is_some_and(|card| !self.shell.members.iter().any(|m| m.id == card.id))
         {
             self.clear_profile_input();
         }
@@ -379,7 +402,13 @@ impl ChatScene {
         // In a call the ring speaks in place of the dot.
         let speaking = seated && self.speaking(&m.id);
         self.speaking_ring(s, "people", face, &m.id, speaking);
-        self.bare_face(s, face, &m.id, seated || online(m));
+        let bot = self.roster_bot(&m.id);
+        if bot {
+            s.rounded(face, 16, self.appearance.tones.accent_quiet);
+            icon(s, "bot", face.x + 6, face.y + 6, 20, INK);
+        } else {
+            self.bare_face(s, face, &m.id, seated || online(m));
+        }
         if !seated {
             let (x, y, size) = (face.x, face.y, face.width);
             let tones = &self.appearance.tones;
@@ -398,6 +427,29 @@ impl ChatScene {
         let right = end - if self.shell.coarse { 40 } else { 0 };
         let name = Face::new(14, 500);
         let y = LineBox::centred_in(14, 14 * 130, row.y, row.height);
+        let right = if bot {
+            let tag = web!("integration.tag.bot");
+            let tag_font = Face::new(11, 600);
+            let wide = tag_font.width(tag) + 10;
+            let x = (row.x + 60 + name.width(&m.display_name) as i32).min(right - wide as i32 - 24);
+            s.rounded(
+                Rect::new(x, row.y + 13, wide, 18),
+                5,
+                self.appearance.tones.accent_quiet,
+            );
+            label_face(
+                s,
+                x + 5,
+                LineBox::centred_in(11, 1400, row.y, row.height),
+                right,
+                tag,
+                tag_font,
+                INK,
+            );
+            x - 5
+        } else {
+            right
+        };
         label_face(s, row.x + 52, y, right, &m.display_name, name, INK);
         let inner = Rect::new(row.x + 8, row.y, row.width - 16, row.height);
         self.rail_focus_in(s, main, inner, 10);
@@ -435,6 +487,13 @@ impl ChatScene {
             Some(_) => web!("roster.silent"),
             None => state(m),
         };
+        if self.roster_bot(&m.id) {
+            return Some(format!(
+                "{}, {}, {state}",
+                m.display_name,
+                web!("integration.tag.bot")
+            ));
+        }
         Some(format!("{}, {state}", m.display_name))
     }
     pub(super) fn speaking(&self, id: &str) -> bool {

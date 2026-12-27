@@ -83,6 +83,9 @@ pub struct Member {
     pub user_id: String,
     pub display_name: String,
     pub muted: bool,
+    /// A bot seat identified by the server, carrying program audio.
+    #[serde(default)]
+    pub bot: bool,
     /// They share a screen, by their own state; the rail marks them live.
     #[serde(default)]
     pub sharing: bool,
@@ -826,6 +829,12 @@ impl Controller {
     }
     pub fn level(&self, user: &str) -> u8 {
         self.people.get(user).volume
+    }
+    pub fn screen_level(&self, user: &str) -> u8 {
+        self.people.get(user).screen_volume
+    }
+    pub fn set_screen_level(&mut self, user: &str, level: u8) -> bool {
+        self.set_person(user, |p| p.screen_volume = level.min(200) / 5 * 5)
     }
     /// Whether a noise gate mutes someone's voice between words for you.
     pub fn gated(&self, user: &str) -> bool {

@@ -267,7 +267,11 @@ fn send_waits_for_the_files_and_takes_only_its_own() {
     );
     // While the server thinks, more words and another file arrive.
     scene.event(Event::Text(" again".into()), 0);
-    let later = drop_files(&mut scene, &["b.png"]);
+    scene.event(Event::Blur, 0);
+    assert!(scene.drop_hover(true));
+    let later = drop_files(&mut scene, &["film.MOV"]);
+    assert_eq!(later.len(), 1);
+    assert!(!scene.chips.hover);
     scene.finish_send(0, None);
     assert_eq!(scene.room().draft.body, "again");
     let left: Vec<_> = scene.chips.list(0).iter().map(|c| c.id).collect();

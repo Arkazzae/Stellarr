@@ -1113,15 +1113,16 @@ pub(super) async fn run(
                         continue;
                     }
                     let packet = arrived(&data, packet.to_vec());
+                    let stream = &peer.tracks[&*data.mid].1;
+                    let mut person = current.people.get(user).copied().unwrap_or_default();
+                    if !link.directory.voice(user, stream) {
+                        person.volume = person.screen_volume;
+                    }
                     peer.mixer.push(
                         &data.mid,
                         packet,
-                        current.people.get(user).copied().unwrap_or_default(),
-                        peer.watching.as_ref().is_some_and(|t| {
-                            t.source == Source::Screen
-                                && &t.user == user
-                                && t.stream == peer.tracks[&*data.mid].1
-                        }),
+                        person,
+                        link.directory.stereo(user, stream, peer.watching.as_ref()),
                     );
                 }
                 RtcOutput::Event(RtcEvent::MediaData(data))

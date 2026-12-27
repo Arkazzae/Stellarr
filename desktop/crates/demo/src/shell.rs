@@ -295,6 +295,7 @@ pub(super) struct Shell {
     pub channels: Vec<(String, String)>,
     pub me_id: String,
     pub members: Vec<stellarr_client::Member>,
+    pub bots: Vec<stellarr_client::RosterBot>,
     pub card: Option<roster::Card>,
     /// The panel over the account row, and the status written in it.
     pub account: account::AccountPanel,

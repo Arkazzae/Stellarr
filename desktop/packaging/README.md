@@ -48,10 +48,10 @@ If FUSE is unavailable, run `./Stellarr-x86_64.AppImage --appimage-extract-and-r
 The deb and the rpm install Stellarr Desktop for every user of the computer, with a menu entry and the `stellarr-desktop` command. CI installs, starts and removes them on Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora 44 and 45, and openSUSE Tumbleweed and Leap 16.0. Check the file against `SHA256SUMS` as above, then install it with the package manager, which brings the libraries it needs:
 
 ```sh
-sudo apt install ./stellarr-desktop_0.2.0_amd64.deb        # Debian, Ubuntu
+sudo apt install ./stellarr-desktop_0.2.1_amd64.deb        # Debian, Ubuntu
 sudo rpm --import stellarr-packages.asc                     # Fedora, openSUSE, once
-sudo dnf install ./stellarr-desktop-0.2.0-1.x86_64.rpm      # Fedora
-sudo zypper install ./stellarr-desktop-0.2.0-1.x86_64.rpm   # openSUSE
+sudo dnf install ./stellarr-desktop-0.2.1-1.x86_64.rpm      # Fedora
+sudo zypper install ./stellarr-desktop-0.2.1-1.x86_64.rpm   # openSUSE
 ```
 
 A release without `stellarr-packages.asc` has an unsigned rpm. Once its digest matches, install it with `sudo dnf install --nogpgcheck ./…` or `sudo zypper install --allow-unsigned-rpm ./…`.
@@ -66,7 +66,7 @@ The Arch package installs the same files in the same places as the deb and the r
 
 ```sh
 sudo pacman -Syu
-sudo pacman -U ./stellarr-desktop-0.2.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./stellarr-desktop-0.2.1-1-x86_64.pkg.tar.zst
 ```
 
 It is in no repository, so `pacman -Syu` brings no new version of the app. The app does that itself, as with the deb and the rpm, and needs the package `polkit` for it, which nearly every desktop has. Four things are different with pacman:

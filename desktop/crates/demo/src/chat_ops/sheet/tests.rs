@@ -293,7 +293,7 @@ fn navigation_offers_only_usable_panes_in_web_order() {
     assert_eq!(
         s.offered(),
         [
-            Overview, Channels, Emoji, Sounds, Members, Roles, Invites, Bans, Audit
+            Overview, Channels, Emoji, Sounds, Members, Roles, Invites, Bans, Audit, Bots
         ]
     );
     assert!(s.sheet_frame().rect(&Hit::Delete).is_none());

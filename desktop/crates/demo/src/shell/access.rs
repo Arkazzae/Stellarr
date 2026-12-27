@@ -190,6 +190,7 @@ fn rows_say_the_marks_drawn_on_them() {
         display_name: id.into(),
         camera,
         sharing: !camera,
+        bot: false,
         muted,
     };
     let mut c = ChatScene::new(1280, 800, 4);

@@ -480,8 +480,8 @@ impl ChatScene {
             .and_then(|c| c.owner())
             .is_some_and(|m| !self.shell.me_id.is_empty() && m.user.id == self.shell.me_id)
     }
-    /// Whether the viewer can use anything on a server pane. Integrations are
-    /// the owner's, as on the web.
+    /// Whether the viewer can use anything on a server pane. Webhooks stay
+    /// owner-only. Administrators may manage bots.
     fn server_pane(&self, pane: Pane) -> bool {
         use Pane::*;
         match pane {
@@ -493,7 +493,11 @@ impl ChatScene {
             Roles => self.can("manageRoles"),
             Bans => self.can("manageBans"),
             Audit => self.can("viewAuditLog"),
-            Webhooks | Bots => self.can("manageServer") && self.owner(),
+            Webhooks => self.can("manageServer") && self.owner(),
+            Bots => {
+                self.can("manageServer")
+                    && (self.suggestions.allowed("administrator") || self.owner())
+            }
             Room | Alerts | Access => false,
         }
     }

@@ -378,6 +378,9 @@ impl ChatScene {
         let Some(m) = self.shell.members.get(i) else {
             return;
         };
+        if self.roster_bot(&m.id) {
+            return self.open_bot(m.id.clone(), m.display_name.clone(), anchor.into());
+        }
         self.open_card(m.id.clone(), m.banner_url.clone(), None, anchor.into());
     }
     /// The card for someone the friends lists know; a member gets the

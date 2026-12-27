@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+pub(super) mod x11;
+
 pub(super) fn wayland() -> bool {
     env::var_os("WAYLAND_DISPLAY").is_some()
         || env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
@@ -9,6 +12,8 @@ pub(super) fn wayland() -> bool {
 pub(in crate::voice) enum Screen {
     Desktop,
     Portal,
+    #[cfg(target_os = "linux")]
+    PortalWindow,
     /// One of the Mac's displays, by the name the system gives it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Display {
@@ -20,7 +25,6 @@ pub(in crate::voice) enum Screen {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Kept,
     /// On macOS `hwnd` is the window's number.
-    #[cfg(any(windows, target_os = "macos", test))]
     Window {
         hwnd: usize,
         pid: u32,
@@ -49,6 +53,10 @@ impl Screen {
         self == &Self::Desktop
     }
     pub(super) fn portal(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self == &Self::PortalWindow {
+            return true;
+        }
         self == &Self::Portal
     }
     pub(super) fn valid(&self) -> bool {
@@ -61,7 +69,6 @@ impl Screen {
     pub(super) fn gdi_input(&self) -> ResultWire<String> {
         match self {
             Self::Desktop => Ok("desktop".into()),
-            #[cfg(any(windows, target_os = "macos", test))]
             Self::Window { hwnd, .. } if *hwnd != 0 && self.valid() => Ok(format!("hwnd={hwnd}")),
             _ => Err(ERROR),
         }
@@ -69,9 +76,10 @@ impl Screen {
     fn kind(&self) -> &'static str {
         match self {
             Self::Desktop => crate::tr!("Cały pulpit", "Entire desktop", "Gesamter Desktop"),
+            #[cfg(target_os = "linux")]
+            Self::PortalWindow => crate::tr!("Okno", "Window", "Fenster"),
             Self::Portal => crate::tr!("Wybór systemowy", "System picker", "Systemauswahl"),
             Self::Display { .. } | Self::Kept => crate::tr!("Ekran", "Screen", "Bildschirm"),
-            #[cfg(any(windows, target_os = "macos", test))]
             Self::Window { .. } => crate::tr!("Okno", "Window", "Fenster"),
         }
     }
@@ -95,8 +103,13 @@ impl Controller {
             }
             #[cfg(not(target_os = "macos"))]
             self.screens.push(Screen::default());
-            if cfg!(target_os = "linux") && self.screens[0].desktop() {
-                self.screens.push(Screen::Portal);
+            #[cfg(target_os = "linux")]
+            {
+                if self.screens[0].desktop() {
+                    x11::enumerate(&mut self.screens);
+                    self.screens.push(Screen::Portal);
+                }
+                self.screens.push(Screen::PortalWindow);
             }
             #[cfg(windows)]
             windows::enumerate(&mut self.screens);
@@ -126,7 +139,7 @@ impl Controller {
         !self.sharing()
             && !self.screens.is_empty()
             && (self.routes.screen.desktop()
-                || self.routes.screen.portal()
+                || self.routes.screen == Screen::Portal
                 || matches!(self.routes.screen, Screen::Display { .. }))
             && (self.tx.is_closed()
                 || cfg!(any(windows, target_os = "macos"))
@@ -169,6 +182,8 @@ impl Controller {
                 "Share entire desktop?",
                 "Ganzen Desktop teilen?"
             ),
+            #[cfg(target_os = "linux")]
+            Screen::PortalWindow => crate::tr!("Wybierz okno", "Choose a window", "Fenster wählen"),
             Screen::Portal if self.share_audio => {
                 crate::tr!("Wybierz ekran", "Choose screen", "Bildschirm wählen")
             }
@@ -185,7 +200,6 @@ impl Controller {
                 "Allow screen recording",
                 "Bildschirmaufnahme erlauben"
             ),
-            #[cfg(any(windows, target_os = "macos", test))]
             Screen::Window { .. } => {
                 crate::tr!("Udostępnić okno?", "Share window?", "Fenster teilen?")
             }
@@ -196,6 +210,13 @@ impl Controller {
             Screen::Desktop => {
                 crate::tr!("Wszystkie ekrany", "All screens", "Alle Bildschirme").into()
             }
+            #[cfg(target_os = "linux")]
+            Screen::PortalWindow => crate::tr!(
+                "Tylko okno · wybór systemowy",
+                "Window only · system picker",
+                "Nur Fenster · Systemauswahl"
+            )
+            .into(),
             Screen::Portal => crate::tr!(
                 "Wybór w oknie systemu",
                 "Choose in system dialog",
@@ -210,9 +231,7 @@ impl Controller {
             )
             .into(),
             // The Mac's names say the app too.
-            #[cfg(any(windows, target_os = "macos", test))]
             Screen::Window { title, .. } if cfg!(target_os = "macos") => title.clone(),
-            #[cfg(any(windows, target_os = "macos", test))]
             Screen::Window { hwnd, title, .. } => format!("#{hwnd:x} · {title}"),
         }
     }

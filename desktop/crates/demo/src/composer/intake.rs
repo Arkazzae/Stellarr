@@ -3,7 +3,6 @@
 //! that takes files. With a thread open, its field takes them, as the web's
 //! composer moves into the thread.
 use super::*;
-use crate::dialog::VIEW_IN;
 use stellarr_client::chat_ops::uploads::Source;
 use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
 
@@ -111,7 +110,14 @@ impl ChatScene {
     /// Whether a file dropped now joins the open field's chips: the field
     /// is there, and no dialog lies over it.
     pub(crate) fn chips_take_drop(&self) -> bool {
-        self.chip_place().is_some() && !self.tools.is_open()
+        !self.appearance.open
+            && !self.tools.is_open()
+            && !self.in_popout()
+            && if self.social.open {
+                self.takes_files()
+            } else {
+                self.chip_place().is_some()
+            }
     }
     /// A picture pasted into a field joins its files as `image.png`, the
     /// name a browser gives a pasted picture: `rgba` holds `width` ×
@@ -161,20 +167,35 @@ impl ChatScene {
             return;
         }
         let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
-        let pose = s.play("drop overlay", (), &VIEW_IN);
-        s.group(pose, window, |s| {
-            s.fill(window, VEIL);
-            self.paint_drop_card(s);
-        });
+        // File drags may deliver just one hover while the file manager
+        // owns focus. The first frame must already show a usable target.
+        s.fill(window, VEIL);
+        self.paint_drop_card(s);
     }
     fn paint_drop_card(&self, s: &mut Surface) {
         let g = &self.geometry;
-        let title = tr_fmt!(
-            "Upuść, aby dodać do #{}",
-            "Drop to add to #{}",
-            "Hier ablegen, um die Dateien zu #{} hinzuzufügen",
-            self.channel(self.active)
-        );
+        let title = if self.social.open {
+            tr!(
+                "Upuść pliki w rozmowie",
+                "Drop files in this conversation",
+                "Dateien in dieser Unterhaltung ablegen"
+            )
+            .to_owned()
+        } else if self.panel.reading() {
+            tr!(
+                "Upuść pliki w wątku",
+                "Drop files in this thread",
+                "Dateien in diesem Thread ablegen"
+            )
+            .to_owned()
+        } else {
+            tr_fmt!(
+                "Upuść, aby dodać do #{}",
+                "Drop to add to #{}",
+                "Hier ablegen, um die Dateien zu #{} hinzuzufügen",
+                self.channel(self.active)
+            )
+        };
         let limits = web!("drop.limits");
         // `.drop-card`: 40 px above and below, 64 px at the sides, inside
         // its edge. The lines are 25.6 and 20.8 px.

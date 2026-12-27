@@ -342,6 +342,7 @@ mod tests {
             // Neither a suppressor nor a gate is for a shared sound.
             let person = crate::voice::people::Preference {
                 volume,
+                screen_volume: 100,
                 gated: true,
                 suppressed: true,
             };

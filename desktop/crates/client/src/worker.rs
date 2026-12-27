@@ -1101,6 +1101,8 @@ impl Chat<'_> {
         let mut notify_at = None;
         // When the bots of the channel are read again.
         let mut bots_at = None;
+        let mut roster_due = true;
+        let mut roster = None;
         let mut reads = VecDeque::<crate::live::Read>::new();
         let mut reading = None;
         let mut receipts = VecDeque::<String>::new();
@@ -1157,6 +1159,15 @@ impl Chat<'_> {
                 snapshot = Some(Beside::ask(async move {
                     tokio::time::sleep(Duration::from_millis(180)).await;
                     social::state(&api).await
+                }));
+            }
+            if roster_due && roster.is_none() && !self.offline {
+                roster_due = false;
+                let api = self.api.clone();
+                roster = Some(Beside::ask(async move {
+                    let url = format!("{}/api/bots/roster", api.origin);
+                    crate::http::read::<Vec<crate::RosterBot>>(api.session(api.client.get(url)))
+                        .await
                 }));
             }
             if badge_due && badge.is_none() {
@@ -1223,6 +1234,7 @@ impl Chat<'_> {
                     && !matches!(replay, Some(Update::Retrying)) => {
                     bots_at = None;
                     changes.commands = true;
+                    roster_due = true;
                     notify_at.get_or_insert_with(Instant::now);
                     continue;
                 }
@@ -1297,6 +1309,7 @@ impl Chat<'_> {
                                 self.wallpaper.send_replace(crate::images::wallpaper::Refresh::Account);
                                 self.back.send_replace(());
                                 changes = crate::live::Changes::all();
+                                roster_due = true;
                                 notify_at = Some(Instant::now());
                             }
                             if !counted {
@@ -1320,6 +1333,8 @@ impl Chat<'_> {
                             reading = None;
                             notify_at = None;
                             bots_at = None;
+                            roster = None;
+                            roster_due = true;
                             snapshot = None;
                             social_dirty = false;
                             badge = None;
@@ -1524,6 +1539,15 @@ impl Chat<'_> {
                         // The local mark stays, as on the web. The next
                         // receipt or bootstrap reconciles it.
                         Err(_)=>{}
+                    }
+                    continue;
+                }
+                result=async {roster.as_mut().unwrap().await}, if roster.is_some()=>{
+                    roster=None;
+                    // Older servers have no roster route. Nothing here should
+                    // prevent use of the room or replace a human member.
+                    if !roster_due && let Ok(bots) = result {
+                        self.out.emit(Event::RosterBots(bots)).await;
                     }
                     continue;
                 }
