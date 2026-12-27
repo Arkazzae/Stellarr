@@ -55,6 +55,22 @@ afterEach(() => {
 });
 
 describe("RosterContainer", () => {
+  it("keeps installed bots outside human menus and opens the bot card", async () => {
+    const user = userEvent.setup();
+    const roster = vi.fn(async () => [
+      { authorId: "music", slug: "music", name: "Music", online: true },
+      { authorId: "dice", slug: "dice", name: "Dice", online: false },
+    ]);
+    setStubs({ ports: { botCommands: { ...stubs.ports.botCommands, roster } } });
+    renderRoster();
+    const row = await within(groupOf("W sieci")).findByText("Music");
+    expect(within(groupOf("Poza siecią")).getByText("Dice")).toBeInTheDocument();
+    await user.pointer({ keys: "[MouseRight]", target: row });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await user.click(row);
+    expect(stubs.profile.toggle).toHaveBeenCalledWith("music", expect.anything(), { kind: "bot", name: "Music" });
+  });
+
   it("groups people by presence alone", () => {
     renderRoster();
 

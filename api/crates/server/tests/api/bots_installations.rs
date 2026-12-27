@@ -1,7 +1,7 @@
 //! What a server owner does with bots, `/api/admin/bots`: browse what the
 //! instance offers, install a bot for some text channels, change the channels,
 //! accept a revision or an operator the owner was shown, and uninstall. Only
-//! the current owner does any of it. The instance owner's side, the catalog in
+//! an owner or administrator does any of it. The instance owner's side, the catalog in
 //! Cockpit, is `bots_cockpit.rs`; the gateway does not exist yet, so a bot is
 //! marked paired by writing `PairedAt` through the test's own connection, and
 //! an approval is aged the same way to pass a limit.
@@ -653,7 +653,32 @@ async fn admit_install_accept_a_revision_and_uninstall_then_read_the_audits_the_
 // Who may do what
 
 #[tokio::test]
-async fn a_non_owner_even_one_holding_manage_server_is_refused_on_every_route() {
+async fn administrators_can_manage_bots_but_members_only_see_the_installed_identities() {
+    let s = Scene::new().await;
+    let app = s.ready(&dice("1.0.0", |_| {})).await;
+    s.server.database().execute(
+        "UPDATE \"ServerRoles\" SET \"Permissions\" = ?1 WHERE \"ServerId\" = ?2 AND \"Name\" = 'Manager'",
+        params![1 << 8, s.orbit.to_uppercase()],
+    ).unwrap();
+    assert_eq!(s.list_as(&s.ben, &s.orbit).await.status, 200);
+    assert_eq!(s.install_as(&s.ben, &s.orbit, &app, &[&s.general]).await.status, 200);
+    let list = call(&s.ada.client, Method::GET, "/api/bots/roster", &s.orbit, None).await;
+    assert_eq!(list.status, 200);
+    let list = list.json::<Value>();
+    let author = list[0]["authorId"].as_str().unwrap();
+    assert_eq!(list, json!([{"authorId":author,"name":"Dice","slug":"dice","online":false}]));
+    assert_eq!(call(&s.nils.client, Method::GET, "/api/bots/roster", &s.orbit, None).await.status, 403);
+    assert_eq!(call(&s.maya.client, Method::GET, "/api/bots/roster", &s.crew, None).await.json::<Value>(), json!([]));
+    assert_eq!(s.channels_as(&s.ben, &s.orbit, &app, &[&s.lounge]).await.status, 200);
+    assert_eq!(s.entry(&app).await["installation"]["channelIds"], json!([s.lounge]));
+    assert_eq!(s.approve(&app, &consent("1.1.0")).await.status, 200);
+    assert_eq!(s.accept_as(&s.ben, &s.orbit, &app, json!({"version":"1.1.0"})).await.status, 200);
+    assert_eq!(s.uninstall_as(&s.ben, &s.orbit, &app).await.status, 204);
+    assert_eq!(call(&s.ada.client, Method::GET, "/api/bots/roster", &s.orbit, None).await.json::<Value>(), json!([]));
+}
+
+#[tokio::test]
+async fn ordinary_members_even_those_holding_manage_server_are_refused_on_every_route() {
     let s = Scene::new().await;
     let app = s.ready(&dice("1.0.0", |_| {})).await;
     let other = s.ready(&dice("1.0.0", |v| v["id"] = "coin".into())).await;

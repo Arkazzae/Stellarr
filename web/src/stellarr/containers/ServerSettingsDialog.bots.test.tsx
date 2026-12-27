@@ -12,6 +12,7 @@ import type { ServerAdmin } from "./useServerAdmin";
 
 const harness = vi.hoisted(() => ({
   viewer: "u-owner",
+  permissions: [] as string[],
   supported: { server: true, bots: true } as Record<string, boolean>,
   port: null as unknown as BotsPort,
   props: null as unknown as Record<string, unknown>,
@@ -38,6 +39,7 @@ vi.mock("@/state/hooks", async (importOriginal) => ({
     voiceSettings: { subscribe: () => () => {}, getSnapshot: () => harness.playback },
   }),
   useDirectory: () => ({
+    permissions: harness.permissions,
     channels: [
       { id: "c-games", name: "games", kind: "text" },
       { id: "c-lobby", name: "lobby", kind: "voice" },
@@ -98,6 +100,7 @@ const needsStep = () => new ApiError("forbidden", "fresh", 403, { code: "fresh-m
 
 beforeEach(() => {
   harness.viewer = "u-owner";
+  harness.permissions = [];
   harness.supported = { server: true, bots: true };
   harness.port = fakeBotsPort();
   vi.restoreAllMocks();
@@ -108,14 +111,22 @@ describe("the bots pane in the server settings dialog", () => {
     expect(open()).toBeDefined();
   });
 
-  it("is not given to a member who is not the owner, whatever they may manage", () => {
+  it("is given to an administrator", () => {
+    harness.viewer = "u-member";
+    harness.permissions = ["administrator"];
+    expect(open()).toBeDefined();
+  });
+
+  it("requires more than manageServer", () => {
+    harness.permissions = ["manageServer"];
     harness.viewer = "u-member";
 
     expect(open()).toBeUndefined();
   });
 
   it("is not given where the server does not support managing bots", () => {
-    harness.supported = { server: true, bots: false };
+    harness.permissions = [];
+  harness.supported = { server: true, bots: false };
 
     expect(open()).toBeUndefined();
   });

@@ -15,6 +15,7 @@ import {
   type BotCommand,
   type BotCommandOption,
   type BotIdentity,
+  type RosterBot,
   type BotInvocation,
   type BotRefusal,
   type BotWaitCause,
@@ -260,6 +261,7 @@ async function call<T>(
 }
 
 export interface BotCommandApiClient {
+  botRoster?(signal?: AbortSignal): Promise<RosterBot[]>;
   listBotCommands(channelId: string, signal?: AbortSignal): Promise<ChannelCommands>;
   invokeBotCommand(channelId: string, invocation: BotInvocation): Promise<AcceptedInteraction>;
   readInteraction(interactionId: string): Promise<InteractionResult>;
@@ -267,6 +269,11 @@ export interface BotCommandApiClient {
 
 export function botCommandCalls(): BotCommandApiClient {
   return {
+    botRoster: (signal) => call("/api/bots/roster", { method: "GET", headers: ACCEPT_JSON },
+      (value, path) => readable(expectArray(value, path), (item, at) => ({
+        ...parseBot(item, at),
+        online: expectBoolean(expectRecord(item, at), "online", at),
+      }), path), signal),
     listBotCommands: (channelId, signal) =>
       call(route`/api/channels/${channelId}/commands`, { method: "GET", headers: ACCEPT_JSON }, parseChannelCommands, signal),
     invokeBotCommand: (channelId, invocation) =>

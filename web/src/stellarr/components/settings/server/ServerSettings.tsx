@@ -88,7 +88,7 @@ export interface ServerSettingsProps {
   bans: BansPaneProps;
   /** The webhooks pane; given to the owner only, and without it the pane is not offered. */
   webhooks?: WebhooksPaneProps;
-  /** The bots pane; given to the owner only, and without it the pane is not offered. */
+  /** Owners and administrators can manage bots here. */
   bots?: BotsPaneProps;
   /**
    * Deletes the server; given to the owner only. It sits alone at the bottom
