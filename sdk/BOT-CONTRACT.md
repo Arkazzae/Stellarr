@@ -9,7 +9,7 @@
 | Participant | Responsibility |
 | --- | --- |
 | Instance owner | Admits the bot to *Cockpit → Bots*, records its operator, reviews its commands and requested access, and can disable it across the instance. |
-| Server owner | Browses admitted bots under *Server settings → Integrations → Bots*, reviews what leaves the server and what the bot may post, selects text channels for each, installs the bot and can remove it. |
+| Server owner or administrator | Browses admitted bots under *Server settings → Integrations → Bots*, reviews what leaves the server and what the bot may post, selects text channels for each, installs the bot and can remove it. |
 | Server member | Invokes a command in an eligible channel, or calls a bot that allows it by naming it or replying to it (*Proposed*), and sees the bot's attributed reply there. |
 | Bot operator | Hosts the process, its dependencies, secrets and any application state. This can be the author or a self-hosting instance owner. |
 | Stellarr instance | Owns the catalog, installation records, channel permissions, command dispatch, message history and audit trail. |
@@ -67,10 +67,12 @@ The author supplies a UTF-8 JSON manifest named `stellarr.bot.json`. The instanc
 
 ## 3. Approval, updates and revocation
 
+Server 0.8.2 adds `GET /api/bots/roster`. Signed-in members of the selected server see an array of installed bots, each with `authorId`, `name`, `slug` and worker presence (`online`). The roster includes offline bots. It contains no grants or channel identifiers. Refresh it on `ChannelCommandsChanged`. The channel commands endpoint still decides which bots a member can call. The instance owner retains control of the catalog and credentials.
+
 | Action | Effect |
 | --- | --- |
 | Admit and pair | The instance owner reviews the manifest, records the operator and generates a credential for this application on this instance. The first authenticated worker connection completes pairing. The enabled entry then appears in the catalog and remains visible with an offline status during subsequent disconnects. |
-| Install or edit | Only the current server owner can grant access and select channels. Repeating the same install returns the existing installation. Changing channels is an explicit edit, of either selection or both. Newly created channels are excluded until selected. |
+| Install or edit | From server 0.8.2 the owner and members with the server-wide Administrator permission can grant access and select channels. The manageServer permission alone is insufficient. Repeating the same install returns the existing installation. Changing channels is an explicit edit, of either selection or both. Newly created channels are excluded until selected. |
 | Approve an update | Cockpit presents the differences. A change confined to display names, descriptions, the author's details or the version applies to every installation at once. A removed command stops being callable at once and needs no consent, and an update that does nothing else moves every installation to the new revision. Any other change to the manifest (permissions, an added command, an added or removed option, a changed type or requiredness) leaves each installation on the revision its server owner accepted: it keeps working with that revision's commands, each in that revision's shape, until the owner accepts the new revision or removes the installation, or until the limit under *Pinned revisions* runs out. A change of the recorded operator is not pinned and suspends instead (*A changed operator*). |
 | Remove a channel or uninstall | Invalidate pending interactions in the affected scope. Nothing more is posted there from that commit on. Uninstall also retires the installation's author row. Reinstall creates a new installation ID and a new author row. Historical replies keep their author and bot label. |
 | Disable or remove in Cockpit | Disable hides the entry from new installs, closes its connection with 4403 and invalidates all pending interactions while preserving grants. A worker that connects while the entry is disabled is closed with 4403 again and keeps trying once a minute (section 5), so re-enabling needs nothing from the operator. Re-enable permits fresh commands under still-valid grants. Removal revokes the credential, closes the connection with 4401 and retires all installations. |

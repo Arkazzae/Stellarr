@@ -1198,6 +1198,7 @@ fn gate_and_suppression_are_per_person_and_reach_the_call() {
                 "Emil".into(),
                 people::Preference {
                     volume: 150,
+                    screen_volume: 100,
                     gated: false,
                     suppressed: true
                 }

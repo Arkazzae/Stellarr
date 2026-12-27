@@ -223,6 +223,9 @@ impl ChatScene {
     /// Rules left at an edge or doubled are dropped.
     pub(crate) fn menu_entries(&self, id: &str, origin: Origin) -> Vec<Option<Item>> {
         use Item::*;
+        if self.roster_bot(id) {
+            return vec![Some(Profile)];
+        }
         let has = |item| self.offers(id, origin, item);
         let mut out = vec![];
         out.extend([Profile, Message].into_iter().filter(|&i| has(i)).map(Some));
@@ -271,6 +274,14 @@ impl ChatScene {
         .then(|| v.level(id))
     }
     pub(crate) fn menu_slots(&self, id: &str, origin: Origin) -> Vec<Slot> {
+        if self.roster_bot(id) {
+            let mut slots = vec![];
+            if self.menu_volume(id).is_some() {
+                slots.push(Slot::Volume);
+            }
+            slots.push(Slot::Item(Item::Profile));
+            return slots;
+        }
         let audio = self
             .menu_volume(id)
             .map(|_| [Slot::Volume, Slot::Gate, Slot::Suppression]);

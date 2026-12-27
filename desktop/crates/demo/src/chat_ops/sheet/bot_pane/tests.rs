@@ -28,7 +28,8 @@ fn a_bot_view_closes_when_the_bot_or_the_ownership_goes() {
     s.chat_result(0, ResultView::Admin(Panel::Bots(Arc::new(list))));
     assert!(s.sheet.bots.open.is_none() && !shown(&s).contains("Pogoda"));
 
-    // The server is handed to Kuba elsewhere while a review is open.
+    // After handover the former owner only holds manageServer.
+    s.composer_permissions(vec!["manageServer".into()]);
     press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
     s.reload_sheet();
     assert!(matches!(
@@ -43,7 +44,9 @@ fn a_bot_view_closes_when_the_bot_or_the_ownership_goes() {
 #[test]
 fn bots_install_after_review_and_manage_what_waits() {
     let s = opened(1280, 800, ADMIN, "me", Pane::Overview);
-    assert!(!s.pane_offered(Pane::Bots));
+    assert!(s.pane_offered(Pane::Bots));
+    let manager = opened(1280, 800, &["manageServer"], "me", Pane::Overview);
+    assert!(!manager.pane_offered(Pane::Bots));
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
     click(&mut s, Hit::Nav(Pane::Bots));
     assert!(shown(&s).contains(web!("srv.bots.loading")));

@@ -1,7 +1,7 @@
-//! The server owner's side of bots: what a server can install and what it has
+//! Server administration of bots: what a server can install and what it has
 //! installed (`/api/admin/bots`, `sdk/BOT-CONTRACT.md` sections 1, 3 and 4).
 //!
-//! Every route is the current owner's alone, as handing the server over is:
+//! Changes are reserved for the server owner and administrators:
 //! holding `manageServer` is not enough. Installing and accepting ask for a
 //! fresh second step. Each change writes the server's audit in its own
 //! transaction, naming the bot and what changed and holding neither an
@@ -36,7 +36,7 @@ use crate::integrations::{self, Kind, Operator};
 use crate::messages::field_problem;
 use crate::permissions::audit::{self, AuditChange, AuditEvent};
 use crate::permissions::membership::ActiveServer;
-use crate::permissions::roles::Member;
+use crate::permissions::{authorization, membership, privileges};
 use crate::permissions::visibility::{self, ChannelKind, ChannelPlace};
 use crate::servers::Object;
 use crate::state::AppState;
@@ -50,6 +50,8 @@ const OPERATOR_MOVED: &str = "bot-operator-changed";
 
 pub fn routes() -> Endpoints {
     Endpoints::new()
+        .get("/api/bots/roster", roster)
+        .authorized()
         .get("/api/admin/bots", list)
         .authorized()
         .post("/api/admin/bots/{id}/install", install)
@@ -235,13 +237,58 @@ fn entry_of(
     present(db, state, app, held, store::grace(db)?, Timestamp::now())
 }
 
-/// Only the current owner of the server: holding `manageServer` is not
-/// enough, and nobody who is not a member is told anything.
-fn require_owner(db: &Connection, server: Id, user: Id) -> Result<(), ApiError> {
-    match Member::load(db, server, user)? {
-        Some(member) if member.is_owner() => Ok(()),
-        _ => Err(ApiError::forbidden()),
+/// A roster entry grants no command, channel visibility or membership.
+/// Only the public identity of the installed revision and worker presence
+/// go to members, independently of the channels they can see.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RosterBot {
+    author_id: Id,
+    name: String,
+    slug: String,
+    online: bool,
+}
+
+async fn roster(
+    State(state): State<AppState>,
+    caller: Caller,
+    ActiveServer(server): ActiveServer,
+) -> ApiResult<Response> {
+    let reading = state.clone();
+    let bots = state
+        .database()
+        .read(move |db| -> Result<Vec<RosterBot>, ApiError> {
+            if !membership::is_member(db, server, caller.user)? {
+                return Err(ApiError::forbidden());
+            }
+            let mut query = db.prepare(
+                r#"SELECT i."AuthorId", u."DisplayName", a."Slug", a."Id", a."IsEnabled"
+                   FROM "BotInstallations" i
+                   JOIN "BotApps" a ON a."Id" = i."AppId"
+                   JOIN "Users" u ON u."Id" = i."AuthorId"
+                   WHERE i."ServerId" = ?1 ORDER BY u."DisplayName", a."Slug""#,
+            )?;
+            let bots = query.query_map([server], |row| {
+                Ok(RosterBot {
+                    author_id: row.get(0)?,
+                    name: row.get(1)?,
+                    slug: row.get(2)?,
+                    online: row.get::<_, bool>(4)? && hooks::is_online(&reading, row.get(3)?),
+                })
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(bots)
+        })
+        .await?;
+    Ok(json_response(StatusCode::OK, &bots))
+}
+
+/// Owners have every server privilege. A role with only manageServer
+/// cannot grant a worker access to messages.
+fn require_admin(db: &Connection, server: Id, user: Id) -> Result<(), ApiError> {
+    if authorization::server_wide(db, user, server)? & privileges::ADMINISTRATOR == 0 {
+        return Err(ApiError::forbidden());
     }
+    Ok(())
 }
 
 /// The field of a request that selects the channels for `purpose`.
@@ -389,7 +436,7 @@ async fn list(
     let bots = state
         .database()
         .read(move |db| -> Result<Vec<EntryDto>, ApiError> {
-            require_owner(db, server, caller.user)?;
+            require_admin(db, server, caller.user)?;
             let installed = store::held_on(db, server)?;
             let grace = store::grace(db)?;
             let now = Timestamp::now();
@@ -438,7 +485,7 @@ async fn install(
     let done = state
         .database()
         .write(move |tx| -> Result<Done, ApiError> {
-            require_owner(tx, server, caller.user)?;
+            require_admin(tx, server, caller.user)?;
             let app = store::find(tx, app_id)?.ok_or_else(ApiError::not_found)?;
             let manifest = manifest_of(tx, &app)?;
             let needs_none = manifest.may(DIRECT);
@@ -568,7 +615,7 @@ async fn edit_channels(
     let done = state
         .database()
         .write(move |tx| -> Result<Done, ApiError> {
-            require_owner(tx, server, caller.user)?;
+            require_admin(tx, server, caller.user)?;
             let app = store::find(tx, app_id)?.ok_or_else(ApiError::not_found)?;
             let held = store::held(tx, server, app_id)?.ok_or_else(ApiError::not_found)?;
             let pinned = pinned_manifest(tx, &held)?;
@@ -715,7 +762,7 @@ async fn accept(
     let done = state
         .database()
         .write(move |tx| -> Result<Done, ApiError> {
-            require_owner(tx, server, caller.user)?;
+            require_admin(tx, server, caller.user)?;
             let app = store::find(tx, app_id)?.ok_or_else(ApiError::not_found)?;
             let held = store::held(tx, server, app_id)?.ok_or_else(ApiError::not_found)?;
             if request
@@ -837,7 +884,7 @@ async fn uninstall(
     let ended = state
         .database()
         .write(move |tx| -> Result<Vec<Interaction>, ApiError> {
-            require_owner(tx, server, caller.user)?;
+            require_admin(tx, server, caller.user)?;
             let app = store::find(tx, app_id)?.ok_or_else(ApiError::not_found)?;
             let held = store::held(tx, server, app_id)?.ok_or_else(ApiError::not_found)?;
             let name = manifest_of(tx, &app)?.name;

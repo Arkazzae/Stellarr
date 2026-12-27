@@ -250,6 +250,10 @@ impl ChatScene {
             _ => {}
         }
     }
+    /// A change from the tray is also visible in an open settings window.
+    pub fn startup_changed(&mut self, on: bool) {
+        self.appearance.switches.startup = Some(on);
+    }
     /// Asks the system about starting with it once nothing else is waiting.
     pub(super) fn settings_follow_up(&mut self) {
         self.ask_next();

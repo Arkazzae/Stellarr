@@ -8,7 +8,7 @@ pub mod commands;
 pub mod notices;
 pub mod order;
 pub mod ownership;
-mod startup;
+pub mod startup;
 pub mod voice_members;
 pub mod wallpaper;
 pub mod webhooks;

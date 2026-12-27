@@ -1,6 +1,7 @@
 import { Icon } from "@stellarr/icons";
 import { Avatar } from "@/components/primitives/Avatar";
 import { useContextMenu } from "@/components/primitives/ContextMenu";
+import { BotTag } from "@/components/primitives/BotTag";
 import type { PersonVM } from "@/components/view-models";
 import { useVoiceSeat } from "@/components/voice/useVoiceSeat";
 import type { Translator } from "@/i18n";
@@ -69,6 +70,7 @@ export function PersonRow({ person, inCall = false, onOpenProfile, menu }: Perso
       />
       <span className="who">
         <b>{person.displayName}</b>
+        {person.bot && <BotTag />}
         <span className="sr-only">{personState({ ...person, speaking }, inCall, t)}</span>
       </span>
     </>

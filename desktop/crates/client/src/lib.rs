@@ -97,6 +97,16 @@ pub struct Channel {
     pub name: String,
 }
 
+/// Installed identities, independent of channel commands and member roles.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RosterBot {
+    pub author_id: String,
+    pub name: String,
+    pub slug: String,
+    pub online: bool,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
@@ -227,6 +237,7 @@ pub enum Event {
     Entry(attention::Entry),
     /// What the app's icon counts.
     Badge(badge::Badge),
+    RosterBots(Vec<RosterBot>),
     Changed(live::Changes),
     /// One of the author's scheduled messages, in the order the hub sent it.
     Scheduled(live::Queued),

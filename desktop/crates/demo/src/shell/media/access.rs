@@ -406,7 +406,7 @@ impl ChatScene {
                 _ => (title.to_owned(), None),
             };
             let value = (c == ShareVolume)
-                .then(|| owner.as_deref().map(|id| v.level(id)))
+                .then(|| owner.as_deref().map(|id| v.screen_level(id)))
                 .flatten();
             let description = match c {
                 Tile(i) => tiles.get(i).and_then(held),

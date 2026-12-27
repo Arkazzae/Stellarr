@@ -26,6 +26,8 @@ const MAX_BYTES: u64 = 64 * 1024;
 pub(super) struct Preference {
     /// Receiver level, 0 to 200 percent.
     pub volume: u8,
+    /// The same person's screen is a separate audio source.
+    pub screen_volume: u8,
     /// Their voice is muted between words.
     pub gated: bool,
     /// Their voice runs through a suppressor in front of the gate.
@@ -36,6 +38,7 @@ impl Default for Preference {
     fn default() -> Self {
         Self {
             volume: 100,
+            screen_volume: 100,
             gated: false,
             suppressed: false,
         }
@@ -164,6 +167,10 @@ fn entry(value: &Value) -> Option<(Preference, u64)> {
             .get("volume")
             .and_then(Value::as_f64)
             .map_or(base.volume, volume),
+        screen_volume: value
+            .get("screenVolume")
+            .and_then(Value::as_f64)
+            .map_or(100, volume),
         gated: flag("gated", base.gated),
         suppressed: flag("suppressed", base.suppressed),
     };
@@ -189,6 +196,9 @@ fn bytes(entries: &HashMap<String, (Preference, u64)>) -> Vec<u8> {
         .iter()
         .map(|(id, (p, at))| {
             let mut e = Map::new();
+            if p.screen_volume != 100 {
+                e.insert("screenVolume".into(), p.screen_volume.into());
+            }
             if p.volume != 100 {
                 e.insert("volume".into(), p.volume.into());
             }
@@ -228,6 +238,7 @@ mod tests {
             people.get("mira"),
             Preference {
                 volume: 100,
+                screen_volume: 100,
                 gated: false,
                 suppressed: false
             }
@@ -249,6 +260,7 @@ mod tests {
         people.open(Some(ada.clone()));
         let mira = Preference {
             volume: 150,
+            screen_volume: 35,
             suppressed: true,
             ..Default::default()
         };
@@ -258,6 +270,7 @@ mod tests {
         assert_eq!(kept["version"], 1);
         let entry = kept["entries"]["mira"].as_object().unwrap();
         assert_eq!(entry["volume"], 150);
+        assert_eq!(entry["screenVolume"], 35);
         assert_eq!(entry["suppressed"], true);
         assert!(entry.get("gated").is_none() && entry["at"].as_u64().unwrap() > 0);
         assert_eq!(

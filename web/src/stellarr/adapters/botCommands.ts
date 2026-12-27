@@ -13,6 +13,7 @@ import type { BotCommandsPort } from "@/ports";
  */
 export function createBotCommandsAdapter(api: BotCommandApiClient, realtime: RealtimeClient): BotCommandsPort {
   return {
+    ...(api.botRoster === undefined ? {} : { roster: api.botRoster }),
     list: (channelId, signal) => api.listBotCommands(channelId, signal),
     invoke: (channelId, invocation) => api.invokeBotCommand(channelId, invocation),
     interaction: (interactionId) => api.readInteraction(interactionId),

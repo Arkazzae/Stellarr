@@ -12,8 +12,12 @@ pub(super) struct Directory {
     pub local_id: Option<String>,
     encrypted: bool,
     pub joined: bool,
-    seated: HashMap<String, bool>,
+    seated: HashMap<String, Seat>,
     roles: HashMap<String, State>,
+}
+struct Seat {
+    muted: bool,
+    bot: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,7 +113,15 @@ impl Directory {
                     self.seated = roster
                         .participants
                         .into_iter()
-                        .map(|m| (m.user_id, m.muted))
+                        .map(|m| {
+                            (
+                                m.user_id,
+                                Seat {
+                                    muted: m.muted,
+                                    bot: m.bot,
+                                },
+                            )
+                        })
                         .collect();
                     self.roles.retain(|user, _| self.seated.contains_key(user));
                 }
@@ -250,6 +262,13 @@ impl Directory {
     pub fn voice(&self, user: &str, stream: &str) -> bool {
         (self.roles.get(user)).is_none_or(|r| r.screen_stream_id.as_deref() != Some(stream))
     }
+    /// Classify only tracks that playback has already admitted. The bot flag
+    /// comes from the ordered roster, never a peer's self-reported state.
+    pub fn stereo(&self, user: &str, stream: &str, watching: Option<&Track>) -> bool {
+        self.seated.get(user).is_some_and(|s| s.bot)
+            || watching
+                .is_some_and(|t| t.source == Source::Screen && t.user == user && t.stream == stream)
+    }
     pub fn playback(
         &self,
         tracks: &[Value],
@@ -272,7 +291,7 @@ impl Directory {
             ) else {
                 continue;
             };
-            let Some(muted) = self.seated.get(user) else {
+            let Some(seat) = self.seated.get(user) else {
                 continue;
             };
             if stream.is_empty() {
@@ -298,7 +317,7 @@ impl Directory {
                 }) {
                     continue;
                 }
-            } else if *muted
+            } else if seat.muted
                 || (video.contains(&(Some(user), Some(stream)))
                     && role.and_then(|r| r.camera_stream_id.as_deref()) != Some(stream))
             {
@@ -308,6 +327,32 @@ impl Directory {
         }
         active
     }
+}
+#[test]
+fn bot_audio_uses_stereo_without_a_screen_and_obeys_the_latest_roster() {
+    let mut d = Directory::default();
+    let roster = |sequence, participants: Value| {
+        json!({"name":"VoiceParticipantChanged","data":{
+        "channelId":"room","sequence":sequence,"participants":participants}})
+    };
+    let both = |seq, muted: bool| {
+        roster(
+            seq,
+            json!([
+        {"userId":"b","displayName":"Music","muted":muted,"bot":true},
+        {"userId":"p","displayName":"Music","muted":false}]),
+        )
+    };
+    let tracks = ["b", "p"].map(|id| json!({"userId":id,"kind":"audio","mid":id,"streamId":"s"}));
+    d.receive(&both(2, false)).unwrap();
+    d.receive(&roster(1, json!([]))).unwrap();
+    assert_eq!(d.playback(&tracks, None).len(), 2);
+    assert!(d.stereo("b", "s", None));
+    assert!(!d.stereo("p", "s", None));
+    d.receive(&both(3, true)).unwrap();
+    assert!(!d.playback(&tracks, None).contains_key("b"));
+    d.receive(&roster(4, json!([]))).unwrap();
+    assert!(!d.stereo("b", "s", None));
 }
 #[test]
 fn camera_mic_screen_audio_and_revocation() {
@@ -337,7 +382,7 @@ fn camera_mic_screen_audio_and_revocation() {
     screen.user = "other".into();
     assert!(!directory.playback(&tracks, Some(&screen)).contains_key("b"));
     screen.user = "a".into();
-    directory.seated.insert("a".into(), true);
+    directory.seated.get_mut("a").unwrap().muted = true;
     let muted = directory.playback(&tracks, Some(&screen));
     assert!(muted.contains_key("b") && !muted.contains_key("a"));
     directory.receive(&snapshot(3, json!([]))).unwrap();

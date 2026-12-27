@@ -73,7 +73,7 @@ export function PersonGroup({
             person={person}
             inCall={voiceUserIds.has(person.id)}
             onOpenProfile={(anchor) => onOpenProfile(person.id, anchor)}
-            menu={rowMenu(person.id)}
+            menu={person.bot ? undefined : rowMenu(person.id)}
           />
         ))}
       </div>

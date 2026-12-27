@@ -249,7 +249,7 @@ export function ServerSettingsDialog({ open, initialPane, data, reload }: Server
             },
           }
         : {})}
-      {...(viewerIsOwner && supported.bots
+      {...((viewerIsOwner || directory.permissions?.includes("administrator")) && supported.bots
         ? {
             bots: {
               entries: bots.entries,

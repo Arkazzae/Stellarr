@@ -409,6 +409,17 @@ impl Input {
         self.zoom.is_some()
     }
 
+    /// A desktop without a status area still needs an explicit way to exit.
+    /// On macOS Quit belongs to the application menu.
+    pub fn quit(&self, event: &WindowEvent) -> bool {
+        !cfg!(target_os = "macos")
+            && !self.composing
+            && self.modifiers == ModifiersState::CONTROL
+            && matches!(event, WindowEvent::KeyboardInput { event: key, is_synthetic: false, .. }
+                if key.state.is_pressed() && !key.repeat
+                    && matches!(&key.logical_key, WKey::Character(letter) if letter.eq_ignore_ascii_case("q")))
+    }
+
     /// Whether Shift is held, with which a press carries a selection on.
     pub fn shift(&self) -> bool {
         self.modifiers.shift_key()

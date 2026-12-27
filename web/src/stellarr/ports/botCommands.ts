@@ -142,7 +142,11 @@ export class BotCommandRefusedError extends Error {
 /** Why the list was read again. */
 export type BotCommandsChange = "commands" | "permissions" | "access";
 
+export type RosterBot = BotIdentity & { online: boolean };
+
 export interface BotCommandsPort {
+  /** All installed identities, independent of channel grants. */
+  roster?(signal?: AbortSignal): Promise<RosterBot[]>;
   /** What the reader may call in the channel; refuses (not found) for one they cannot see. */
   list(channelId: string, signal?: AbortSignal): Promise<ChannelCommands>;
   /** Gives a command. Resolves at the 202; refuses with a `BotCommandRefusedError`. */

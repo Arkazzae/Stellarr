@@ -450,14 +450,14 @@ fn active_voice(samples: &[f32]) -> bool {
 }
 /// Holds a person's packets until their turn and decodes them then, repairing
 /// what was lost: their voice in one channel, as it is sent, and the sound of
-/// a screen they share in two.
+/// a shared screen or a bot in two.
 enum Waiting {
     Voice(Jitter),
     Shared(Stereo),
 }
 impl Waiting {
-    fn new(screen: bool) -> Option<Self> {
-        if screen {
+    fn new(stereo: bool) -> Option<Self> {
+        if stereo {
             Stereo::stereo().map(Self::Shared)
         } else {
             Jitter::opus().map(Self::Voice)
@@ -692,26 +692,26 @@ impl Mixer {
     }
     /// Takes a person's packet into their jitter buffer, to be decoded when
     /// its turn comes. A voice runs through the stages they have on, then
-    /// the shared EQ, as the web's strip; a shared screen's sound keeps its
-    /// two channels and takes only the level.
+    /// the shared EQ, as the web's strip; screen and bot audio keep their
+    /// two channels and take only the level.
     pub fn push(
         &mut self,
         mid: &str,
         packet: Packet,
         person: super::people::Preference,
-        screen: bool,
+        stereo: bool,
     ) {
-        if (self.peers.get(mid)).is_some_and(|t| t.waiting.shared() != screen) {
+        if (self.peers.get(mid)).is_some_and(|t| t.waiting.shared() != stereo) {
             self.peers.remove(mid);
         }
         if !self.peers.contains_key(mid)
             && self.peers.len() < 64
-            && let Some(waiting) = Waiting::new(screen)
+            && let Some(waiting) = Waiting::new(stereo)
         {
             let volume = f32::from(person.volume) / 100.;
             let stages = strip::Switches {
-                suppress: person.suppressed && !screen,
-                gate: person.gated && !screen,
+                suppress: person.suppressed && !stereo,
+                gate: person.gated && !stereo,
             };
             self.peers.insert(
                 mid.into(),

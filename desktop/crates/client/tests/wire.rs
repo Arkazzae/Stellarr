@@ -42,7 +42,7 @@ impl Server {
         // the voice channels and what is counted of channels nobody opened
         // race channel sync. Match complete request lines so unrelated
         // requests still fail the script.
-        const BACKGROUND: [&str; 8] = [
+        const BACKGROUND: [&str; 9] = [
             "GET /.well-known/stellarr/client",
             "GET /api/emoji",
             "GET /api/config/gifs",
@@ -50,6 +50,7 @@ impl Server {
             "GET /api/me",
             "GET /api/me/settings",
             "GET /api/me/app-badge",
+            "GET /api/bots/roster",
             "GET /api/activities/live?server=srv",
         ];
         'next: loop {

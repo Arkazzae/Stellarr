@@ -24,6 +24,7 @@ mod session;
 mod shots;
 mod sight;
 mod touch;
+mod tray;
 mod updates;
 mod zoom;
 use beat::Turn;
@@ -159,6 +160,9 @@ enum Wake {
     Gpu,
     /// A second start handed over: the main window comes forward.
     Raise,
+    TrayStartup,
+    StartupRead,
+    Quit,
     /// Something changed about a new version of the app.
     Updates,
     /// The person wants the app to start again as its new version.
@@ -826,6 +830,7 @@ struct State {
     coarse: bool,
     place: place::Keeper,
     shelf: dock::Shelf,
+    tray: Option<tray::Tray>,
     look: look::Look,
     /// What keeps the computer and its display on.
     awake: Awake,
@@ -908,6 +913,7 @@ impl State {
             coarse: mode.live() && stellarr_client::system::coarse_pointer(),
             place,
             shelf: Default::default(),
+            tray: None,
             look,
             awake: Awake::default(),
             // The keyboard of whoever runs a script is not asked about.
@@ -1290,10 +1296,15 @@ impl State {
                 }
             }
             WindowEvent::Focused(true) => main.window.request_redraw(),
-            WindowEvent::CloseRequested
-                if cfg!(target_os = "macos") && mode == Mode::Interactive =>
-            {
-                self.close_main(events, mode)
+            _ if mode == Mode::Interactive && main.input.quit(&event) => events.exit(),
+            WindowEvent::CloseRequested if mode == Mode::Interactive => {
+                if tray::hide(self.tray.is_some(), wayland(events)) {
+                    self.close_main(events, mode)
+                } else {
+                    // A compositor without a tray or window hiding must
+                    // leave the running call accessible in the task list.
+                    main.window.set_minimized(true);
+                }
             }
             WindowEvent::CloseRequested | WindowEvent::Destroyed => events.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -2523,6 +2534,9 @@ impl ApplicationHandler<Wake> for App {
                         state.start + Duration::from_secs(60),
                     ));
                 }
+                if self.mode == Mode::Interactive && !cfg!(feature = "shots") {
+                    state.tray = tray::Tray::install(self.wake.clone());
+                }
                 self.state = Some(state);
                 #[cfg(target_os = "macos")]
                 if self.mode.live() {
@@ -2571,6 +2585,23 @@ impl ApplicationHandler<Wake> for App {
             // The next turn sees the loss and recovers.
             Wake::Gpu => {}
             Wake::Raise => s.raise(events, self.mode),
+            Wake::Quit => events.exit(),
+            Wake::TrayStartup => {
+                if let Some(tray) = &mut s.tray {
+                    tray.toggle(self.wake.clone());
+                }
+            }
+            Wake::StartupRead => {
+                if let Some(tray) = &mut s.tray {
+                    tray.complete();
+                }
+                if let Some(on) = stellarr_client::chat_ops::admin::startup::known()
+                    && let Some(chat) = s.scene.shortcut_scene()
+                {
+                    chat.startup_changed(on);
+                    s.redraw(Cause::Input);
+                }
+            }
             Wake::Updates => {
                 s.scene.updates_changed();
                 s.redraw(Cause::Room)
@@ -2641,6 +2672,9 @@ impl ApplicationHandler<Wake> for App {
         stellarr_client::menu::sync();
         let interactive = self.mode == Mode::Interactive;
         if let Some(s) = &mut self.state {
+            if let Some(tray) = &mut s.tray {
+                tray.sync();
+            }
             s.scene.keep_drafts();
             s.recover(&self.wake);
             if interactive {

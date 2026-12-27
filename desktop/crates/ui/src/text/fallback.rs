@@ -286,8 +286,15 @@ fn attrs(system: &FontSystem, text: &str, cut: Cut) -> Attrs<'static> {
         let mut faces = system.db().faces();
         faces.any(|f| f.families.iter().any(|(family, _)| family == name))
     };
-    if text.contains('\u{fe0f}')
-        && !text.starts_with(LTR)
+    // Most pictographs, including the cat faces, have emoji presentation
+    // by default. A text selector still explicitly requests an outline.
+    let pictograph = |ch| {
+        icu_properties::CodePointSetData::new::<icu_properties::props::EmojiPresentation>()
+            .contains(ch)
+    };
+    if !text.starts_with(LTR)
+        && !text.contains('\u{fe0e}')
+        && (text.contains('\u{fe0f}') || text.chars().next().is_some_and(pictograph))
         && let Some(name) = COLOUR.into_iter().find(has)
     {
         return Attrs::new().family(Family::Name(name));
@@ -590,7 +597,10 @@ mod tests {
         db.push_face_info(face);
         for cut in [Cut::Prose, Cut::Code] {
             let colour = Family::Name("Noto Color Emoji");
-            assert_eq!(family(&db, "❤\u{fe0f}", cut), colour);
+            for text in ["❤\u{fe0f}", "😸", "😺", "🐱", "🐈", "😻", "🐈‍⬛"] {
+                assert_eq!(family(&db, text, cut), colour);
+            }
+            assert_ne!(family(&db, "🐈\u{fe0e}", cut), colour);
         }
         assert_eq!(family(&db, "❤", Cut::Prose), Family::SansSerif);
         let prose = format!("{LTR}שלום 5 ❤\u{fe0f}");

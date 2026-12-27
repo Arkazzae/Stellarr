@@ -1,6 +1,6 @@
 //! The main window closed while the app goes on. macOS has it so: the app
 //! stays in the Dock, with its session and its call, and a click there
-//! brings the window back as it was. Elsewhere closing it ends the app.
+//! brings the window back as it was. The tray uses the same path.
 use super::*;
 
 /// What a window may take to leave the full screen before it goes without
