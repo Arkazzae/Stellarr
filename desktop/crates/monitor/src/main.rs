@@ -1,6 +1,8 @@
 //! Optional Linux audio monitor. Invoked only after consent by the desktop
-//! capture worker. Keep the desktop binary independent of libpulse.so.
+//! capture worker: what other programs play, never Stellarr itself. Keep the desktop binary independent of libpulse.so.
 #![forbid(unsafe_code)]
+#[cfg(target_os = "linux")]
+mod mix;
 #[cfg(target_os = "linux")]
 mod pulse;
 

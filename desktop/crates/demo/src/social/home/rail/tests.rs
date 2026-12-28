@@ -752,7 +752,7 @@ fn every_dock_control_works_from_the_messages_rail() {
         .next_back()
         .expect("the panel's rows take the pointer first");
     // As `menus::pick` reads a row's id: the setting, then its value.
-    let (setting, value) = ([3, 4, 11, 16][(id / 10).min(3) as usize], id % 10);
+    let (setting, value) = ([3, 4, 11, 16, 17][(id / 10).min(4) as usize], id % 10);
     click(&mut s, pick);
     assert!(s.shell.pop.menu.is_some(), "a pick keeps the panel open");
     assert_eq!(call(&s).choice(setting), value);

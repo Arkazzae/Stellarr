@@ -340,8 +340,8 @@ In a direct call the other person fills the stage with the call time, and you si
 ### Camera, screen and sound
 
 - **Włącz kamerę** turns the camera on for everybody in the call as soon as it opens; there is no preview first. To see yourself before that, use the camera's check in **Głos i wideo**. While it opens, the button says **Włączam kamerę**. A camera that does not open, or gives no picture, says why, and the others see nothing of it. When you choose another camera while one is on, the first goes on until the other gives a picture; if it does not within 12 seconds, a notice says so and the first stays.
-- **Udostępnij ekran** opens the share confirmation. Check the source before sharing: a full desktop can expose private messages, credentials and notifications.
-- **Dodaj dźwięk** optionally includes the default output of the entire system, including other applications and potentially this call. Microphone mute does not stop that audio.
+- **Udostępnij ekran** asks which screen or window to share: on Wayland in the system's own picker, elsewhere in a list. Check the source before sharing: a full desktop can expose private messages, credentials and notifications.
+- **Z dźwiękiem**, in the panel at the arrow beside the screen button, adds what other programs play to the next shares, of a window as well as of a screen. On a narrow window it is **Dźwięk ekranu** in **Więcej opcji rozmowy**. All programs are heard, also when you share one window; only on Windows is this call among them. Microphone mute does not stop that audio.
 - The camera and a shared screen can run together and stay active until stopped, also after you leave the call's room. Use the lit camera or screen button in the dock or the call bar, or Ctrl+Shift+X, to end capture.
 - Every voice setting is saved as you change it: on this computer, and on your account for the web and your other computers, except the chosen devices and the microphone's mode.
 - A microphone or speaker chosen during a call takes over once it is open, and you are heard on the one before until then. A microphone that does not open within 5 seconds says so and leaves you on the one before.

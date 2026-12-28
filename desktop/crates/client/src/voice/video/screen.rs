@@ -12,8 +12,6 @@ pub(super) fn wayland() -> bool {
 pub(in crate::voice) enum Screen {
     Desktop,
     Portal,
-    #[cfg(target_os = "linux")]
-    PortalWindow,
     /// One of the Mac's displays, by the name the system gives it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Display {
@@ -53,10 +51,6 @@ impl Screen {
         self == &Self::Desktop
     }
     pub(super) fn portal(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        if self == &Self::PortalWindow {
-            return true;
-        }
         self == &Self::Portal
     }
     pub(super) fn valid(&self) -> bool {
@@ -76,8 +70,6 @@ impl Screen {
     fn kind(&self) -> &'static str {
         match self {
             Self::Desktop => crate::tr!("Cały pulpit", "Entire desktop", "Gesamter Desktop"),
-            #[cfg(target_os = "linux")]
-            Self::PortalWindow => crate::tr!("Okno", "Window", "Fenster"),
             Self::Portal => crate::tr!("Wybór systemowy", "System picker", "Systemauswahl"),
             Self::Display { .. } | Self::Kept => crate::tr!("Ekran", "Screen", "Bildschirm"),
             Self::Window { .. } => crate::tr!("Okno", "Window", "Fenster"),
@@ -90,7 +82,6 @@ impl Controller {
         if self.current.is_none() || self.sharing() {
             return;
         }
-        self.share_audio = false;
         self.screens.clear();
         if self.tx.is_closed() {
             self.screens.extend([Screen::Desktop, Screen::Portal]);
@@ -104,20 +95,21 @@ impl Controller {
             #[cfg(not(target_os = "macos"))]
             self.screens.push(Screen::default());
             #[cfg(target_os = "linux")]
-            {
-                if self.screens[0].desktop() {
-                    x11::enumerate(&mut self.screens);
-                    self.screens.push(Screen::Portal);
-                }
-                self.screens.push(Screen::PortalWindow);
+            if self.screens[0].desktop() {
+                x11::enumerate(&mut self.screens);
+                self.screens.push(Screen::Portal);
             }
             #[cfg(windows)]
             windows::enumerate(&mut self.screens);
         }
         self.routes.screen = self.screens[0].clone();
     }
+    /// Whether the system itself asks what to share, so that the app has
+    /// nothing to ask before it.
+    pub fn share_asked_by_system(&self) -> bool {
+        self.screens == [Screen::Portal]
+    }
     pub fn cancel_share(&mut self) {
-        self.share_audio = false;
         self.screens.clear();
         if self.source() != Some(Source::Screen) {
             self.routes.screen = Screen::default();
@@ -126,38 +118,33 @@ impl Controller {
     pub fn share_choices(&self) -> usize {
         self.screens.len()
     }
-    pub fn cycle_share(&mut self) {
-        if self.sharing() {
-            return;
-        }
-        if let Some(i) = self.screens.iter().position(|v| v == &self.routes.screen) {
-            self.share_audio = false;
-            self.routes.screen = self.screens[(i + 1) % self.screens.len()].clone();
+    /// The place of the one picked among those to share.
+    pub fn share_picked(&self) -> Option<usize> {
+        self.screens.iter().position(|v| v == &self.routes.screen)
+    }
+    pub fn pick_share(&mut self, i: usize) {
+        if !self.sharing()
+            && let Some(screen) = self.screens.get(i)
+        {
+            self.routes.screen = screen.clone();
         }
     }
+    /// Whether the system lets the app share what plays.
     pub fn can_share_audio(&self) -> bool {
-        !self.sharing()
-            && !self.screens.is_empty()
-            && (self.routes.screen.desktop()
-                || self.routes.screen == Screen::Portal
-                || matches!(self.routes.screen, Screen::Display { .. }))
-            && (self.tx.is_closed()
-                || cfg!(any(windows, target_os = "macos"))
-                || (cfg!(target_os = "linux")
-                    && env::current_exe()
-                        .is_ok_and(|p| p.with_file_name("stellarr-monitor").is_file())))
+        self.tx.is_closed()
+            || cfg!(any(windows, target_os = "macos"))
+            || (cfg!(target_os = "linux")
+                && env::current_exe().is_ok_and(|p| p.with_file_name("stellarr-monitor").is_file()))
     }
-    pub fn toggle_share_audio(&mut self) {
-        if self.can_share_audio() {
-            self.share_audio = !self.share_audio;
-        }
+    /// Whether the next share takes the sound along, which is kept.
+    pub fn shares_audio(&self) -> bool {
+        self.share_audio && self.can_share_audio()
     }
+    /// Whether the share under way has sound.
     pub fn sharing_audio(&self) -> bool {
-        self.share_audio
-            || self
-                .sharing
-                .as_ref()
-                .is_some_and(|permit| permit.system && !permit.revoked())
+        self.sharing
+            .as_ref()
+            .is_some_and(|permit| permit.system && !permit.revoked())
     }
     /// Whether the system keeps the screen from the app, so that all the
     /// question before a share can do is lead to its settings.
@@ -175,64 +162,41 @@ impl Controller {
     pub fn share_kind(&self) -> &'static str {
         self.routes.screen.kind()
     }
-    pub fn share_warning(&self) -> &'static str {
-        match self.routes.screen {
-            Screen::Desktop => crate::tr!(
-                "Udostępnić cały pulpit?",
-                "Share entire desktop?",
-                "Ganzen Desktop teilen?"
-            ),
-            #[cfg(target_os = "linux")]
-            Screen::PortalWindow => crate::tr!("Wybierz okno", "Choose a window", "Fenster wählen"),
-            Screen::Portal if self.share_audio => {
-                crate::tr!("Wybierz ekran", "Choose screen", "Bildschirm wählen")
-            }
-            Screen::Portal => crate::tr!(
-                "Wybierz ekran lub okno",
-                "Choose screen or window",
-                "Bildschirm oder Fenster wählen"
-            ),
-            Screen::Display { .. } => {
-                crate::tr!("Udostępnić ekran?", "Share screen?", "Bildschirm teilen?")
-            }
-            Screen::Kept => crate::tr!(
+    /// What the question before a share is headed.
+    pub fn share_title(&self) -> &'static str {
+        if self.share_kept() {
+            return crate::tr!(
                 "Zezwól na nagrywanie ekranu",
                 "Allow screen recording",
                 "Bildschirmaufnahme erlauben"
-            ),
-            Screen::Window { .. } => {
-                crate::tr!("Udostępnić okno?", "Share window?", "Fenster teilen?")
-            }
+            );
         }
+        crate::tr!(
+            "Co chcesz udostępnić?",
+            "What do you want to share?",
+            "Was möchtest du teilen?"
+        )
     }
-    pub fn share_label(&self) -> String {
-        match &self.routes.screen {
-            Screen::Desktop => {
-                crate::tr!("Wszystkie ekrany", "All screens", "Alle Bildschirme").into()
-            }
-            #[cfg(target_os = "linux")]
-            Screen::PortalWindow => crate::tr!(
-                "Tylko okno · wybór systemowy",
-                "Window only · system picker",
-                "Nur Fenster · Systemauswahl"
-            )
-            .into(),
+    /// What the screen or window at this place is called; nothing where the
+    /// list has no such place.
+    pub fn share_name(&self, i: usize) -> &str {
+        let Some(screen) = self.screens.get(i) else {
+            return "";
+        };
+        match screen {
+            Screen::Desktop => crate::tr!("Wszystkie ekrany", "All screens", "Alle Bildschirme"),
             Screen::Portal => crate::tr!(
                 "Wybór w oknie systemu",
                 "Choose in system dialog",
                 "Im Systemdialog auswählen"
-            )
-            .into(),
-            Screen::Display { name, .. } => name.clone(),
+            ),
+            Screen::Display { name, .. } => name,
             Screen::Kept => crate::tr!(
                 "Prywatność i ochrona w ustawieniach Maca",
                 "Privacy & Security in the Mac's settings",
                 "Datenschutz & Sicherheit in den Mac-Einstellungen"
-            )
-            .into(),
-            // The Mac's names say the app too.
-            Screen::Window { title, .. } if cfg!(target_os = "macos") => title.clone(),
-            Screen::Window { hwnd, title, .. } => format!("#{hwnd:x} · {title}"),
+            ),
+            Screen::Window { title, .. } => title,
         }
     }
 }
@@ -244,6 +208,16 @@ impl Controller {
     pub fn fixture_share_kept(&mut self) {
         self.screens = vec![Screen::Kept];
         self.routes.screen = Screen::Kept;
+    }
+    /// The question before a share among these windows.
+    pub fn fixture_share_windows(&mut self, titles: &[&str]) {
+        let window = |(i, title): (usize, &&str)| Screen::Window {
+            hwnd: i + 1,
+            pid: 1,
+            title: title.to_string(),
+        };
+        self.screens = vec![Screen::Desktop];
+        self.screens.extend(titles.iter().enumerate().map(window));
     }
 }
 
@@ -315,4 +289,20 @@ fn no_fallback_or_window_title_in_command() {
     assert!(window.gdi_input().is_err());
     assert_eq!(format!("{window:?}"), "Okno");
     assert_eq!(Screen::Desktop.gdi_input(), Ok("desktop".into()));
+}
+#[test]
+fn the_systems_own_question_is_the_only_one_where_it_has_one() {
+    let mut v = fresh_controller(vec![], HashMap::new()).0;
+    v.screens = vec![Screen::Portal];
+    assert!(v.share_asked_by_system());
+    v.screens = vec![Screen::Desktop, Screen::Portal];
+    assert!(!v.share_asked_by_system());
+    v.routes.screen = Screen::Desktop;
+    v.pick_share(1);
+    assert_eq!(
+        (v.share_picked(), v.share_kind()),
+        (Some(1), "Wybór systemowy")
+    );
+    v.pick_share(2);
+    assert_eq!(v.share_picked(), Some(1));
 }

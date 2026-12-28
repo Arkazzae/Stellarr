@@ -53,7 +53,8 @@ pub(super) enum Control {
     StopVideo,
     Camera,
     Share,
-    ShareTarget,
+    /// One of the screens and windows to share, by its place.
+    ShareTarget(u8),
     ShareAudio,
     ConfirmShare,
     Tile(usize),
@@ -258,6 +259,8 @@ pub(super) struct Shell {
     pub probe_due: Option<u64>,
     pub(crate) events: events_row::EventsRow,
     pub share_warning: bool,
+    /// How far the list in that question is scrolled.
+    pub share_scroll: i64,
     pub media_focus: Option<Control>,
     /// The main window is to come to the front.
     pub front: bool,
@@ -1348,7 +1351,7 @@ impl ChatScene {
         let room = &mut self.rooms[a];
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
-            Media | Tune(..) | StopVideo | Camera | Share | ShareTarget | ShareAudio
+            Media | Tune(..) | StopVideo | Camera | Share | ShareTarget(_) | ShareAudio
             | ConfirmShare | Tile(_) | TileMore(_) | Slot | Act(_) | Cinema | Grid | FullStage
             | Strip | Unwatch | ScreenFull | StopScreen | ShareVolume | SharePreview
             | ShareStop | MicToggle | SoundToggle | PopOut | Pip => self.media_action(c),
@@ -1753,6 +1756,10 @@ impl ChatScene {
                 };
                 c
             }
+            Event::Key(key @ (Key::Up | Key::Down)) if asked => {
+                self.share_step(*key == Key::Up);
+                return true;
+            }
             Event::Key(Key::VoiceStopVideo) => StopVideo,
             Event::Key(Key::VoicePanel) if !searching => Media,
             Event::Blur | Event::Leave => {
@@ -1794,7 +1801,7 @@ impl ChatScene {
         if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
             match action {
                 Hangup => self.leave_voice(),
-                Media | Tune(..) | StopVideo | Camera | Share | ShareTarget | ShareAudio
+                Media | Tune(..) | StopVideo | Camera | Share | ShareTarget(_) | ShareAudio
                 | ConfirmShare | Tile(_) | TileMore(_) | Slot | Act(_) | Cinema | Grid
                 | FullStage | Strip | Unwatch | ScreenFull | StopScreen | ShareVolume
                 | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut | Pip | Call(_) => {

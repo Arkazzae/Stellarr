@@ -122,22 +122,33 @@ impl ChatScene {
         let Some(v) = self.voice.as_ref().filter(|_| self.shell.share_warning) else {
             return false;
         };
-        let risks = media::share_risks(v);
+        let notes = media::share_notes(v);
         let mut card = Node::new(Role::Dialog);
         card.set_modal();
-        card.set_label(v.share_warning());
-        card.set_description(risks[0]);
+        card.set_label(v.share_title());
+        card.set_description(notes[0]);
         let on = self.shell.media_focus;
         let buttons = self.media_buttons();
         let held = buttons.iter().any(|(c, ..)| on == Some(*c));
         tree.push(Target::Read, self.media_rect(), card, !held);
         tree.enter();
         for (c, r, name) in buttons {
-            // Its arrow is drawn as a letter.
-            let name = name.trim_end_matches([' ', '›']);
-            tree.control(Target::Shell(c), r, Role::Button, name, on == Some(c));
+            let (role, name, set) = match c {
+                Control::ShareTarget(i) => {
+                    let picked = v.share_picked() == Some(i.into());
+                    (Role::RadioButton, v.share_name(i.into()), Some(picked))
+                }
+                Control::ShareAudio => (Role::CheckBox, name, Some(v.shares_audio())),
+                _ => (Role::Button, name, None),
+            };
+            let node = tree.control(Target::Shell(c), r, role, name, on == Some(c));
+            if let Some(set) = set {
+                node.add_action(accesskit::Action::Click);
+                node.set_toggled(set.into());
+            }
         }
-        let told = format!("{}. {}", v.share_label(), risks[1..].join(" "));
+        let picked = v.share_name(v.share_picked().unwrap_or(0));
+        let told = [&[picked], &notes[1..]].concat().join(". ");
         tree.live(Line::Share, &told, Live::Polite);
         true
     }
@@ -292,24 +303,22 @@ fn the_question_before_a_share_is_read_and_answered() {
     let tree = read(&c);
     let card = &tree.items[0];
     assert!(card.focused && card.node.is_modal());
-    assert_eq!(tree.around(), Some("Udostępnić cały pulpit?"));
+    assert_eq!(tree.around(), Some("Co chcesz udostępnić?"));
     assert!(card.node.description().unwrap().contains("prywatne czaty"));
     let told = |c: &ChatScene| {
         let mut items = read(c).items.into_iter();
         let live = items.find(|i| *i.target() == Target::Live(Line::Share));
         live.unwrap().node.label().unwrap().to_owned()
     };
-    assert_eq!(
-        told(&c),
-        "Wszystkie ekrany. Dźwięk systemu pozostanie wyłączony."
-    );
+    assert_eq!(told(&c), "Wszystkie ekrany");
     // Nothing behind it takes the focus or a press.
     assert!(!behind.focus(None, Some(&mut c)));
-    assert_eq!(find(&c, ShareAudio).node.label(), Some("Dodaj dźwięk"));
+    assert_eq!(find(&c, ShareAudio).node.label(), Some("Udostępnij dźwięk"));
     press(&mut c, ShareAudio);
-    assert!(told(&c).contains("także inne aplikacje"));
+    assert!(told(&c).contains("Słychać"));
     let audio = find(&c, ShareAudio);
-    assert_eq!(audio.node.label(), Some("Usuń dźwięk"));
+    assert_eq!(audio.node.label(), Some("Udostępnij dźwięk"));
+    assert_eq!(audio.node.toggled(), Some(accesskit::Toggled::True));
     assert!(audio.focused);
     // Cancelled, with Space as with Enter, it hands the keyboard back.
     assert!(find(&c, Media).focus(None, Some(&mut c)));

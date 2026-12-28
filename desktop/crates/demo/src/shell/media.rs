@@ -22,6 +22,7 @@ pub(crate) use popout::{PipView, Popout};
 pub(crate) use problem::Told;
 pub(super) use room::ring_step;
 use stellarr_client::voice::{Matrix, Picture, Source};
+use stellarr_ui::icons::draw as icon;
 use stellarr_ui::paint::{self, Fit, Yuv};
 use stellarr_ui::text::LineBox;
 pub(crate) use tiles::{StageActivity, StageView, VEIL, VEIL_HOT};
@@ -155,12 +156,19 @@ impl ChatScene {
                     && !self.social.private_fields() =>
             {
                 v.prepare_share();
-                self.shell.share_warning = true
+                if v.share_asked_by_system() {
+                    v.capture(Some(Source::Screen))
+                } else {
+                    self.shell.share_scroll = 0;
+                    self.shell.share_warning = true
+                }
             }
             ShareAudio if self.shell.share_warning && self.shell.media_open => {
-                v.toggle_share_audio()
+                v.choose(17, 1 - v.choice(17))
             }
-            ShareTarget if self.shell.share_warning && self.shell.media_open => v.cycle_share(),
+            ShareTarget(i) if self.shell.share_warning && self.shell.media_open => {
+                v.pick_share(i.into())
+            }
             ConfirmShare
                 if self.shell.share_warning
                     && self.shell.media_open
@@ -203,69 +211,112 @@ impl ChatScene {
         self.sync_stage_tiles();
         if keyboard {
             // A choice in the question before a share keeps the keyboard.
-            if matches!(c, ShareAudio | ShareTarget) {
+            if matches!(c, ShareAudio | ShareTarget(_)) {
                 self.shell.media_focus = Some(c);
             }
             self.stage_keyboard(c, had);
         }
     }
+    /// What the question lists, but not where all it can do is lead to the
+    /// system's settings.
+    fn share_list(&self) -> usize {
+        let listed = self.voice.as_ref().filter(|v| !v.share_kept());
+        listed.map_or(0, |v| v.share_choices())
+    }
     pub(super) fn media_rect(&self) -> Rect {
         let g = &self.geometry;
         let w = g.w.saturating_sub(20).min(484);
-        let h = g.h.saturating_sub(20).min(224);
+        let rows = self.share_list().clamp(1, 7) as u32;
+        let most = g.h.saturating_sub(20);
+        let h = match self.share_list() {
+            0 => 224,
+            _ => SHARE_REST + rows * SHARE_ROW,
+        };
+        let h = h.min(most);
         Rect::new(((g.w - w) / 2) as i32, ((g.h - h) / 2) as i32, w, h)
+    }
+    /// Where the list stands, whole rows of it.
+    fn share_view(&self) -> Rect {
+        let r = self.media_rect();
+        let rows = r.height.saturating_sub(SHARE_REST) / SHARE_ROW;
+        let rows = rows.clamp(1, self.share_list().max(1) as u32);
+        Rect::new(r.x + 12, r.y + 46, r.width - 24, rows * SHARE_ROW)
+    }
+    /// The first row in sight.
+    fn share_top(&self) -> usize {
+        let seen = (self.share_view().height / SHARE_ROW) as usize;
+        let last = self.share_list().saturating_sub(seen);
+        ((self.shell.share_scroll / i64::from(SHARE_ROW)).max(0) as usize).min(last)
+    }
+    /// The wheel over the question scrolls its list, and nothing behind it.
+    pub(crate) fn share_wheel(&mut self, event: &Event) -> bool {
+        let Event::Wheel(delta) = event else {
+            return false;
+        };
+        if self.shell.share_warning {
+            let seen = i64::from(self.share_view().height);
+            let most = self.share_list() as i64 * i64::from(SHARE_ROW) - seen;
+            let to = self.shell.share_scroll + delta;
+            self.shell.share_scroll = to.clamp(0, most.max(0));
+        }
+        self.shell.share_warning
+    }
+    /// An arrow picks the row before or after, which comes into sight.
+    pub(crate) fn share_step(&mut self, back: bool) {
+        let count = self.share_list();
+        let Some(v) = self.voice.as_mut().filter(|_| count > 0) else {
+            return;
+        };
+        let at = v.share_picked().unwrap_or(0);
+        let to = if back {
+            at.saturating_sub(1)
+        } else {
+            (at + 1).min(count - 1)
+        };
+        v.pick_share(to);
+        if matches!(self.shell.media_focus, Some(ShareTarget(_))) {
+            self.shell.media_focus = Some(ShareTarget(to as u8));
+        }
+        let row = i64::from(SHARE_ROW);
+        let seen = i64::from(self.share_view().height);
+        let y = to as i64 * row;
+        self.shell.share_scroll = (self.share_top() as i64 * row).clamp(y + row - seen, y);
     }
     pub(crate) fn media_buttons(&self) -> Vec<(Control, Rect, &'static str)> {
         let Some(v) = self.voice.as_ref() else {
             return vec![];
         };
-        let r = self.media_rect();
-        let bottom = r.y + r.height as i32 - 12;
-        let w = r.width.saturating_sub(32) / 2;
-        let mut buttons = vec![];
-        let mut add = |c, name, row, right| {
-            buttons.push((
-                c,
-                Rect::new(
-                    r.x + 12 + if right { w as i32 + 8 } else { 0 },
-                    bottom - 34 - row * 40,
-                    w,
-                    34,
-                ),
-                name,
-            ))
-        };
-        if self.shell.share_warning {
-            add(Media, web!("friends.cancel"), 0, false);
-            let go = if v.share_kept() {
-                tr!("Otwórz ustawienia", "Open settings", "Einstellungen öffnen")
-            } else {
-                tr!("Udostępnij", "Share", "Teilen")
-            };
-            add(ConfirmShare, go, 0, true);
-            if v.can_share_audio() {
-                add(
-                    ShareAudio,
-                    if v.sharing_audio() {
-                        tr!("Usuń dźwięk", "Remove audio", "Ton entfernen")
-                    } else {
-                        tr!("Dodaj dźwięk", "Add audio", "Mit Ton")
-                    },
-                    1,
-                    true,
-                );
-            }
-            if v.share_choices() > 1 {
-                add(
-                    ShareTarget,
-                    tr!("Zmień źródło  ›", "Change source  ›", "Quelle wechseln  ›"),
-                    1,
-                    false,
-                );
-            }
-        } else {
+        if !self.shell.share_warning {
             return self.stage_buttons(v);
         }
+        let r = self.media_rect();
+        let bottom = r.y + r.height as i32 - 12;
+        let half = r.width.saturating_sub(32) / 2;
+        let left = Rect::new(r.x + 12, bottom - 34, half, 34);
+        let right = Rect::new(left.x + half as i32 + 8, left.y, half, 34);
+        let kept = v.share_kept();
+        let mut buttons = vec![];
+        if !kept {
+            let view = self.share_view();
+            let top = self.share_top();
+            // Their names are the windows' own; see `share_name`.
+            for n in 0..(view.height / SHARE_ROW) as usize {
+                let y = view.y + (n as u32 * SHARE_ROW) as i32;
+                let row = Rect::new(view.x, y, view.width, SHARE_ROW - 2);
+                buttons.push((ShareTarget((top + n) as u8), row, ""));
+            }
+            if v.can_share_audio() {
+                let sound = Rect::new(r.x + 12, bottom - 76, r.width - 24, 34);
+                buttons.push((ShareAudio, sound, share_sound_label()));
+            }
+        }
+        buttons.push((Media, left, web!("friends.cancel")));
+        let go = if kept {
+            tr!("Otwórz ustawienia", "Open settings", "Einstellungen öffnen")
+        } else {
+            tr!("Udostępnij", "Share", "Teilen")
+        };
+        buttons.push((ConfirmShare, right, go));
         buttons
     }
     /// The question before a share, over the whole window.
@@ -276,43 +327,95 @@ impl ChatScene {
         let r = self.media_rect();
         let x = r.x + 12;
         let end = r.x + r.width as i32 - 12;
+        let tones = &self.appearance.tones;
         s.fill(
             Rect::new(0, 0, self.geometry.w, self.geometry.h),
-            self.appearance.tones.scrim_strong,
+            tones.scrim_strong,
         );
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
-        label(s, x, r.y + 13, end, v.share_warning(), 18, INK);
-        label(s, x, r.y + 44, end, &v.share_label(), 14, LILAC);
-        for (i, line) in share_risks(v).iter().enumerate() {
-            label(s, x, r.y + 68 + i as i32 * 21, end, line, 13, BODY);
+        label(s, x, r.y + 13, end, v.share_title(), 18, INK);
+        let notes = if v.share_kept() {
+            label(s, x, r.y + 44, end, v.share_name(0), 14, LILAC);
+            r.y + 68
+        } else {
+            let view = self.share_view();
+            view.y + view.height as i32 + 6
+        };
+        for (i, line) in share_notes(v).iter().enumerate() {
+            label(s, x, notes + i as i32 * 21, end, line, 13, BODY);
         }
         for (c, b, name) in self.media_buttons() {
-            let bg = match c {
-                Hangup | StopVideo | ConfirmShare => rgb(151, 46, 54),
-                _ => ROOM,
+            let hot = self.share_question_hit() == Some(c);
+            let on = match c {
+                ShareTarget(i) => v.share_picked() == Some(i.into()),
+                ShareAudio => v.shares_audio(),
+                _ => false,
+            };
+            let listed = matches!(c, ShareTarget(_) | ShareAudio);
+            let (bg, ink) = match c {
+                ShareTarget(_) if on => (tones.accent_soft, LILAC),
+                ShareTarget(_) if hot => (OVER, INK),
+                ShareTarget(_) => (PANEL, BODY),
+                ConfirmShare => (BRAND, ON_BRAND),
+                _ => (ROOM, INK),
             };
             s.rounded(b, 8, bg);
-            if self.share_question_hit() == Some(c) || self.shell.media_focus == Some(c) {
+            if self.shell.media_focus == Some(c) || hot && !listed {
                 s.border(b, 8, 1, LILAC);
             }
-            let offset = b.width.saturating_sub(width(name, 13)) / 2;
-            label(
-                s,
-                b.x + offset as i32,
-                LineBox::centred(13, b.y, b.height),
-                b.x + b.width as i32,
-                name,
-                13,
-                INK,
-            );
+            let line = LineBox::centred(13, b.y, b.height);
+            let right = b.x + b.width as i32;
+            if listed {
+                let name = match c {
+                    ShareTarget(i) => v.share_name(i.into()),
+                    _ => name,
+                };
+                label(s, b.x + 10, line, right - 34, name, 13, ink);
+                if c == ShareAudio {
+                    let mark = Rect::new(right - 28, b.y + 8, 18, 18);
+                    s.rounded(mark, 5, if on { BRAND } else { PANEL });
+                    s.border(mark, 5, 1, if on { BRAND } else { DIM });
+                    if on {
+                        icon(s, "check", mark.x + 2, mark.y + 2, 14, ON_BRAND);
+                    }
+                } else if on {
+                    icon(s, "check", right - 26, b.y + 10, 14, LILAC);
+                }
+            } else {
+                let offset = b.width.saturating_sub(width(name, 13)) / 2;
+                label(s, b.x + offset as i32, line, right, name, 13, ink);
+            }
         }
     }
 }
+/// A row of the question's list, and all of the card but the list.
+const SHARE_ROW: u32 = 36;
+const SHARE_REST: u32 = 46 + 6 + 2 * 21 + 6 + 34 + 8 + 34 + 12;
 
-/// What the question before a share warns of, on three lines at most, or
+fn share_sound_label() -> &'static str {
+    tr!("Udostępnij dźwięk", "Share sound", "Ton teilen")
+}
+/// Whose sound goes out with a share. Only Windows gives all of it alone.
+pub(super) fn share_sound_note() -> &'static str {
+    if cfg!(windows) {
+        tr!(
+            "Słychać cały system, także tę rozmowę.",
+            "Shares all system sound, this call too.",
+            "Teilt den ganzen Systemton, auch diesen Anruf."
+        )
+    } else {
+        tr!(
+            "Słychać wszystkie aplikacje oprócz Stellarr.",
+            "Shares every app's sound but Stellarr's.",
+            "Teilt den Ton aller Apps außer Stellarr."
+        )
+    }
+}
+
+/// What the question before a share warns of, on two lines at most, or
 /// how to let the app record the screen, on four.
-pub(super) fn share_risks(v: &stellarr_client::voice::Controller) -> Vec<&'static str> {
+pub(super) fn share_notes(v: &stellarr_client::voice::Controller) -> Vec<&'static str> {
     if v.share_kept() {
         return vec![
             tr!(
@@ -342,38 +445,9 @@ pub(super) fn share_risks(v: &stellarr_client::voice::Controller) -> Vec<&'stati
         "Check private chats and alerts.",
         "Achte auf private Chats und Hinweise."
     )];
-    // Only the Mac's own capture leaves out what this app plays.
-    lines.extend(match (v.sharing_audio(), cfg!(target_os = "macos")) {
-        (true, false) => vec![
-            tr!(
-                "Słychać domyślne wyjście systemu,",
-                "Shares default system output,",
-                "Teilt die Standardausgabe,"
-            ),
-            tr!(
-                "także inne aplikacje i tę rozmowę.",
-                "including other apps and this call.",
-                "auch andere Apps und diesen Anruf."
-            ),
-        ],
-        (true, true) => vec![
-            tr!(
-                "Słychać dźwięk systemu, także inne aplikacje,",
-                "Shares system sound, including other apps,",
-                "Teilt den Systemton, auch andere Apps,"
-            ),
-            tr!(
-                "ale nie Stellarr ani tę rozmowę.",
-                "but not Stellarr or this call.",
-                "aber weder Stellarr noch diesen Anruf."
-            ),
-        ],
-        (false, _) => vec![tr!(
-            "Dźwięk systemu pozostanie wyłączony.",
-            "System audio stays off.",
-            "Systemton bleibt aus."
-        )],
-    });
+    if v.shares_audio() {
+        lines.push(share_sound_note());
+    }
     lines
 }
 
@@ -464,11 +538,12 @@ mod tests {
         enter(&mut scene, Share);
         assert!(scene.shell.share_warning);
         assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
-        assert!(!scene.voice.as_ref().unwrap().sharing_audio());
+        assert!(!scene.voice.as_ref().unwrap().shares_audio());
         enter(&mut scene, ShareAudio);
-        assert!(scene.voice.as_ref().unwrap().sharing_audio());
-        enter(&mut scene, ShareTarget);
-        assert!(!scene.voice.as_ref().unwrap().sharing_audio());
+        assert!(scene.voice.as_ref().unwrap().shares_audio());
+        // Another source keeps the sound, a window as well as a screen.
+        enter(&mut scene, ShareTarget(1));
+        assert!(scene.voice.as_ref().unwrap().shares_audio());
         assert_eq!(
             scene.voice.as_ref().unwrap().share_kind(),
             "Wybór systemowy"
@@ -481,7 +556,7 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         enter(&mut scene, Share);
         assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
-        enter(&mut scene, ShareAudio);
+        // The sound is as it was left.
         enter(&mut scene, ConfirmShare);
         assert!(scene.voice.as_ref().unwrap().sharing_audio());
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Screen));
@@ -511,7 +586,8 @@ mod tests {
         scene.event(Event::Key(Key::Escape), 0);
         scene.open_call_view();
         enter(&mut scene, Share);
-        assert!(!scene.voice.as_ref().unwrap().sharing_audio());
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.shares_audio() && !v.sharing_audio());
         scene.event(Event::Key(Key::Escape), 0);
         enter(&mut scene, Camera);
         // The camera asks nothing: it is on for everybody, and stays on
@@ -528,6 +604,99 @@ mod tests {
         assert!(voice.current.is_none() && voice.source().is_none() && voice.sources.is_empty());
         assert!(!scene.shell.media_open);
     }
+    /// Asks with this many windows beside the whole desktop.
+    fn asked(w: u32, h: u32, windows: usize) -> ChatScene {
+        let mut scene = call(w, h);
+        enter(&mut scene, Share);
+        let names: Vec<_> = (1..=windows).map(|i| format!("Okno {i}")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        scene.voice.as_mut().unwrap().fixture_share_windows(&names);
+        scene
+    }
+    #[test]
+    fn a_window_to_share_is_picked_from_a_list_and_may_have_sound() {
+        for (w, h) in [(320, 300), (1100, 680)] {
+            let mut scene = asked(w, h, 12);
+            let rows = |scene: &ChatScene| -> Vec<u8> {
+                let all = scene.media_buttons().into_iter();
+                all.filter_map(|(c, ..)| match c {
+                    ShareTarget(i) => Some(i),
+                    _ => None,
+                })
+                .collect()
+            };
+            let picked = |scene: &ChatScene| scene.voice.as_ref().unwrap().share_picked();
+            assert_eq!(rows(&scene)[0], 0);
+            // Nothing lies over another, and all of it is on the card.
+            let (card, all) = (scene.media_rect(), scene.media_buttons());
+            for (i, (c, r, _)) in all.iter().enumerate() {
+                assert_eq!(card.intersection(*r), Some(*r), "{c:?}");
+                let over = |(_, o, _): &&(Control, Rect, &str)| r.intersection(*o).is_some();
+                assert!(!all[i + 1..].iter().any(|b| over(&b)), "{c:?}");
+            }
+            let list = scene.share_view();
+            let sound = all.iter().find(|b| b.0 == ShareAudio).unwrap().1;
+            assert!(list.y + list.height as i32 + 6 + 2 * 21 <= sound.y);
+            // The arrows pick and bring what they pick into sight.
+            for _ in 0..20 {
+                scene.event(Event::Key(Key::Down), 0);
+                let at = picked(&scene).unwrap() as u8;
+                assert!(rows(&scene).contains(&at));
+            }
+            assert_eq!(picked(&scene), Some(12));
+            // The wheel goes back up without picking, and never past the end.
+            scene.event(Event::Wheel(-9999), 0);
+            assert_eq!((rows(&scene)[0], picked(&scene)), (0, Some(12)));
+            scene.event(Event::Wheel(9999), 0);
+            assert_eq!(rows(&scene).last(), Some(&12));
+            let (c, r, _) = scene.media_buttons()[0];
+            for event in [Event::Move(r.x + 5, r.y + 5), Event::Down, Event::Up] {
+                scene.event(event, 0);
+            }
+            assert_eq!(c, ShareTarget(picked(&scene).unwrap() as u8));
+            enter(&mut scene, ShareAudio);
+            enter(&mut scene, ConfirmShare);
+            assert!(scene.voice.as_ref().unwrap().sharing_audio());
+        }
+    }
+    #[test]
+    fn the_sound_of_a_share_is_chosen_beside_its_button() {
+        let on = |scene: &ChatScene| scene.voice.as_ref().unwrap().shares_audio();
+        let mut scene = call(1600, 900);
+        scene.call_action(Call::Menu(super::Menu::Screen));
+        for (id, sound) in [(41, true), (40, false), (41, true)] {
+            let rows = scene.pop_buttons();
+            assert!(rows.iter().any(|b| b.0 == Control::Call(Call::Pick(id))));
+            scene.call_action(Call::Pick(id));
+            assert_eq!(on(&scene), sound);
+        }
+        // More has it as well, for a bar too narrow for that panel.
+        let mut scene = call(1100, 680);
+        scene.call_action(Call::Menu(super::Menu::More));
+        let rows = scene.pop_buttons();
+        assert!(rows.iter().any(|b| b.0 == Control::Call(Call::More(6))));
+        scene.call_action(Call::More(6));
+        assert!(on(&scene) && !scene.appearance.open);
+    }
+    #[test]
+    #[ignore = "writes the question before a share to STELLARR_PREVIEW_DIR"]
+    fn share_question_previews() {
+        for (w, h, windows) in [(1100, 680, 12), (1100, 680, 1), (320, 300, 12)] {
+            let mut scene = asked(w, h, windows);
+            enter(&mut scene, ShareAudio);
+            let mut s = Surface::new(w, h);
+            scene.draw(&mut s);
+            crate::room_header::preview(&s, &format!("share-{w}-{windows}"));
+        }
+        for (w, menu) in [(1600, super::Menu::Screen), (1100, super::Menu::More)] {
+            let mut scene = call(w, 680);
+            scene.voice.as_mut().unwrap().choose(17, 1);
+            scene.call_action(Call::Menu(menu));
+            let mut s = Surface::new(w, 680);
+            scene.draw(&mut s);
+            crate::room_header::preview(&s, &format!("share-menu-{w}"));
+        }
+    }
     #[test]
     fn voice_share_kept_by_the_system_leads_to_its_settings() {
         for (w, h) in [(320, 300), (1100, 680)] {
@@ -542,7 +711,7 @@ mod tests {
                 [(Media, "Anuluj"), (ConfirmShare, "Otwórz ustawienia")]
             );
             // The steps end above the buttons.
-            let steps = share_risks(scene.voice.as_ref().unwrap());
+            let steps = share_notes(scene.voice.as_ref().unwrap());
             assert_eq!(steps.len(), 4);
             assert!(card.y + 68 + steps.len() as i32 * 21 <= buttons[0].1.y);
             if w == 1100 {
