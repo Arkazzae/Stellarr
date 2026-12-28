@@ -114,7 +114,7 @@ impl ChatScene {
     /// web's `returnToChannel`.
     pub(crate) fn open_call_view(&mut self) {
         if self.stage_shown() {
-            return;
+            return self.view_new_call();
         }
         if self.popped() {
             return self.media_action(Media);
@@ -136,6 +136,15 @@ impl ChatScene {
             v.stage_hidden(false);
         }
         self.shell.media_open = true;
+    }
+    /// The view stayed on screen while another call took the place of the one
+    /// it was opened for, and is opened for that one now.
+    fn view_new_call(&mut self) {
+        let anew = |v: &stellarr_client::voice::Controller| v.current.is_some() && !v.stage_open();
+        if self.stage_shown() && self.voice.as_ref().is_some_and(anew) {
+            self.show_call();
+            self.sync_stage_tiles();
+        }
     }
     /// Leads to the call's room. False while that has to wait.
     fn go_to_call(&mut self) -> bool {
@@ -236,6 +245,7 @@ impl ChatScene {
         if !self.shell.media_open && self.private_call() && !self.popped() {
             self.show_call()
         }
+        self.view_new_call();
         if self.room_in_call() {
             self.blur_panel();
             if matches!(self.focus.focused, Some(Input | Query)) {
@@ -485,6 +495,42 @@ pub(super) mod tests {
         all.iter().find(|b| b.0 == c).expect("in the window").1
     }
 
+    /// Another device took the call and gave it back, or another channel was
+    /// joined, while the room of the call stayed on screen.
+    #[test]
+    fn a_call_joined_in_an_open_room_has_you_in_it_once() {
+        for replaced in [true, false] {
+            let mut scene = ChatScene::new(1280, 800, 12);
+            let mut v = fixture();
+            // The server still lists the seat the other device had.
+            let mut me = v.members.values().next().unwrap()[0].clone();
+            (me.user_id, me.display_name) = ("me".into(), "Kichnik".into());
+            let people = v.rooms.iter().map(|r| (r.id.clone(), vec![me.clone()]));
+            v.members = people.collect();
+            scene.voice = Some(v);
+            scene.me_id("me".into());
+            scene.activate(Voice(0));
+            scene.voice_update(Update::Connected(1));
+            let named = |scene: &ChatScene| {
+                let v = scene.voice.as_ref().unwrap();
+                let tiles = v.tiles();
+                let names = tiles.iter().map(|t| scene.tile_name(v, t).to_owned());
+                names.collect::<Vec<_>>()
+            };
+            assert_eq!(named(&scene), ["Kichnik"]);
+            if replaced {
+                let why = "Rozmowa została przeniesiona do innej karty lub urządzenia.";
+                scene.voice_update(Update::Failed(1, why));
+                assert!(scene.stage_shown());
+            }
+            scene.activate(Voice(usize::from(!replaced)));
+            assert!(scene.voice.as_ref().unwrap().current.is_some());
+            assert!(scene.stage_shown());
+            assert_eq!(named(&scene), ["Kichnik"], "replaced: {replaced}");
+            // Its pictures are asked for again as well.
+            assert!(scene.voice.as_ref().unwrap().stage_open(), "{replaced}");
+        }
+    }
     #[test]
     fn a_tile_held_while_another_takes_its_place_enlarges_neither() {
         let mut scene = call(1280, 800, 3);
