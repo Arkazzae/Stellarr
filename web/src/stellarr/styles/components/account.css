@@ -606,6 +606,14 @@
     padding: 0 16px;
   }
 
+  /* The words end a little under the face's foot, so that they do not begin
+     right at the banner's edge. */
+  .pf-face > [role="alert"],
+  .pf-face-txt {
+    position: relative;
+    top: 6px;
+  }
+
   .pf-shot-av {
     flex: none;
     margin-top: -32px;
@@ -643,7 +651,7 @@
   }
 
   .pf-preview-bio {
-    padding: 10px 16px 0;
+    padding: 16px 16px 0;
     font-size: var(--text-14);
     line-height: 1.5;
     color: var(--text-muted);
