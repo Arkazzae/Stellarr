@@ -620,7 +620,9 @@ impl Controller {
         self.streams = Default::default();
         self.screens.clear();
         self.routes.screen = Default::default();
-        self.stage = Default::default();
+        // You are the same person in the next call: the room may list you
+        // before its view is opened, and would have you twice.
+        self.stage = stage::Stage::of(self.stage.take_me());
         if self.direct {
             let removed = self.rooms.pop().unwrap();
             self.members.remove(&removed.id);

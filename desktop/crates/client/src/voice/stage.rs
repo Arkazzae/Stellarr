@@ -36,11 +36,27 @@ pub(super) struct Stage {
     /// (VoiceProvider.tsx `watchedShareKey`).
     missed: Option<Track>,
 }
+impl Stage {
+    /// A call's, as it begins, for the person who is in it.
+    pub fn of(me: String) -> Self {
+        Self {
+            me,
+            ..Default::default()
+        }
+    }
+    pub fn take_me(&mut self) -> String {
+        std::mem::take(&mut self.me)
+    }
+}
 
 impl Controller {
     pub fn open_stage(&mut self, me: &str) {
         self.stage.me = me.to_owned();
         self.monitor(true);
+    }
+    /// Whether the call's view was opened for this call.
+    pub fn stage_open(&self) -> bool {
+        self.routes.monitor
     }
     pub fn stage_hidden(&mut self, hidden: bool) {
         if self.routes.monitor && hidden != self.stage.hidden {
@@ -91,10 +107,9 @@ impl Controller {
         self.streams = Default::default();
         self.routes.listen = false;
         self.stage = Stage {
-            me: std::mem::take(&mut self.stage.me),
             hidden: self.stage.hidden,
             missed: self.watching.take().or(self.stage.missed.take()),
-            ..Default::default()
+            ..Stage::of(self.stage.take_me())
         };
         self.send_stage()
     }
