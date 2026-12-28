@@ -881,6 +881,9 @@ impl ChatScene {
         const FACE: i32 = 64;
         const GAP: i32 = 14;
         const BANNER: i32 = 120;
+        /// How far under the face's foot the words end, so that they do not
+        /// begin right at the banner's edge.
+        const DROP: i32 = 6;
         let pr = &self.appearance.profile;
         let label = |kind: Picture, change, add| match kind.url(a) {
             Some(_) => change,
@@ -898,7 +901,7 @@ impl ChatScene {
             ),
         );
         // `.pf-face`: the face, what is wrong with a picture chosen for it,
-        // and the name stand on one foot.
+        // and the name. The words stand on one foot, a little under the face's.
         let pronouns = pr.fields[1].body.trim();
         let from = x + 16 + FACE + GAP;
         let free = (x + w as i32 - 16 - from).max(0) as u32;
@@ -938,11 +941,12 @@ impl ChatScene {
                 web!("account.addAvatar"),
             ),
         );
+        let under = foot + px(DROP);
         if let Some(text) = pr.refused {
             let wide = (left - GAP - from) as u32;
-            r.set(from, foot - said, wide, text, REFUSED);
+            r.set(from, under - said, wide, text, REFUSED);
         }
-        let y = r.set(left, foot - copy, room, &a.display_name, NAME) + px(2);
+        let y = r.set(left, under - copy, room, &a.display_name, NAME) + px(2);
         for (row, dx, text) in lines {
             r.decor(Decor::Text(
                 left + dx,
@@ -956,7 +960,7 @@ impl ChatScene {
         r.resume(foot);
         if !pr.fields[2].body.trim().is_empty() {
             // `.pf-preview-bio`: bold, italic, links and emoji.
-            r.skip(10);
+            r.skip(DROP + 10);
             let wide = w.saturating_sub(32);
             let tall = self.typed_bio(wide, CARD_BIO).height();
             r.decor(Decor::Card(Rect::new(x + 16, r.y(), wide, tall)));
@@ -1792,6 +1796,22 @@ mod tests {
         answer(&mut c, tag, ResultView::Error("x"));
         assert_eq!(error(&c), None);
     }
+    #[test]
+    fn the_name_keeps_clear_of_the_banner() {
+        for (w, h) in [(390, 844), (680, 680), (1280, 800)] {
+            let c = sheet(w, h);
+            let l = c.settings_layout();
+            let banner = rect(&c, Target::Picture(Picture::Banner));
+            let foot = banner.y + banner.height as i32;
+            // The line box of the name, which is the first of the card's.
+            let top = l.decor.iter().find_map(|d| match d {
+                Decor::Text(_, y, _, text, _, _) if text == "Ada Nowak" => Some(y.top(18, 1.)),
+                _ => None,
+            });
+            let gap = top.unwrap() - foot;
+            assert!((5..=8).contains(&gap), "{w}: {gap}");
+        }
+    }
     /// The face hangs over the banner, and that part of it is the face's.
     #[test]
     fn what_lies_on_top_takes_the_pointer() {
@@ -2131,9 +2151,10 @@ mod tests {
                 (face, place(true), field, place(false))
             };
             let (one, eight) = (lay(1), lay(8));
-            // The card has 10 px over the bio and grows by lines of 21.
+            // The words end 6 px under the face, the card has 10 px more
+            // over the bio, and it grows by lines of 21.
             let (face, card, field, row) = one;
-            assert_eq!(card.y, face.y + face.height as i32 + 10, "{w}");
+            assert_eq!(card.y, face.y + face.height as i32 + 16, "{w}");
             assert_eq!((card.height, eight.1.height), (21, 8 * 21), "{w}");
             assert_eq!(eight.2.y - field.y, 7 * 21, "{w}");
             // The form's box is 120 high until its lines of 21.7 need more
