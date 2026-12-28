@@ -38,6 +38,10 @@ pub(super) struct Settings {
     /// Which keys work outside the app's windows.
     #[serde(default)]
     pub outside: outside::Choice,
+    /// Whether a shared screen or window takes along what other programs
+    /// play. It stays with the computer.
+    #[serde(default)]
+    pub share_audio: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -50,6 +54,7 @@ impl Default for Settings {
             devices: Default::default(),
             labels: Default::default(),
             outside: Default::default(),
+            share_audio: false,
         }
     }
 }
@@ -467,6 +472,7 @@ impl Controller {
         self.board_level = settings.soundboard_volume;
         self.board.volume = settings.soundboard_volume;
         self.outside.choice = settings.outside;
+        self.share_audio = settings.share_audio;
     }
     /// Notes the settings as they are now, on every way out to the call.
     pub(super) fn note_settings(&self) {
@@ -480,6 +486,7 @@ impl Controller {
             devices: r.selected.clone(),
             labels: self.labels.clone(),
             outside: self.outside.choice.clone(),
+            share_audio: self.share_audio,
         });
     }
     /// Writes a change still waiting to be written, as when the settings
@@ -540,6 +547,7 @@ mod tests {
         s.push_to_talk = true;
         s.devices = [Some("USB".into()), None, None];
         (s.outside.talk, s.outside.mutes) = (Some(false), true);
+        s.share_audio = true;
         s
     }
 

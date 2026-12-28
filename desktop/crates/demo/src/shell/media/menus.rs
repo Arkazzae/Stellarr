@@ -217,7 +217,7 @@ pub(crate) struct Hung {
 
 /// A choice's parameter and value: tens pick the list, units the entry.
 pub(crate) fn pick(id: u8) -> (u8, u8) {
-    ([3, 4, 11, 16][(id / 10).min(3) as usize], id % 10)
+    ([3, 4, 11, 16, 17][(id / 10).min(4) as usize], id % 10)
 }
 /// What each quality aims for, as the web's menu prints it.
 fn opus_detail(i: u8) -> &'static str {
@@ -331,7 +331,16 @@ pub(crate) fn pick_label(id: u8) -> &'static str {
     match id / 10 {
         0 => opus_label(i),
         1 => noise_label(i),
+        4 => share_sound(i),
         n => video_name(n == 3, i),
+    }
+}
+/// Whether a share has sound, as the screen's panel offers it.
+fn share_sound(i: u8) -> &'static str {
+    if i == 0 {
+        web!("share.noAudio")
+    } else {
+        tr!("Z dźwiękiem", "With sound", "Mit Ton")
     }
 }
 pub(crate) fn action_label(id: u8) -> &'static str {
@@ -341,6 +350,7 @@ pub(crate) fn action_label(id: u8) -> &'static str {
         2 => web!("voice.microphone"),
         4 => web!("voiceBar.cinema"),
         5 => web!("voiceBar.invitePerson"),
+        6 => tr!("Dźwięk ekranu", "Screen sound", "Bildschirmton"),
         _ => web!("voice.camera"),
     }
 }
@@ -422,7 +432,38 @@ impl ChatScene {
                 rows.push(Row::Sep);
                 rows.push(Row::Footer(web!("voiceBar.moreVideoSettings")));
             }
-            Menu::Screen => video(&mut rows, true),
+            Menu::Screen => {
+                video(&mut rows, true);
+                if v.can_share_audio() {
+                    let now = v.choice(17);
+                    rows.push(Row::Sep);
+                    rows.push(Row::Caption(tr!("Dźwięk", "Sound", "Ton")));
+                    for i in 0..2 {
+                        rows.push(Row::Pick(
+                            40 + i,
+                            share_sound(i).into(),
+                            String::new(),
+                            i == now,
+                        ));
+                    }
+                    let hint = if v.sharing() && v.sharing_audio() != (now == 1) {
+                        tr!(
+                            "Zadziała przy następnym udostępnieniu.",
+                            "Takes effect the next time you share.",
+                            "Gilt ab der nächsten Freigabe."
+                        )
+                    } else if now == 1 {
+                        super::share_sound_note()
+                    } else {
+                        tr!(
+                            "Inni zobaczą sam obraz.",
+                            "Others only see the picture.",
+                            "Andere sehen nur das Bild."
+                        )
+                    };
+                    rows.push(Row::Hint(hint.into()));
+                }
+            }
             Menu::More => {
                 rows.push(Row::Head(
                     web!("voiceBar.moreCallOptions"),
@@ -459,6 +500,11 @@ impl ChatScene {
                 ));
                 rows.push(Row::Action(2, "mic", action_label(2), false));
                 rows.push(Row::Action(3, "camera", action_label(3), false));
+                // A narrow bar has no panel of the screen's.
+                if v.can_share_audio() {
+                    let on = v.shares_audio();
+                    rows.push(Row::Action(6, "screencast", action_label(6), on));
+                }
             }
             Menu::Board => {}
         }
@@ -844,6 +890,11 @@ impl ChatScene {
             Call::More(1) => self.shell.stage_full = !self.shell.stage_full,
             Call::More(4) => self.media_action(Cinema),
             Call::More(5) => self.invite_from_call(),
+            Call::More(6) => {
+                if let Some(v) = self.voice.as_mut() {
+                    v.choose(17, 1 - v.choice(17))
+                }
+            }
             Call::Footer | Call::More(_) => self.more_settings(),
             _ => {}
         }

@@ -531,7 +531,7 @@ impl Controller {
                 return self.send_stage();
             }
             Some(Source::Screen) if self.current.is_some() && !self.sharing() => {
-                let system = self.share_audio && self.can_share_audio();
+                let system = self.shares_audio();
                 self.share_epoch += 1;
                 self.solved(problem::Kind::Screen);
                 self.sharing = Some(Arc::new(video::Permit::publish(system)));
@@ -618,7 +618,6 @@ impl Controller {
         self.routes.listen = false;
         self.sources.clear();
         self.streams = Default::default();
-        self.share_audio = false;
         self.screens.clear();
         self.routes.screen = Default::default();
         self.stage = Default::default();

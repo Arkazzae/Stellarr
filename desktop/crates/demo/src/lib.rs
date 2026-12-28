@@ -878,6 +878,7 @@ impl ChatScene {
             || self.pointer_event(&event)
             || self.escape_event(&event, now_ms)
             || self.ring_key(&event)
+            || self.share_wheel(&event)
             || self.consent_event(&event)
             || self.restart_event(&event)
         {

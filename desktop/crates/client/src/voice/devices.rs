@@ -419,7 +419,7 @@ fn changing_the_microphone_keeps_the_mute_as_on_the_web() {
 impl Controller {
     /// The current choice of a listed parameter: Opus target (3), noise
     /// suppression mode (4) and playback profile (9) in the web's order,
-    /// camera (11) or screen (16) preset.
+    /// camera (11) or screen (16) preset, and whether a share has sound (17).
     pub fn choice(&self, index: u8) -> u8 {
         match index {
             3 => self.routes.tuning.opus,
@@ -427,6 +427,7 @@ impl Controller {
             9 => self.routes.tuning.profile,
             11 => self.routes.quality,
             16 => self.routes.screen_quality,
+            17 => u8::from(self.shares_audio()),
             _ => 0,
         }
     }
@@ -442,6 +443,7 @@ impl Controller {
             (9, 0..=3) => t.preset(value),
             (11, _) if within(Source::Camera) => self.routes.quality = value,
             (16, _) if within(Source::Screen) => self.routes.screen_quality = value,
+            (17, 0..=1) => self.share_audio = value == 1,
             _ => return,
         }
         self.send();
@@ -451,7 +453,7 @@ impl Controller {
 fn menus_choose_listed_parameters_within_range() {
     let (mut v, _) = fresh_controller(vec![], HashMap::new());
     // Cameras have three presets, screens four.
-    for (index, value, past) in [(3, 5, 6), (4, 2, 5), (11, 2, 3), (16, 3, 4)] {
+    for (index, value, past) in [(3, 5, 6), (4, 2, 5), (11, 2, 3), (16, 3, 4), (17, 1, 2)] {
         v.choose(index, value);
         assert_eq!(v.choice(index), value);
         v.choose(index, past);
