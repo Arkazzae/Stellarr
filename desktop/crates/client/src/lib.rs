@@ -17,6 +17,8 @@ pub mod display;
 #[cfg(target_os = "macos")]
 pub mod dock;
 pub mod drafts;
+#[cfg(target_os = "linux")]
+pub mod drops;
 mod e2ee;
 pub use e2ee::keep_on_device;
 pub mod encryption;
