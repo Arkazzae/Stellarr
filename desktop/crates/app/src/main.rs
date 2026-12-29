@@ -857,6 +857,12 @@ struct State {
     wake: EventLoopProxy<crate::Wake>,
     #[cfg(feature = "shots")]
     shots: shots::Control,
+    /// Last, so that it goes last: the event loop is gone before the state
+    /// is, and with it the connection to the display unless this keeps it.
+    /// The windows do not, and a driver that says goodbye on a closed
+    /// connection crashes, as NVIDIA's does on Wayland.
+    #[cfg(target_os = "linux")]
+    _display: winit::event_loop::OwnedDisplayHandle,
 }
 
 impl State {
@@ -961,6 +967,8 @@ impl State {
             #[cfg(feature = "shots")]
             shots: Default::default(),
             wake,
+            #[cfg(target_os = "linux")]
+            _display: events.owned_display_handle(),
         };
         state.scene.coarse(state.coarse);
         state.scene.scheme(state.look.system_light());
