@@ -186,6 +186,9 @@ enum Wake {
     Dock(stellarr_client::dock::Told),
     /// One of the call's keys, heard while another window has the keyboard.
     Outside(outside::Told),
+    /// Files held over the main window or dropped on it, on Wayland.
+    #[cfg(target_os = "linux")]
+    Files(stellarr_client::drops::Told),
     /// A line of the picture harness's script.
     #[cfg(feature = "shots")]
     Shots(String),
@@ -199,6 +202,20 @@ fn gpu_waker(wake: EventLoopProxy<Wake>) -> gpu::Waker {
             let _ = wake.send_event(Wake::Gpu);
         }
     })
+}
+
+/// What winit says itself of files dragged over a window on the other
+/// systems.
+#[cfg(target_os = "linux")]
+fn files_told(told: stellarr_client::drops::Told) -> Vec<WindowEvent> {
+    use stellarr_client::drops::Told;
+    match told {
+        // The files are named only once they are dropped.
+        Told::Over => vec![WindowEvent::HoveredFile(Default::default())],
+        Told::Away => vec![WindowEvent::HoveredFileCancelled],
+        // The first of them ends the hover.
+        Told::Dropped(files) => files.into_iter().map(WindowEvent::DroppedFile).collect(),
+    }
 }
 
 /// The address of the window's view, by which the client finds it.
@@ -804,6 +821,8 @@ fn smoke_input(scene: &mut Session, frames: usize, w: u32, h: u32, now: u64) -> 
 }
 
 struct State {
+    #[cfg(target_os = "linux")]
+    _drops: Option<stellarr_client::drops::Drops>,
     main: Win,
     popout: Option<Win>,
     pip: Option<Win>,
@@ -887,7 +906,22 @@ impl State {
         };
         let mut scene = Session::new(wake.clone(), sample, mode == Mode::Smoke);
         let stage_bench = measured && stage_bench::setup(&mut scene);
+        #[cfg(target_os = "linux")]
+        let drops = matches!(mode, Mode::Interactive | Mode::Pacing)
+            .then(|| {
+                let wake = wake.clone();
+                stellarr_client::drops::Drops::follow(
+                    events.owned_display_handle(),
+                    &*main.window,
+                    move |told| {
+                        let _ = wake.send_event(Wake::Files(told));
+                    },
+                )
+            })
+            .flatten();
         let mut state = Self {
+            #[cfg(target_os = "linux")]
+            _drops: drops,
             main,
             popout: None,
             pip: None,
@@ -2625,6 +2659,13 @@ impl ApplicationHandler<Wake> for App {
             #[cfg(target_os = "macos")]
             Wake::Dock(told) => s.told(events, told, self.mode),
             Wake::Outside(told) => s.key_outside(told),
+            #[cfg(target_os = "linux")]
+            Wake::Files(told) => {
+                let id = s.main.window.id();
+                for event in files_told(told) {
+                    self.window_event(events, id, event)
+                }
+            }
             #[cfg(feature = "shots")]
             Wake::Shots(line) => s.shots(events, &line),
         }

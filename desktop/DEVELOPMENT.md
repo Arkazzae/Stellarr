@@ -88,6 +88,7 @@ The tests use generated media and simulated authenticators. Before a release, tr
 - the talk key and the mutes while another program is in front: a full-screen game, a program run as administrator on Windows, the permission on macOS, the questions of KDE, GNOME and Hyprland on Wayland, and a key let go of while the computer sleeps;
 - notifications, their sound, and a click on one whose channel is gone;
 - signing in with a real identity provider and with a real security key;
+- files dragged from a file manager onto the window, let go of there and carried away again, on Wayland and on X11;
 - starting with the system, and an AppImage that has moved since that was turned on;
 - on a Mac, opening the downloaded disk image as the [installation guide](packaging/README.md#macos) says, and an update: the keychain's question, the permissions asked again and the login item;
 - an update of the deb, of the rpm and of the Arch package, where the system asks for the administrator's password;

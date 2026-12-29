@@ -88,6 +88,11 @@ ashpd = { version = "0.11.1", default-features = false, features = ["async-std"]
 libloading = "0.8.9"
 # The one the window library brings.
 x11rb = { version = "0.13.2", default-features = false }
+percent-encoding = "2"
+raw-window-handle = "0.6"
+rustix = { version = "1", features = ["event"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "0.13.2", default-features = false, features = ["xtest"] }
