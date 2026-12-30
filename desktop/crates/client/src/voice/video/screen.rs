@@ -102,7 +102,17 @@ impl Controller {
             #[cfg(windows)]
             windows::enumerate(&mut self.screens);
         }
-        self.routes.screen = self.screens[0].clone();
+        self.select_first_share();
+    }
+    fn select_first_share(&mut self) {
+        // Even with permission, macOS can return no displays or windows.
+        // Report the failure without reusing a previous source.
+        if let Some(first) = self.screens.first() {
+            self.routes.screen = first.clone();
+        } else {
+            self.cancel_share();
+            self.problem = Some(problem::Problem::video(Source::Screen, ERROR));
+        }
     }
     /// Whether the system itself asks what to share, so that the app has
     /// nothing to ask before it.
@@ -289,6 +299,17 @@ fn no_fallback_or_window_title_in_command() {
     assert!(window.gdi_input().is_err());
     assert_eq!(format!("{window:?}"), "Okno");
     assert_eq!(Screen::Desktop.gdi_input(), Ok("desktop".into()));
+}
+#[test]
+fn no_sources_to_share_leaves_the_call_running_without_a_share() {
+    let mut v = fresh_controller(vec![], HashMap::new()).0;
+    v.call("id", "Ada", "peer", false);
+    v.routes.screen = Screen::Kept;
+    v.select_first_share();
+    assert_eq!(v.problem.as_ref().unwrap().kind, problem::Kind::Screen);
+    assert_eq!(v.routes.screen, Screen::default());
+    assert!(v.current.is_some() && !v.sharing());
+    assert_eq!(v.share_choices(), 0);
 }
 #[test]
 fn the_systems_own_question_is_the_only_one_where_it_has_one() {

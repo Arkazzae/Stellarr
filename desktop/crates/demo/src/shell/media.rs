@@ -158,7 +158,7 @@ impl ChatScene {
                 v.prepare_share();
                 if v.share_asked_by_system() {
                     v.capture(Some(Source::Screen))
-                } else {
+                } else if v.share_choices() > 0 {
                     self.shell.share_scroll = 0;
                     self.shell.share_warning = true
                 }
@@ -240,7 +240,12 @@ impl ChatScene {
         let r = self.media_rect();
         let rows = r.height.saturating_sub(SHARE_REST) / SHARE_ROW;
         let rows = rows.clamp(1, self.share_list().max(1) as u32);
-        Rect::new(r.x + 12, r.y + 46, r.width - 24, rows * SHARE_ROW)
+        Rect::new(
+            r.x + 12,
+            r.y + 46,
+            r.width.saturating_sub(24),
+            rows * SHARE_ROW,
+        )
     }
     /// The first row in sight.
     fn share_top(&self) -> usize {
@@ -306,7 +311,7 @@ impl ChatScene {
                 buttons.push((ShareTarget((top + n) as u8), row, ""));
             }
             if v.can_share_audio() {
-                let sound = Rect::new(r.x + 12, bottom - 76, r.width - 24, 34);
+                let sound = Rect::new(r.x + 12, bottom - 76, view.width, 34);
                 buttons.push((ShareAudio, sound, share_sound_label()));
             }
         }
