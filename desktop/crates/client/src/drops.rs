@@ -172,7 +172,10 @@ fn take(connection: &Connection, offer: &WlDataOffer, stopped: &PipeReader) -> V
         offer.finish();
     }
     offer.destroy();
-    files(&list.unwrap_or_default())
+    files(
+        &list.unwrap_or_default(),
+        rustix::system::uname().nodename().to_bytes(),
+    )
 }
 
 /// All that comes through the pipe, unless it takes too long, is too much or
@@ -203,13 +206,23 @@ fn read(mut list: PipeReader, stopped: &PipeReader) -> Option<Vec<u8>> {
 }
 
 /// The files on this computer a `text/uri-list` names (RFC 2483).
-fn files(list: &[u8]) -> Vec<PathBuf> {
+fn files(list: &[u8], local: &[u8]) -> Vec<PathBuf> {
     list.split(|byte| matches!(byte, b'\r' | b'\n' | 0))
         .filter_map(|line| {
             let rest = line.strip_prefix(b"file:")?;
             let path = match rest.strip_prefix(b"//") {
-                // Past the computer's name, which is mostly left out.
-                Some(named) => &named[named.iter().position(|byte| *byte == b'/')?..],
+                // A file on another computer may have the same path as a
+                // local one. Never attach the local one in its place.
+                Some(named) => {
+                    let (host, path) = named.split_at(named.iter().position(|byte| *byte == b'/')?);
+                    if !host.is_empty()
+                        && !host.eq_ignore_ascii_case(b"localhost")
+                        && !host.eq_ignore_ascii_case(local)
+                    {
+                        return None;
+                    }
+                    path
+                }
                 None => rest,
             };
             let path: Vec<u8> = percent_encoding::percent_decode(path).collect();
@@ -392,7 +405,7 @@ mod tests {
             file://desk\r\n\
             file:///tmp/no%00.txt\r\n\
             file:///tmp/%FF\0";
-        let named = files(list);
+        let named = files(list, b"desk");
         let odd = std::ffi::OsString::from_vec(b"/tmp/\xff".to_vec());
         assert_eq!(
             named,
@@ -403,7 +416,19 @@ mod tests {
                 odd.into(),
             ]
         );
-        assert!(files(b"").is_empty());
+        assert!(files(b"", b"desk").is_empty());
+    }
+
+    #[test]
+    fn a_remote_file_never_names_a_local_attachment() {
+        let list = b"file://elsewhere/tmp/private.txt\r\n\
+            file://desk@elsewhere/tmp/private.txt\r\n\
+            file://LOCALHOST/tmp/a.txt\r\n\
+            file://Desk/tmp/b.txt\r\n";
+        assert_eq!(
+            files(list, b"desk"),
+            [PathBuf::from("/tmp/a.txt"), PathBuf::from("/tmp/b.txt")]
+        );
     }
 
     #[test]
