@@ -1364,8 +1364,8 @@ fn an_activity_may_play_before_anybody_pressed_anything_in_it() {
 }
 
 /// Composited on the processor, the engine leaves out the whole frame of an
-/// activity that draws with WebGPU, and the person saw black. Linux has no
-/// WebGPU here, and there WebGL needs the switch.
+/// activity that draws with WebGPU, and the person saw black. Linux has
+/// WebGPU only with Vulkan, and without it WebGL needs the switch.
 #[test]
 fn the_engine_composites_an_activity_where_it_can_draw_it() {
     let dir = folder("composited");
@@ -1380,6 +1380,10 @@ fn the_engine_composites_an_activity_where_it_can_draw_it() {
     };
     let linux = cfg!(target_os = "linux");
     assert_eq!([false, true].map(on_processor), [linux, true]);
+    let vulkan = |player| setup::composites(player, true);
+    let activity = linux.then_some("enable-features=Vulkan");
+    assert_eq!(vulkan(false), activity);
+    assert_eq!(vulkan(true), Some("disable-gpu-compositing"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

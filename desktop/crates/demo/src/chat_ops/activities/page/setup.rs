@@ -6,6 +6,7 @@
 use super::pump::origin;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -61,14 +62,38 @@ pub(super) fn sandbox() -> bool {
 
 /// Has the engine composite a page on the processor. It then leaves out the
 /// whole frame of a page that draws with WebGPU, so an activity gets this only
-/// on Linux, where the engine has no WebGPU to offer without a display and
+/// on Linux without [VULKAN], where the engine has no WebGPU to offer and
 /// composites so anyway: left to find that out as a page starts, it takes
 /// away the WebGL context of a quick one, whose canvas stays blank.
 const ON_PROCESSOR: &str = "disable-gpu-compositing";
 
+/// Has the engine on Linux composite with Vulkan, without which it offers no
+/// WebGPU where it has no display. WebGL stays on OpenGL: told to draw that
+/// with Vulkan too (`use-angle=vulkan`), an engine whose Vulkan does not start
+/// has no WebGL left.
+const VULKAN: &str = "enable-features=Vulkan";
+
+/// Whether the app draws its own window with Vulkan on a graphics card.
+static ON_VULKAN: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn drawn_with_vulkan(on: bool) {
+    ON_VULKAN.store(on, Ordering::Relaxed)
+}
+
+/// The switch that says what puts a page together. A player draws with no
+/// WebGPU.
+pub(super) fn composites(player: bool, vulkan: bool) -> Option<&'static str> {
+    let linux = cfg!(target_os = "linux");
+    match (player, vulkan) {
+        (false, true) if linux => Some(VULKAN),
+        (false, _) if !linux => None,
+        _ => Some(ON_PROCESSOR),
+    }
+}
+
 /// The engine switches every helper starts with. The helper paints off
-/// screen, so on Linux it needs no display (`ozone-platform=headless`) and
-/// composites on the processor ([ON_PROCESSOR]). WebGL keeps the software
+/// screen, so on Linux it needs no display (`ozone-platform=headless`); what
+/// composites is up to the page ([Setup::switches_for]). WebGL keeps the software
 /// renderer for a machine whose GPU does not start
 /// (`enable-unsafe-swiftshader`). A page may play at once: the person asked
 /// for it with a press the engine never hears of, since it was in the app,
@@ -85,7 +110,6 @@ pub(super) fn engine_switches() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
         switches.push("ozone-platform=headless".into());
-        switches.push(ON_PROCESSOR.into());
         let (mouse, touch) = stellarr_client::system::pointers();
         switches.push(pointers(mouse, touch));
     }
@@ -295,11 +319,9 @@ impl Setup {
     /// accepted for either.
     pub(super) fn switches_for(&self, open: &Open) -> Vec<String> {
         let mut switches = self.switches.clone();
+        let vulkan = ON_VULKAN.load(Ordering::Relaxed);
+        switches.extend(composites(open.player, vulkan).map(String::from));
         if open.player {
-            // It draws with no WebGPU.
-            if !cfg!(target_os = "linux") {
-                switches.push(ON_PROCESSOR.into());
-            }
             switches.push(PLAYER_SWITCH.into());
         } else if open.pass.is_none()
             && let Some(key) = (self.pinned)(&open.origin)

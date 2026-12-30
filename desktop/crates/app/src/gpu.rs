@@ -120,6 +120,10 @@ impl Gpu {
                 ..Default::default()
             })
             .await?;
+        // One that the processor plays is no card.
+        stellarr_demo::ChatScene::drawn_with_vulkan(
+            info.backend == w::Backend::Vulkan && info.device_type != w::DeviceType::Cpu,
+        );
         let lost = Arc::new(AtomicBool::new(false));
         let lose = {
             let lost = lost.clone();

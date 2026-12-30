@@ -275,7 +275,7 @@ Known differences:
 - Such an activity starts no service worker, cannot lead its frame to another address, and needs a certificate that browsers accept for its address, also when you accepted the server's own by hand.
 - The preview for authors of activities runs in the web's development server, not in the app.
 - Pages do not play H.264 or AAC.
-- On Linux a page gets no WebGPU.
+- On Linux a page gets WebGPU only where the app itself draws with Vulkan on a graphics card.
 - `session.shell.keyboard.hold()` changes nothing in the app, which has no browser shortcuts.
 - In a page a list stops when the finger lifts; a browser lets it run on.
 - A finger held on a page's text selects the word, without the browser's handles to move the ends.

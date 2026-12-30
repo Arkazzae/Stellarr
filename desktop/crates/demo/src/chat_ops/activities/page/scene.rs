@@ -157,6 +157,11 @@ impl ChatScene {
             let _ = end.recv_timeout(until.saturating_duration_since(Instant::now()));
         }
     }
+    /// The app found out what draws its window. On Linux the activities that
+    /// open from here on get WebGPU where that is Vulkan on a graphics card.
+    pub fn drawn_with_vulkan(on: bool) {
+        super::setup::drawn_with_vulkan(on)
+    }
     /// Starts the engine beside the app, has it draw a page of no instance
     /// and closes it: what it is, or why it does not run here. In plain
     /// English, for a terminal.
