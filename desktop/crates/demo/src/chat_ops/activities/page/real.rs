@@ -283,8 +283,11 @@ fn orbita_runs_as_a_page_on_the_stage_in_the_room_and_in_full_screen() {
 fn a_games_canvas_fills_the_scene_in_full_screen_and_the_room() {
     let page = include_str!("../../../../../engine-helper/tests/screen/index.html");
     let provider = provider::Provider::start(page);
-    // Only macOS is sure to have what WebGPU draws with.
-    let kinds: &[&str] = if cfg!(target_os = "macos") {
+    // Only macOS is sure to have what WebGPU draws with. On Linux
+    // `STELLARR_ENGINE_VULKAN` says that this machine has it.
+    let vulkan = std::env::var_os("STELLARR_ENGINE_VULKAN").is_some();
+    setup::drawn_with_vulkan(vulkan);
+    let kinds: &[&str] = if cfg!(target_os = "macos") || vulkan {
         &["webgpu", "webgl2"]
     } else {
         &["webgl2"]
