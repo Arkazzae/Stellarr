@@ -172,12 +172,12 @@ flowchart LR
 | The instance's own storage limits (each account's stored bytes, the instance's, free disk) | Set by the instance | `quota` |
 | `graceSeconds` / `emptySeconds` / `maxParticipants` | `10 s` · `120 s` · `128` | Disconnect eviction / room state reset / `429` (`The session is full.`) |
 | Dev preview bundle (`stellarr dev --instance`) | `16 MiB` / `1,024` files | `413` (`Preview exceeds 16 MiB or 1024 files.`) |
-| Published release archive (`stellarr pack` / `validate`) | `256 MiB` / `8,192` files | `413` (`Release exceeds 256 MiB or 8192 files.`) |
+| Published release archive (`stellarr pack` / `validate`) | `STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB` (1–768, default 256) for both the ZIP and its expanded contents, up to 8,192 files | An oversized upload declaration returns `413`. Review rejects oversized expanded files. |
 | `media.gifs` searches / loads (per frame, sliding minute; a reloaded frame keeps its budget) | `30 / min` · `120 / min` | `rateLimited` |
 | `media.gifs` loads in flight / waiting (per frame) | `4` · `32` | Extra loads wait; past `32` waiting, `rateLimited` |
 | `media.gifs` image size | `4 MiB` (`preview`) · `8 MiB` (`full`) | `failed` |
 | `media.gifs` page | `limit` `1–24` (default `12`), `offset` `0–4999`, query `≤ 50` characters | Clamped |
-| `assets` files reachable *(since `0.6.0`; `sdk/host/assets.js`)* | The frame's own release (`≤ 8,192` files, `≤ 256 MiB`); paths `≤ 512` bytes without `%`, `?`, `#`, `:`, `\`, control characters, empty or dot-led segments, `_stellarr` or `node_modules` | `notFound`, before anything is fetched |
+| `assets` files reachable *(since `0.6.0`; `sdk/host/assets.js`)* | The frame's own release (`≤ 8,192` files, instance package limit at installation); paths `≤ 512` bytes without `%`, `?`, `#`, `:`, `\`, control characters, empty or dot-led segments, `_stellarr` or `node_modules` | `notFound`, before anything is fetched |
 | `assets` downloads in flight / requests waiting (per frame) | `4` · `64` | Extra requests wait; past `64` waiting, `rateLimited` |
 | `assets` stall | `30 s` without bytes | `failed` |
 | `assets` device budget (all activities, per browser profile) | `2 GiB` | The releases used longest ago are deleted first; a file that cannot fit arrives uncached |
@@ -188,7 +188,7 @@ flowchart LR
 ## 5. Open platform questions (*Open*)
 
 1. **Instances without `STELLARR_ACTIVITY_DOMAIN`:** Should bare-IP or self-signed deployments serve built-in first-party activities only?
-2. **Multi-hundred-MB asset packs:** *Decided on 2026-11-30 ([design](../docs/sdk/large-assets.md), §7 Q1–Q8); stage 1 implemented in `0.6.0`.* `session.assets` keeps a release's files on players' devices in the web client's own store (§3), unless the owner turned that off for the installation (§4). Proposed next: per-file hashes so an Update downloads only what changed, the dedicated origin through the same bridge, streaming and Storage Buckets, then packs beyond `256 MiB` stored outside SQLite. Still open: excluding those packs from `.zip` backups and fetching them again on restore (§7 Q9).
+2. **Multi-hundred-MB asset packs:** *Decided on 2026-11-30 ([design](../docs/sdk/large-assets.md), §7 Q1–Q8); stage 1 implemented in `0.6.0`.* `session.assets` keeps a release's files on players' devices in the web client's own store (§3), unless the owner turned that off for the installation (§4). Proposed next: per-file hashes so an Update downloads only what changed, the dedicated origin through the same bridge, streaming and Storage Buckets, then storing larger packs outside SQLite. Still open: excluding those packs from `.zip` backups and fetching them again on restore (§7 Q9).
 3. **Private GitHub repositories:** *Partly answered:* the owner installs and updates from the archive `stellarr pack` wrote (§4), so a private repository needs no public release and the instance no token. Still open: repository tokens in Cockpit, for update checks of private repositories.
 4. **Persistent collaborative documents:** Retention rules beyond `emptySeconds` (`120 s`) for whiteboards and shared notes. *Partly answered:* `session.storage` (§3) keeps records and boards on the server until the owner uninstalls the activity or deletes its data. Files followed in the same scopes (`storage.files`). *Since `0.6.2`*, `records.watch` tells other frames of a write without `send()`, and `session.storage.mine` keeps an account's own documents. Still open: access to a record narrower than its scope.
 5. **External bots:** The [bot contract](BOT-CONTRACT.md), confirmed and implemented on 2026-12-03, covers external workers, per-server installation and slash commands. Voice and music remain open.

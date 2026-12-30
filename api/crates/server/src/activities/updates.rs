@@ -73,8 +73,8 @@ pub(super) fn newer(installed: &str, found: &str) -> ApiResult<bool> {
 }
 
 /// The newer version `entry`'s repository offers, and its release page.
-async fn look(entry: &Installed) -> ApiResult<Option<(String, String)>> {
-    let selection = releases::discover(&entry.source, Some(&entry.manifest.id)).await?;
+async fn look(entry: &Installed, limit: u64) -> ApiResult<Option<(String, String)>> {
+    let selection = releases::discover(&entry.source, Some(&entry.manifest.id), limit).await?;
     let choice = selection.entries.first().ok_or_else(ApiError::not_found)?;
     Ok(newer(&entry.manifest.version, &choice.entry.version)?
         .then(|| (choice.entry.version.clone(), choice.release.clone())))
@@ -140,7 +140,7 @@ pub(super) fn carry_over(
 /// Looks at `entry`'s repository once and keeps what it found, a failure
 /// included. The caller holds a download slot.
 pub(super) async fn check(state: &AppState, entry: &Installed) -> ApiResult<Looked> {
-    let found = look(entry).await;
+    let found = look(entry, state.settings().activity_package_limit).await;
     let now = Timestamp::now();
     let (check, limited, next) = match found {
         Ok(newer) => {

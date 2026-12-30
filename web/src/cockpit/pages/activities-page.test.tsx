@@ -494,6 +494,19 @@ describe("ActivitiesPage", () => {
       return waiting;
     }
 
+    it("uses the instance limit before sending a ZIP", async () => {
+      api.mockResolvedValue({ activities: [], hosting: true, checkHours: 12, packageLimitBytes: 1024 * 1024 });
+      const user = userEvent.setup();
+      render(<ActivitiesPage />);
+      await user.click(await screen.findByRole("button", { name: "Dodaj aktywność" }));
+      await user.click(screen.getByRole("tab", { name: "Plik" }));
+      expect(screen.getByText(/wynosi 1\sMiB/)).toBeTruthy();
+      await user.upload(screen.getByLabelText("Paczka aktywności (.zip)"), zip(1024 * 1024 + 1));
+      await user.click(screen.getByRole("button", { name: "Wyślij i przejrzyj" }));
+      expect(await screen.findByText(/Paczka przekracza limit/)).toBeTruthy();
+      expect(sent("/uploads")).toHaveLength(0);
+    });
+
     it("is sent in parts, reviewed and installed, then updated by a newer one", async () => {
       const library: ReturnType<typeof installed>[] = [];
       const waiting = instance(library, [board("1.0.0"), board("1.1.0", ["media.gifs"])]);
@@ -504,6 +517,7 @@ describe("ActivitiesPage", () => {
       await user.click(screen.getByRole("button", { name: "Dodaj aktywność" }));
       const dialog = screen.getByRole("dialog");
       await user.click(within(dialog).getByRole("tab", { name: "Plik" }));
+      expect(within(dialog).getByText(/wynosi 256\sMiB/)).toBeTruthy();
       const send = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Wyślij i przejrzyj" }) as HTMLButtonElement;
       expect(send().disabled).toBe(true);
       await user.upload(within(dialog).getByLabelText("Paczka aktywności (.zip)"), zip(2.5 * 1024 * 1024));

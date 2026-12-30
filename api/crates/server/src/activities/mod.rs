@@ -308,6 +308,7 @@ async fn list(State(state): State<AppState>, _: InstanceOwner) -> ApiResult<Json
         .collect::<Vec<_>>();
     Ok(Json(json!({
         "activities": entries,
+        "packageLimitBytes": state.settings().activity_package_limit,
         "hosting": state.settings().activity_domain.is_none() || live::config(&state).is_ok(),
         "checkHours": updates::INTERVAL.as_secs() / 3600,
     })))
@@ -337,7 +338,10 @@ async fn discover(State(state): State<AppState>, request: Request) -> ApiResult<
     let _slot = DOWNLOADS
         .try_acquire()
         .map_err(|_| invalid("The installer is busy. Try again shortly."))?;
-    Ok(Json(json!(releases::discover(&input.url, None).await?)))
+    let limit = state.settings().activity_package_limit;
+    Ok(Json(json!(
+        releases::discover(&input.url, None, limit).await?
+    )))
 }
 async fn review(State(state): State<AppState>, request: Request) -> ApiResult<Json<Value>> {
     resolve(
@@ -360,7 +364,8 @@ async fn resolve(state: &AppState, input: Option<Review>, save: bool) -> ApiResu
     let _slot = DOWNLOADS
         .try_acquire()
         .map_err(|_| invalid("The installer is busy. Try again shortly."))?;
-    let selection = releases::discover(&input.url, Some(&input.id)).await?;
+    let limit = state.settings().activity_package_limit;
+    let selection = releases::discover(&input.url, Some(&input.id), limit).await?;
     let choice = selection.entries.first().ok_or_else(ApiError::not_found)?;
     let entry = &choice.entry;
     if let Some(expected) = input.update {
@@ -384,7 +389,7 @@ async fn resolve(state: &AppState, input: Option<Review>, save: bool) -> ApiResu
             "The release changed. Review the new version before installation.",
         ));
     }
-    let package = releases::package(choice).await?;
+    let package = releases::package(choice, limit).await?;
     let arriving = Arriving {
         source: selection.source,
         release: Some(choice.release.clone()),

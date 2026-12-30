@@ -42,7 +42,12 @@ docker compose up -d
 | `STELLARR_PUBLIC_URL` | origin URL | empty | Explicit public origin (`http://` or `https://`, no path/query/fragment), overriding `STELLARR_DOMAIN` + `STELLARR_PUBLIC_PORT`. |
 | `STELLARR_ACTIVITY_DOMAIN` | DNS suffix | empty | Installed activities use the instance's HTTPS address by default. To use dedicated hostnames, set a suffix (e.g. `activities.example.com`), keep the instance hostname outside it, and route wildcard DNS and trusted wildcard TLS to Stellarr. |
 | `STELLARR_ACTIVITY_ORIGIN` | HTTPS origin | instance public URL | Web client origin allowed to embed dedicated activity hosts. The hosts use this origin's public HTTPS port. |
+| `STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB` | integer 1–768 | `256` | Maximum MiB for one activity ZIP and separately for the sum of its unpacked files. Covers uploads, GitHub installs and updates. Cockpit shows the effective limit. |
 | `STELLARR_TRUSTED_PROXIES` | IP / CIDR list | empty | Comma- or space-separated IPv4/IPv6 addresses or CIDRs of upstream [reverse proxies](reverse-proxy-and-tls.md#client-addresses). |
+
+To allow larger activities, set `STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB=512` in that instance's `.env` and recreate its container with `docker compose up -d`. Each instance has one activity library shared by all its communities. Lowering the limit leaves installed versions available. New installs and updates must fit the current limit. Each package can contain up to 8,192 files. Uploads still use parts of up to 8 MiB.
+
+Allow memory for two concurrent installations. The API can hold both the downloaded ZIP and the extracted files in memory for each. The 768 MiB ceiling keeps a single file below SQLite's row size limit. Each installed version also uses database and backup space. The setting leaves chat uploads, shared activity storage and paired previews unchanged.
 
 - **Self-signed & custom TLS:** Absent `/data/stellarr/tls/{fullchain,privkey}.pem` triggers automatic 365-day RSA-3072 self-signed generation (renewed below 30 days or on `STELLARR_DOMAIN` change). Operator-mounted CA certificates are never overwritten; see [Reverse proxy and TLS](reverse-proxy-and-tls.md).
 - **Public origin usages:** Drives invite links, password-reset and email-confirmation links, `/.well-known/stellarr/client`, and WebAuthn passkey RP verification. Password-reset emails remain disabled when both `STELLARR_DOMAIN` and `STELLARR_PUBLIC_URL` are unset.

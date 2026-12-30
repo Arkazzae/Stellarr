@@ -325,7 +325,7 @@ By default, Stellarr serves every activity with a strict `Content-Security-Polic
 
 ### Validate and build deterministic archives
 
-Before cutting a release, verify your manifest, artwork magic bytes (`icon ≤ 512 KiB`, optional `cover ≤ 2 MiB`), and file limits (`≤ 256 MiB`, `≤ 8,192` files):
+Before cutting a release, verify your manifest, artwork magic bytes (`icon ≤ 512 KiB`, optional `cover ≤ 2 MiB`), and file limits (256 MiB by default and up to 8,192 files). Match the [instance limit](../install/configuration.md) before validation. For example, use `export STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB=512` for an instance configured for 512 MiB. The ZIP and its expanded contents must each fit the limit.
 
 ```sh
 npx stellarr validate --dir dist

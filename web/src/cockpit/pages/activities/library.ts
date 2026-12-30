@@ -128,6 +128,8 @@ export interface StorageUsage {
 }
 
 export interface ActivityLibrary {
+  /** Absent on instances with the original fixed 256 MiB limit. */
+  packageLimitBytes?: number;
   activities: InstalledActivity[];
   /** False when the instance cannot serve activities as it is set up. */
   hosting: boolean;

@@ -20,8 +20,6 @@ use crate::encoding::{hex_digit, hex_lower, percent_encode};
 use crate::http::{ApiError, ApiResult};
 
 const INDEX_LIMIT: u64 = 256 * 1024;
-/// The most a package may be, packed or unpacked.
-pub(super) const ARCHIVE_LIMIT: u64 = 256 * 1024 * 1024;
 static HTTP: LazyLock<Client> = LazyLock::new(Client::new);
 
 #[derive(Deserialize)]
@@ -233,7 +231,7 @@ async fn fetch(url: String, limit: u64, asset: bool) -> ApiResult<Vec<u8>> {
     if answer.body.len() as u64 > limit {
         return Err(ApiError::status(StatusCode::PAYLOAD_TOO_LARGE));
     }
-    Ok(answer.body.to_vec())
+    Ok(answer.body.into())
 }
 
 struct Download {
@@ -305,7 +303,6 @@ fn choices(repository: &str, release: &GithubRelease, bytes: &[u8]) -> ApiResult
             || entry.name.trim().is_empty()
             || semver::Version::parse(&entry.version).is_err()
             || entry.bytes == 0
-            || entry.bytes > ARCHIVE_LIMIT
             || entry.asset.contains('/')
             || !entry.asset.ends_with(".zip")
             || entry.sha256.len() != 64
@@ -371,11 +368,16 @@ where
     choices(repository, release, &bytes).map_err(IndexError::InvalidRelease)
 }
 
-pub(super) async fn discover(url: &str, wanted: Option<&str>) -> ApiResult<Selection> {
-    discover_with(url, wanted, &fetch).await
+pub(super) async fn discover(url: &str, wanted: Option<&str>, limit: u64) -> ApiResult<Selection> {
+    discover_with(url, wanted, limit, &fetch).await
 }
 
-async fn discover_with<F, Fut>(url: &str, wanted: Option<&str>, get: &F) -> ApiResult<Selection>
+async fn discover_with<F, Fut>(
+    url: &str,
+    wanted: Option<&str>,
+    limit: u64,
+    get: &F,
+) -> ApiResult<Selection>
 where
     F: Fn(String, u64, bool) -> Fut,
     Fut: std::future::Future<Output = ApiResult<Vec<u8>>>,
@@ -462,6 +464,15 @@ where
             if wanted.is_some_and(|w| w != id) || (tag.is_none() && !version.pre.is_empty()) {
                 continue;
             }
+            // A single oversized ZIP must not hide smaller activities in the
+            // same release, or an earlier compatible version.
+            if entry.entry.bytes > limit {
+                diagnostic = Some(invalid(format!(
+                    "The ZIP for {id} exceeds this instance's {} MiB package limit.",
+                    limit >> 20
+                )));
+                continue;
+            }
             let takes_precedence = best.get(id).is_none_or(|(old, was_scoped, _)| {
                 let cmp = version.cmp_precedence(old);
                 cmp.is_gt() || (cmp.is_eq() && scope.is_some() && !was_scoped)
@@ -501,15 +512,18 @@ pub(super) struct Package {
     pub manifest: Manifest,
     pub files: BTreeMap<String, Vec<u8>>,
 }
-pub(super) async fn package(choice: &Choice) -> ApiResult<Package> {
+pub(super) async fn package(choice: &Choice, limit: u64) -> ApiResult<Package> {
+    if choice.entry.bytes > limit {
+        return Err(ApiError::status(StatusCode::PAYLOAD_TOO_LARGE));
+    }
     let entry = choice.entry.clone();
     let data = choice.download.bytes(entry.bytes, &fetch).await?;
-    tokio::task::spawn_blocking(move || unpack(data, &entry))
+    tokio::task::spawn_blocking(move || unpack(data, &entry, limit))
         .await
         .map_err(ApiError::internal)?
 }
 
-fn unpack(data: Vec<u8>, entry: &Entry) -> ApiResult<Package> {
+fn unpack(data: Vec<u8>, entry: &Entry, limit: u64) -> ApiResult<Package> {
     if data.len() as u64 != entry.bytes
         || hex_lower(digest(&SHA256, &data).as_ref()) != entry.sha256
     {
@@ -517,7 +531,7 @@ fn unpack(data: Vec<u8>, entry: &Entry) -> ApiResult<Package> {
             "The release size or SHA-256 checksum changed. Review the release again.",
         ));
     }
-    let package = read(Cursor::new(data))?;
+    let package = read(Cursor::new(data), limit)?;
     let manifest = &package.manifest;
     if manifest.id != entry.id || manifest.version != entry.version || manifest.name != entry.name {
         return Err(invalid(
@@ -528,8 +542,11 @@ fn unpack(data: Vec<u8>, entry: &Entry) -> ApiResult<Package> {
 }
 
 /// The package in a file, whole on disk, and its SHA-256.
-pub(super) fn unpack_file(path: &Path) -> ApiResult<(String, Package)> {
+pub(super) fn unpack_file(path: &Path, limit: u64) -> ApiResult<(String, Package)> {
     let mut file = File::open(path).map_err(ApiError::internal)?;
+    if file.metadata().map_err(ApiError::internal)?.len() > limit {
+        return Err(ApiError::status(StatusCode::PAYLOAD_TOO_LARGE));
+    }
     let mut hash = Context::new(&SHA256);
     let mut chunk = vec![0; 1 << 20];
     loop {
@@ -538,23 +555,28 @@ pub(super) fn unpack_file(path: &Path) -> ApiResult<(String, Package)> {
             length => hash.update(&chunk[..length]),
         }
     }
-    let package = read(file)?;
+    let package = read(file, limit)?;
     Ok((hex_lower(hash.finish().as_ref()), package))
 }
 
 /// Reads a package: every path in it safe, its manifest within the rules, and
 /// a page to open.
-fn read<R: Read + Seek>(source: R) -> ApiResult<Package> {
+fn read<R: Read + Seek>(source: R, limit: u64) -> ApiResult<Package> {
     let mut zip = ZipArchive::with_limits(
         source,
         Limits {
             max_entries: 8192,
             max_directory_bytes: 2 << 20,
-            max_entry_bytes: ARCHIVE_LIMIT,
-            max_total_bytes: ARCHIVE_LIMIT,
+            max_entry_bytes: limit,
+            max_total_bytes: limit,
         },
     )
-    .map_err(|_| invalid("Invalid or oversized activity ZIP."))?;
+    .map_err(|error| match error {
+        stellarr_archive::Error::TooLarge(_) => invalid(format!(
+            "Activity ZIP exceeds this instance's limits ({} MiB unpacked, 8192 entries, 2 MiB directory).", limit >> 20
+        )),
+        _ => invalid("Invalid or oversized activity ZIP."),
+    })?;
     let mut files = BTreeMap::new();
     for i in 0..zip.entries().len() {
         let item = &zip.entries()[i];
@@ -577,7 +599,7 @@ fn read<R: Read + Seek>(source: R) -> ApiResult<Package> {
         }
         let path = path.to_owned();
         let bytes = zip
-            .read_to_vec(i, ARCHIVE_LIMIT)
+            .read_to_vec(i, limit)
             .map_err(|_| invalid("Activity ZIP verification failed."))?;
         if files.insert(path, bytes).is_some() {
             return Err(invalid("Duplicate file in the activity ZIP."));
@@ -628,17 +650,17 @@ mod tests {
     #[test]
     fn validates_release_before_admitting_any_files_or_device_grants() {
         let (data, mut entry) = archive("media.cameraTile", "art/board.png");
-        let package = unpack(data.clone(), &entry).unwrap();
+        let package = unpack(data.clone(), &entry, entry.bytes).unwrap();
         assert_eq!(package.manifest.permissions, ["media.cameraTile"]);
         assert!(package.files.contains_key("art/board.png"));
         entry.sha256 = "0".repeat(64);
-        assert!(unpack(data, &entry).is_err());
+        assert!(unpack(data, &entry, entry.bytes).is_err());
         let (data, entry) = archive("media.cameraTile", "../outside");
-        assert!(unpack(data, &entry).is_err());
+        assert!(unpack(data, &entry, entry.bytes).is_err());
         let (data, entry) = archive("unknown", "art/board.png");
-        assert!(unpack(data, &entry).is_err());
+        assert!(unpack(data, &entry, entry.bytes).is_err());
         let (data, entry) = archive("media.gifs", "art/board.png");
-        let package = unpack(data, &entry).unwrap();
+        let package = unpack(data, &entry, entry.bytes).unwrap();
         assert_eq!(package.manifest.permissions, ["media.gifs"]);
     }
     #[test]
@@ -708,6 +730,27 @@ mod discovery_tests {
         }
     }
     #[tokio::test]
+    async fn discovery_skips_only_the_packages_over_this_instances_limit() {
+        let mut release = published(1, "v1", &[("cards", "1.0.0"), ("music", "1.0.0")]);
+        release.meta["assets"][2]["size"] = json!(503);
+        release.index["activities"][1]["bytes"] = json!(503);
+        let get = |url: String, _limit: u64, _asset: bool| {
+            let bytes = if url == release.url {
+                serde_json::to_vec(&release.index)
+            } else {
+                serde_json::to_vec(&[&release.meta])
+            };
+            std::future::ready(Ok(bytes.unwrap()))
+        };
+        let small = discover_with(REPO, None, 502, &get).await.unwrap();
+        assert_eq!(small.entries.len(), 1);
+        assert_eq!(small.entries[0].entry.id, "cards");
+        assert!(discover_with(REPO, Some("music"), 502, &get).await.is_err());
+        let large = discover_with(REPO, None, 503, &get).await.unwrap();
+        assert_eq!(large.entries.len(), 2);
+    }
+
+    #[tokio::test]
     async fn repository_paginates_and_picks_each_highest_stable_compatible_index() {
         let mut cards_future = published(8, "cards/v11.0.0", &[("cards", "11.0.0")]);
         cards_future.index["protocol"] = json!(2);
@@ -756,7 +799,7 @@ mod discovery_tests {
             )
             .unwrap()))
         };
-        let catalog = discover_with(REPO, None, &get).await.unwrap();
+        let catalog = discover_with(REPO, None, 1024, &get).await.unwrap();
         assert_eq!(
             catalog
                 .entries
@@ -785,7 +828,9 @@ mod discovery_tests {
             assert!(!asked.borrow().contains(&r.url));
         }
         asked.borrow_mut().clear();
-        let music = discover_with(REPO, Some("music"), &get).await.unwrap();
+        let music = discover_with(REPO, Some("music"), 1024, &get)
+            .await
+            .unwrap();
         assert_eq!(music.entries.len(), 1);
         assert_eq!(music.entries[0].tag, "music/v2.0.0");
         assert!(!asked.borrow().iter().any(|u| u.contains("/download/cards")));
@@ -822,7 +867,7 @@ mod discovery_tests {
             };
             std::future::ready(Ok(serde_json::to_vec(&value).unwrap()))
         };
-        let catalog = discover_with(REPO, None, &get).await.unwrap();
+        let catalog = discover_with(REPO, None, 1024, &get).await.unwrap();
         let tags: Vec<_> = catalog
             .entries
             .iter()
@@ -835,7 +880,8 @@ mod discovery_tests {
             ("cards/v2.0.0", "no longer available"),
         ] {
             let exact = format!("{REPO}/releases/tag/{tag}");
-            let Err(ApiError::Problem(problem)) = discover_with(&exact, None, &get).await else {
+            let Err(ApiError::Problem(problem)) = discover_with(&exact, None, 1024, &get).await
+            else {
                 panic!("the exact release must report its index error");
             };
             assert!(serde_json::to_string(&problem).unwrap().contains(detail));
@@ -861,7 +907,7 @@ mod discovery_tests {
                     Ok(serde_json::to_vec(&older.index).unwrap())
                 })
             };
-            let result = discover_with(REPO, Some("cards"), &get).await;
+            let result = discover_with(REPO, Some("cards"), 1024, &get).await;
             if status == StatusCode::PAYLOAD_TOO_LARGE {
                 assert_eq!(result.unwrap().entries[0].tag, "cards/v1.0.0");
             } else {
@@ -920,9 +966,10 @@ mod discovery_tests {
                 };
                 std::future::ready(Ok(serde_json::to_vec(val).unwrap()))
             };
-            let selection = discover_with(&format!("{REPO}/releases/tag/{spelling}"), None, &get)
-                .await
-                .unwrap();
+            let selection =
+                discover_with(&format!("{REPO}/releases/tag/{spelling}"), None, 1024, &get)
+                    .await
+                    .unwrap();
             assert_eq!(selection.entries[0].tag, tag);
             assert_eq!(selection.entries[0].release, tag_link("example/games", tag));
         }

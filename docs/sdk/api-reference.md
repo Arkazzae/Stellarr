@@ -427,7 +427,7 @@ Every file answers a single `Range` with `206 Partial Content` and `Content-Rang
 | `404` | Session or command not found. |
 | `409` | `progress.save` revision conflict, all seats taken on `seats.claim()`, stale host epoch, or duplicate command `id` with mismatched payload. |
 | `410` | Session ended (`connection` transitions to `"closed"`). |
-| `413` | Payload exceeds `stateBytes` (`256 KiB`), `messageBytes` (`64 KiB`), `progress` (`64 KiB`), preview (`16 MiB`), or release (`256 MiB`). |
+| `413` | Payload exceeds `stateBytes` (`256 KiB`), `messageBytes` (`64 KiB`), `progress` (`64 KiB`), preview (`16 MiB`), or release (instance limit, 256 MiB by default). |
 | `429` | Rate limit reached (`32` writes/s or `96` msgs/s), room at `maxParticipants` (`128`), or `128` pending undecided host commands. |
 
 `session.storage` refuses with a `StorageError`: read its `code` rather than its `status`.

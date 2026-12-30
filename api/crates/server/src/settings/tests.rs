@@ -17,6 +17,34 @@ fn production(extra: &[(&str, &str)]) -> Result<Settings, SettingError> {
 }
 
 #[test]
+fn the_activity_package_limit_is_scoped_to_the_instance() {
+    const KEY: &str = "STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB";
+    assert_eq!(production(&[]).unwrap().activity_package_limit, 256 << 20);
+    for (value, mib) in [("", 256), (" 1 ", 1), ("512", 512), ("768", 768)] {
+        assert_eq!(
+            production(&[(KEY, value)]).unwrap().activity_package_limit,
+            mib << 20
+        );
+    }
+    for value in [
+        "0",
+        "-1",
+        "+1",
+        "1.5",
+        "769",
+        "512MiB",
+        "999999999999999999999",
+    ] {
+        assert!(
+            production(&[(KEY, value)])
+                .unwrap_err()
+                .to_string()
+                .contains(KEY)
+        );
+    }
+}
+
+#[test]
 fn a_relay_set_up_wrongly_stops_the_start_with_the_message_of_its_setting() {
     for (name, value, said) in [
         (

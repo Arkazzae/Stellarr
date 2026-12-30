@@ -255,6 +255,47 @@ async fn parts_may_come_again_but_leave_no_gap_and_no_more_than_was_announced() 
 }
 
 #[tokio::test]
+async fn each_instance_advertises_and_enforces_its_limit_before_and_after_unpacking() {
+    // All files fit separately, but their sum exceeds one MiB even though
+    // the compressed archive fits easily.
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let compressed = EntryOptions::deflated(stellarr_archive::Level::Default);
+    zip.add_bytes("index.html", compressed, &vec![b'a'; 600_000])
+        .unwrap();
+    zip.add_bytes("map.bin", compressed, &vec![0; 600_000])
+        .unwrap();
+    zip.add_bytes("icon.png", EntryOptions::stored(), PNG)
+        .unwrap();
+    zip.add_bytes("stellarr.json", EntryOptions::stored(),
+        br#"{"id":"board","name":"Board","version":"1.0.0","description":"A board","protocol":1,"icon":"icon.png"}"#).unwrap();
+    let data = zip.finish().unwrap().into_inner();
+    assert!(data.len() < 1 << 20);
+    for (mib, expected) in [(1_usize, 400), (512, 200)] {
+        let server = Server::start_with(&[
+            ("STELLARR_ACTIVITY_ORIGIN", ORIGIN),
+            ("STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB", &mib.to_string()),
+        ])
+        .await;
+        let owner = server.found("owner").await;
+        let library = owner
+            .client
+            .get("/api/cockpit/activities")
+            .await
+            .json::<Value>();
+        let limit = mib << 20;
+        assert_eq!(library["packageLimitBytes"], limit);
+        assert_eq!(begin(&owner, limit).await.status, 200);
+        assert_eq!(begin(&owner, limit + 1).await.status, 413);
+        let upload = sent(&owner, &data).await;
+        let review = post(&owner, &format!("{upload}/review"), json!({})).await;
+        assert_eq!(review.status, expected, "{}", review.text());
+        if expected == 400 {
+            assert!(refusal(&review).contains("1 MiB unpacked"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_file_that_is_no_package_is_refused_with_the_reason() {
     let server = Server::start_with(ACTIVITIES).await;
     let owner = server.found("owner").await;

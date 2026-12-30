@@ -15,6 +15,7 @@ const usage = [
   "stellarr validate [--dir <published folder>]",
   "stellarr pack [--dir <published folder> ...] [--out <release folder>]",
   "stellarr bot validate <manifest file>",
+  "STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB sets the release limit for local dev, validate and pack (1–768, default 256).",
 ].join("\n");
 
 // `stellarr bot validate <file>`: every fault of a stellarr.bot.json, one to a line.

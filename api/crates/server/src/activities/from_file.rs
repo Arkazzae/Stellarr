@@ -2,7 +2,7 @@
 //! repository is private, or that has none.
 //!
 //! The package is the ZIP `stellarr pack` writes. It arrives in parts, each a
-//! request of its own, because a package may be 256 MiB and neither this
+//! request of its own, because a package may be large and neither this
 //! server (`MAX_REQUEST_BODY_BYTES`), nginx nor a proxy in front of them lets
 //! that through in one body. The parts are written into one file of the
 //! staging folder, which is read for the owner's review and again for the
@@ -170,7 +170,7 @@ pub(super) async fn begin(
     if bytes == 0 {
         return Err(invalid("The file is empty."));
     }
-    if bytes > releases::ARCHIVE_LIMIT {
+    if bytes > state.settings().activity_package_limit {
         return Err(ApiError::status(StatusCode::PAYLOAD_TOO_LARGE));
     }
     let sending = Sending::start(&staging_dir(state.settings()), bytes)
@@ -246,9 +246,11 @@ async fn read(
         .try_acquire()
         .map_err(|_| invalid("The installer is busy. Try again shortly."))?;
     let path = sending.path.clone();
-    let (digest, package) = tokio::task::spawn_blocking(move || releases::unpack_file(&path))
-        .await
-        .map_err(ApiError::internal)??;
+    let limit = state.settings().activity_package_limit;
+    let (digest, package) =
+        tokio::task::spawn_blocking(move || releases::unpack_file(&path, limit))
+            .await
+            .map_err(ApiError::internal)??;
     let entries = library(state).await?;
     if let Some(expected) = update {
         let expected = entries

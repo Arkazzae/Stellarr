@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { readRelease, releaseBytesLimit } from "./files.js";
+import { readRelease, releaseLimitMiB } from "./files.js";
 
 const run = promisify(execFile);
 const archiveTime = new Date("2000-01-01T00:00:00Z");
@@ -53,6 +54,7 @@ async function makeZip(source, output, names) {
 /** `report(folder, files)` hears what each folder's release leaves out (see `describeFiles`). */
 export async function packageRelease(directories, destination, { report } = {}) {
   if (!directories.length || directories.length > 64) throw new Error("Select 1 to 64 published activity folders.");
+  const limitMiB = releaseLimitMiB();
   const output = resolve(destination);
   await mkdir(output, { recursive: true });
   const canonicalOutput = await realpath(output);
@@ -82,12 +84,14 @@ export async function packageRelease(directories, destination, { report } = {}) 
       const temporaryZip = join(staging, id + ".zip");
       await makeZip(source, temporaryZip, names);
       const { size } = await stat(temporaryZip);
-      if (!size || size > releaseBytesLimit) throw new Error("Release ZIP exceeds the instance's 256 MiB limit.");
-      const data = await readFile(temporaryZip);
-      const sha256 = createHash("sha256").update(data).digest("hex");
+      if (!size || size > limitMiB * 1024 * 1024)
+        throw new Error(`Release ZIP exceeds the instance's ${limitMiB} MiB limit.`);
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(temporaryZip)) hash.update(chunk);
+      const sha256 = hash.digest("hex");
       const asset = id + "-" + sha256.slice(0, 16) + ".zip";
       await rename(temporaryZip, join(staging, asset));
-      activities.push({ id, name, version, asset, sha256, bytes: data.length });
+      activities.push({ id, name, version, asset, sha256, bytes: size });
     }
     activities.sort((first, second) => first.id < second.id ? -1 : first.id > second.id ? 1 : 0);
     const index = "stellarr-release.json";

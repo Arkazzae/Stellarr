@@ -312,6 +312,7 @@ export function ActivitiesPage() {
   const [toggling, setToggling] = useState<string | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
   const activities = data?.activities ?? [];
+  const packageLimitBytes = data?.packageLimitBytes ?? 256 * 1024 * 1024;
   const checkable = activities.filter((entry) => entry.source !== FROM_FILE);
   const { open, flow } = dialog;
 
@@ -541,12 +542,18 @@ export function ActivitiesPage() {
         >
           {flow.step === "add" ? (
             <AddStep
+              packageLimitBytes={packageLimitBytes}
               onReview={(release) => goOn(flow, { step: "review", release, current: null })}
               onPackage={(reviewed) => goOnWithPackage(flow, reviewed)}
               onCancel={close}
             />
           ) : flow.step === "update" ? (
-            <UpdateStep entry={flow.entry} onPackage={(reviewed) => goOnWithPackage(flow, reviewed)} onCancel={close} />
+            <UpdateStep
+              entry={flow.entry}
+              packageLimitBytes={packageLimitBytes}
+              onPackage={(reviewed) => goOnWithPackage(flow, reviewed)}
+              onCancel={close}
+            />
           ) : flow.step === "review" ? (
             <ReviewStep
               release={flow.release}

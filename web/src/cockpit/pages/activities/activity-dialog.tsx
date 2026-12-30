@@ -50,7 +50,7 @@ import {
   type StoredFile,
   type StoredScope,
 } from "./library";
-import { PACKAGE_LIMIT, sendPackage, type PackageProgress } from "./package-upload";
+import { sendPackage, type PackageProgress } from "./package-upload";
 
 /** An activity's icon, or its initial where the package ships none. */
 export function ActivityIcon({
@@ -204,10 +204,12 @@ function SendingPackage({ sent, total }: PackageProgress) {
  * leaving the form gives it up.
  */
 function PackageForm({
+  packageLimitBytes,
   update,
   onReview,
   onCancel,
 }: {
+  packageLimitBytes: number;
   /** The installation it must be a version of. */
   update?: InstalledActivity;
   onReview: (reviewed: PackageReview) => void;
@@ -227,7 +229,7 @@ function PackageForm({
     sending.current = controller;
     void attempt(async () => {
       try {
-        if (file.size > PACKAGE_LIMIT) {
+        if (file.size > packageLimitBytes) {
           throw new Error(t("activities.file.tooLarge"));
         }
         onReview(await sendPackage(file, { update: update?.install, signal: controller.signal, onProgress: setProgress }));
@@ -250,7 +252,7 @@ function PackageForm({
           onChange={(event) => setFile(event.target.files?.[0] ?? null)}
         />
         <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-          {t("activities.file.hint")}
+          {t("activities.file.hint", { limit: packageLimitBytes / 1024 / 1024 })}
         </p>
       </div>
       {progress ? <SendingPackage {...progress} /> : null}
@@ -270,11 +272,13 @@ function PackageForm({
 
 /** Where a new activity comes from: a repository on GitHub, or a file. */
 export function AddStep({
+  packageLimitBytes,
   onReview,
   onPackage,
   onCancel,
 }: {
   onReview: (release: ActivityRelease) => void;
+  packageLimitBytes: number;
   onPackage: (reviewed: PackageReview) => void;
   onCancel: () => void;
 }) {
@@ -293,7 +297,7 @@ export function AddStep({
           <RepositoryForm onReview={onReview} onCancel={onCancel} />
         </TabsContent>
         <TabsContent value="file">
-          <PackageForm onReview={onPackage} onCancel={onCancel} />
+          <PackageForm packageLimitBytes={packageLimitBytes} onReview={onPackage} onCancel={onCancel} />
         </TabsContent>
       </Tabs>
     </>
@@ -302,11 +306,13 @@ export function AddStep({
 
 /** A newer package for an installation that came from a file. */
 export function UpdateStep({
+  packageLimitBytes,
   entry,
   onPackage,
   onCancel,
 }: {
   entry: InstalledActivity;
+  packageLimitBytes: number;
   onPackage: (reviewed: PackageReview) => void;
   onCancel: () => void;
 }) {
@@ -316,7 +322,7 @@ export function UpdateStep({
         <DialogTitle>{t("activities.file.updateTitle", { name: entry.manifest.name })}</DialogTitle>
         <DialogDescription>{t("activities.file.updateIntro", { version: entry.manifest.version })}</DialogDescription>
       </DialogHeader>
-      <PackageForm update={entry} onReview={onPackage} onCancel={onCancel} />
+      <PackageForm packageLimitBytes={packageLimitBytes} update={entry} onReview={onPackage} onCancel={onCancel} />
     </>
   );
 }

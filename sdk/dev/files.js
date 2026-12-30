@@ -27,7 +27,13 @@ export const mediaTypes = {
 };
 const binary = "application/octet-stream";
 const maxBytes = 16 * 1024 * 1024;
-export const releaseBytesLimit = 256 * 1024 * 1024;
+/** Match the target instance. Paired previews have their own smaller limit. */
+export function releaseLimitMiB() {
+  const value = process.env.STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB?.trim() || "256";
+  if (!/^[0-9]+$/.test(value) || Number(value) < 1 || Number(value) > 768)
+    throw new Error("STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB must be a whole number between 1 and 768.");
+  return Number(value);
+}
 export const uploadLimit = Math.ceil(maxBytes * 1.4) + 262144;
 const artworkLimits = { icon: 512 * 1024, cover: 2 * 1024 * 1024 };
 const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -394,8 +400,8 @@ async function collectAssets(root, published, omitDirectory, needsIcon = publish
   const skipped = [];
   const untyped = [];
   const filesLimit = published ? 8192 : 1024;
-  const bytesLimit = published ? releaseBytesLimit : maxBytes;
-  const exceedsLimit = () => fail(413, published ? "Release exceeds 256 MiB or 8192 files." : "Preview exceeds 16 MiB or 1024 files.");
+  const bytesLimit = published ? releaseLimitMiB() * 1024 * 1024 : maxBytes;
+  const exceedsLimit = () => fail(413, published ? `Release exceeds ${bytesLimit / 1024 / 1024} MiB or 8192 files.` : "Preview exceeds 16 MiB or 1024 files.");
   let total = 0;
   async function visit(prefix) {
     const entries = await readdir(resolve(root, prefix), { withFileTypes: true });

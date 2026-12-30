@@ -12,8 +12,6 @@ import type { ActivityRelease, PackageReview } from "./library";
 const BASE = "/api/cockpit/activities/uploads";
 const at = (upload: string, rest = "") => `${BASE}/${encodeURIComponent(upload)}${rest}`;
 
-/** The most a package may be, as on the server; the dialog names it too. */
-export const PACKAGE_LIMIT = 256 * 1024 * 1024;
 /** A part is a fortieth of the package, so the progress moves, but no less than this. */
 const SMALLEST_PART = 1024 * 1024;
 /** How long to wait before a part is sent again, each time longer. */

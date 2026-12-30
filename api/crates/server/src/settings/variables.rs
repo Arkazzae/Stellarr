@@ -27,6 +27,10 @@ pub const VARIABLES: &[Variable] = &[
     // Address and TLS.
     row("STELLARR_ACTIVITY_DOMAIN", Some("Activities:Domain")),
     row("STELLARR_ACTIVITY_ORIGIN", Some("Activities:Origin")),
+    row(
+        "STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB",
+        Some("Activities:PackageLimitMiB"),
+    ),
     row("STELLARR_DOMAIN", Some("Rtc:PublicHost")),
     row("STELLARR_PUBLIC_PORT", None),
     row("STELLARR_PUBLIC_URL", None),
@@ -170,6 +174,10 @@ mod tests {
     const EXPECTED: &[(&str, &str)] = &[
         ("STELLARR_ACTIVITY_DOMAIN", "Activities:Domain"),
         ("STELLARR_ACTIVITY_ORIGIN", "Activities:Origin"),
+        (
+            "STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB",
+            "Activities:PackageLimitMiB",
+        ),
         ("STELLARR_DOMAIN", "Rtc:PublicHost"),
         ("STELLARR_TRUSTED_PROXIES", "Operations:TrustedProxies"),
         ("STELLARR_MEDIA_PORT", "Rtc:MediaPort"),

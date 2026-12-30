@@ -11,6 +11,7 @@ pub const BASE: &[(&str, &str)] = &[
     // request among it. A category, which is a log target, can be set from the
     // environment, for example `Logging__LogLevel__Stellarr.Api.Requests=Warning`.
     ("Logging:LogLevel:Default", "Information"),
+    ("Activities:PackageLimitMiB", "256"),
     ("Uploads:MaxImageBytes", "10485760"),
     ("Uploads:MaxAudioBytes", "26214400"),
     ("Uploads:MaxVideoBytes", "104857600"),

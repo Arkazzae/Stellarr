@@ -874,6 +874,18 @@ fn level_directive(level: &str) -> String {
     .to_string()
 }
 
+// A file is stored as one SQLite BLOB. Leave room below the 1 GB row
+// limit and bound the memory needed to verify the whole release at once.
+fn activity_package_limit(config: &Config) -> Result<u64, SettingError> {
+    let value = config.text("Activities:PackageLimitMiB").unwrap_or("256");
+    match value.parse::<u64>() {
+        Ok(mib @ 1..=768) if value.bytes().all(|b| b.is_ascii_digit()) => Ok(mib << 20),
+        _ => Err(SettingError::new(
+            "STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB must be a whole number between 1 and 768.",
+        )),
+    }
+}
+
 /// Everything the API reads at start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -894,6 +906,8 @@ pub struct Settings {
     pub desktop: DesktopSettings,
     pub activity_domain: Option<String>,
     pub activity_origin: Option<String>,
+    /// Maximum bytes in an activity ZIP and, separately, in all its extracted files.
+    pub activity_package_limit: u64,
     pub discovery: DiscoverySettings,
     pub rate_limits: RateLimitSettings,
     pub storage: StorageSettings,
@@ -987,6 +1001,7 @@ impl Settings {
                 .text("Activities:Domain")
                 .map(str::to_ascii_lowercase),
             activity_origin: config.text("Activities:Origin").map(str::to_owned),
+            activity_package_limit: activity_package_limit(config)?,
             discovery: DiscoverySettings::load(config)?,
             rate_limits: RateLimitSettings::load(config, &environment)?,
             storage: StorageSettings::load(config)?,

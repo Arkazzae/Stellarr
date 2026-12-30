@@ -59,6 +59,7 @@ const API_ENV: &[&str] = &[
     "STELLARR_API_LISTEN",
     "STELLARR_ACTIVITY_DOMAIN",
     "STELLARR_ACTIVITY_ORIGIN",
+    "STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB",
     "STELLARR_BACKUP_ENABLED",
     "STELLARR_BACKUP_INITIAL_DELAY_MINUTES",
     "STELLARR_BACKUP_INTERVAL_HOURS",
@@ -266,6 +267,7 @@ mod tests {
     fn only_services_that_need_a_secret_in_their_environment_receive_it() {
         for (name, recipients) in [
             ("STELLARR_SMTP_PASSWORD", &["api"][..]),
+            ("STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB", &["api"][..]),
             ("Rtc__TurnSharedSecret", &["api"][..]),
             ("STELLARR_MEDIA_CONTROL_SECRET", &["media"][..]),
             ("LD_PRELOAD", &[][..]),

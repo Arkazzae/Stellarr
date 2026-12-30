@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -100,6 +100,31 @@ test("validate and pack require an icon, and accept a valid icon without cover",
   assert.equal(JSON.parse(await readFile(join(output, "stellarr-release.json"))).activities[0].id, "valid");
   await assert.rejects(run(process.execPath, [cli, "pack", "--dir", source, "--out", source]), error =>
     error.code === 1 && /separate from the activity root/.test(error.stderr));
+});
+
+test("validate and pack respect the target instance's package limit", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "activity-size-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const source = join(folder, "source");
+  await activity(source, "large");
+  await writeFile(join(source, "map.bin"), Buffer.alloc(1024 * 1024));
+  const execute = (args, value) => run(process.execPath, [cli, ...args, "--dir", source], {
+    env: { ...process.env, STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB: value },
+  });
+  for (const args of [["validate"], ["pack", "--out", join(folder, "out")]]) {
+    await assert.rejects(execute(args, "1"), /Release exceeds 1 MiB or 8192 files/);
+    await execute(args, "2");
+  }
+  // The inputs fit exactly. Incompressible map data plus ZIP headers no longer do.
+  const otherBytes = (await Promise.all(["index.html", "art/icon.png", "stellarr.json", "script [1].js"]
+    .map(name => readFile(join(source, name))))).reduce((sum, file) => sum + file.length, 0);
+  await writeFile(join(source, "map.bin"), randomBytes(1024 * 1024 - otherBytes));
+  await execute(["validate"], "1");
+  await assert.rejects(execute(["pack", "--out", join(folder, "out")], "1"), /Release ZIP exceeds the instance's 1 MiB limit/);
+  for (const invalid of ["0", "-1", "+1", "1.5", "769", "512MiB", "1e2"])
+    await assert.rejects(execute(["validate"], invalid), /STELLARR_ACTIVITY_PACKAGE_LIMIT_MIB must be/);
+  await execute(["validate"], " 768 ");
+  await execute(["validate"], "");
 });
 
 test("validate warns about root-relative src and href in each published HTML file", async t => {

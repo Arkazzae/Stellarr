@@ -212,7 +212,7 @@ The bridge follows `media.gifs`:
 
 | Limit | Value | When exceeded |
 | --- | ---: | --- |
-| Files reachable | The frame's own release (`≤ 8,192` files, `≤ 256 MiB`) | `notFound` |
+| Files reachable | The frame's own release (`≤ 8,192` files, [instance limit](../install/configuration.md) at installation, 256 MiB by default) | `notFound` |
 | Requests in flight / waiting, per frame | `4` · `64` | Extra requests wait; past `64`, `rateLimited` |
 | Stall | `30 s` without bytes | `failed` |
 | Device budget, all activities, per browser profile | `2 GiB` (§7 Q3) | Least recently used files go first. A file larger than the budget is delivered uncached. |
@@ -276,7 +276,7 @@ SDK (`sdk/`):
 | **1. Default mode, keyed by digest and path** (*Implemented* in `0.6.0`) | `digest` in launch, `installed` in list; file index route (`path`, `bytes`); `assets.ts` store and adapter with the bridge rules; `get` / `url` / `preload` / `status`; capability and fallback; sign-out wipe; clean-up on Disable, Uninstall and Update; simulator parity. | `sdk/test`: path checks, including paths that try to leave the launch base and paths missing from the index; limits; `notFound`; fallback without the capability; Blob replies. Web (Vitest): store and fetch; clean-up when the list drops an installation or changes its digest; wipe on both sign-out paths; wipe on account mismatch. `tests/api/activities.rs`: `digest` and `installed` in the responses; the index answers 403 without a lease, a seat or a signed-in session, and after Disable. Browser test against a real instance: a second launch makes no request for a 64 MiB file; Disable, then the list, purges it; sign-out purges everything. |
 | **2. Per-file hashes, both modes, integrity** | `Sha256` column with backfill; `sha256` in the index; file route by hash; keys by installation and hash; check after write; dedicated mode through the bridge. | Server: the file route answers 403 without a lease, seat or signed-in session, after Disable and after leaving; ranges. Web: an Update that changes one of three files downloads only that one; an identical file shipped by two installations is stored twice and reported per installation; a corrupted entry is found and fetched again; a dedicated-origin frame gets its files through the bridge. |
 | **3. Streaming, buckets, budget, Cockpit switch** (the switch and the budget are *Implemented*) | `assets.stream()` over `tee()`; Storage Bucket with expiry; 2 GiB LRU budget; **Keep files on players' devices**. | On a throttled server, the first byte arrives before the last. A frame removed mid-download still leaves a complete entry (M8). Quota forced low: the file arrives uncached. LRU order is right. With the switch off, nothing is written. |
-| **4. Packs beyond 256 MiB** | Files outside SQLite, streamed responses, backup exclusion with re-fetch on restore, higher limits. | A restore from a backup without packs fetches them again. Server memory per request stays bounded. |
+| **4. Packs outside SQLite** | Files outside SQLite, streamed responses, backup exclusion with re-fetch on restore, higher limits. | A restore from a backup without packs fetches them again. Server memory per request stays bounded. |
 
 ---
 
