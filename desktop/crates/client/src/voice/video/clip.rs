@@ -216,6 +216,13 @@ const TURNS: Duration = Duration::from_secs(10);
 const STEP: Duration = Duration::from_millis(100);
 const SOON: Duration = Duration::from_millis(8);
 
+/// When to wait for a missing frame on a slow connection. Letting the clock
+/// run for the full audio tolerance would skip several frames if the next
+/// chunk arrived just before the timeout.
+fn next_picture_due(shown: f64, rate: Option<f64>) -> f64 {
+    shown + rate.map_or(APART, |hz| hz.recip().min(APART))
+}
+
 pub struct Player {
     strip: Strip,
     /// One from about here on that is to take over.
@@ -549,13 +556,13 @@ impl Player {
         }
         let dry = !came && self.strip.next.is_none() && !self.strip.done;
         let now = self.clock.now();
+        let due = next_picture_due(shown, self.strip.rate());
         if self.stalled {
             self.stalled = dry;
             self.run();
-        } else if dry && self.strip.waits() && now > shown + APART {
-            // The clock stands about where the next picture is due.
+        } else if dry && now > due && self.strip.waits() {
             self.stalled = true;
-            self.clock = Clock::new(now - APART);
+            self.clock = Clock::new(due);
             self.run();
         } else if let Some(sound) = &self.sound
             && !self.sound_done
@@ -1245,6 +1252,13 @@ mod tests {
         assert!(pictures > 10, "{pictures} pictures");
         assert!(heard > 24_000, "{heard} samples");
         let _ = std::fs::remove_file(refusing);
+    }
+
+    #[test]
+    fn a_slow_connection_waits_at_the_next_frame() {
+        assert_eq!(next_picture_due(3., Some(24.)), 3. + 1. / 24.);
+        assert_eq!(next_picture_due(3., Some(1.)), 3. + APART);
+        assert_eq!(next_picture_due(3., None), 3. + APART);
     }
 
     #[test]
