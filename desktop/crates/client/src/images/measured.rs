@@ -187,9 +187,14 @@ mod tests {
             (copy.get_pixel(3, 3)[3], copy.get_pixel(1200, 3)[3]),
             (0, 255)
         );
-        // A small photo is its own small copy.
-        let small = image::load_from_memory(&photo(300, 200, 1)).unwrap();
-        let small = measure(&jpeg(small).unwrap()).unwrap();
+        // A JPEG can shrink enough even at the same dimensions when FFmpeg
+        // encodes WebP. Use an already compact, single-colour WebP here.
+        let solid = RgbaImage::from_pixel(300, 200, image::Rgba([9, 90, 200, 255]));
+        let mut bytes = vec![];
+        solid
+            .write_with_encoder(codecs::webp::WebPEncoder::new_lossless(&mut bytes))
+            .unwrap();
+        let small = measure(&bytes).unwrap();
         assert_eq!((small.width, small.height), (300, 200));
         assert!(small.placeholder.is_some() && small.preview.is_none());
         // A picture that moves never goes as a still.
@@ -225,7 +230,8 @@ mod tests {
         assert_eq!(sent(lossy(9000), Jpeg), (vec![7; 9000], "image/webp"));
         assert_eq!(sent(lossy(long - 1), Png).0, vec![7; long - 1]);
         assert_eq!(sent(lossy(long + 1), Png).0.len(), long);
-        assert!(worth_sending(&small, lossy(9000), Jpeg, 14_000).is_none());
+        assert!(worth_sending(&small, lossy(9000), Jpeg, 15_000).is_some());
+        assert!(worth_sending(&small, lossy(9001), Jpeg, 15_000).is_none());
         assert!(worth_sending(&small, lossy(MOST + 1), Jpeg, 8 * MOST).is_none());
     }
 
